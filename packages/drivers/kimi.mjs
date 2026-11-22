@@ -6,7 +6,10 @@
  *   compact `/compact`, handled natively as an ACP slash command
  */
 
-import { RULES_IN_PROMPT, packageDir } from './lib.mjs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from './lib.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 
@@ -45,6 +48,7 @@ export default {
         throw new Error(`model "${model}" is not one of provider "${provider.id}"'s models: ${models.join(', ')}`);
       }
       const q = (s) => JSON.stringify(String(s));
+      const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
       const lines = [
         `default_provider = ${q(provider.id)}`,
         ...(exact ? [`default_model = ${q(exact)}`] : []),
@@ -59,6 +63,9 @@ export default {
         'type = "openai"',
         `base_url = ${q(endpoint)}`,
         'api_key_env = "SCAFFOLD_PROVIDER_KEY"',
+        ...(extraHeaders.length
+          ? [`custom_headers = { ${extraHeaders.map(([k, v]) => `${q(k)} = ${q(v)}`).join(', ')} }`]
+          : []),
         '',
         ...models.flatMap((m) => [
           `[models.${q(m)}]`,
@@ -76,6 +83,40 @@ export default {
         model: exact ?? null,
       };
     },
+  },
+
+  /**
+   * `kimi acp` settles non-auth `turn.ended` failures (HTTP 400/403/429/500) as `end_turn` with empty text, writing the
+   * error only to `<home>/sessions/<wd>/<sessionId>/agents/main/wire.jsonl`. Read it back when a turn produced no output so
+   * the caller reports the CLI's real error instead of nudging an empty turn.
+   */
+  turnError({ sessionId, env = {}, sinceMs = 0 }) {
+    if (!sessionId) return null;
+    const home = env.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
+    const sessionsRoot = join(home, 'sessions');
+    if (!existsSync(sessionsRoot)) return null;
+    try {
+      for (const wd of readdirSync(sessionsRoot)) {
+        const wire = join(sessionsRoot, wd, sessionId, 'agents', 'main', 'wire.jsonl');
+        if (!existsSync(wire)) continue;
+        const lines = readFileSync(wire, 'utf8').trim().split('\n');
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          if (!lines[i]) continue;
+          const rec = JSON.parse(lines[i]);
+          if (rec?.type !== 'turn.ended') continue;
+          if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
+          if (rec.reason === 'failed' && rec.error?.message) {
+            const secret = env.SCAFFOLD_PROVIDER_KEY;
+            const msg = String(rec.error.message);
+            return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
+          }
+          return null;
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
   },
 
   rules() {

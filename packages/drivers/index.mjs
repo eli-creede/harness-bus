@@ -66,5 +66,5 @@ export function wantedBinaries() {
 
 export { piMcpServers } from './pi.mjs';
 export { FAKE_MCP_PATH, PROBE_IDS, probeDriver } from './probes/index.mjs';
-export { applyProvider, checkEndpoint, discoverModels, scrub, testProvider } from './probes/provider.mjs';
+export { applyProvider, checkEndpoint, discoverModels, providerProtocolOf, removeGlobalProvider, scrub, syncGlobalProvider, testProvider } from './probes/provider.mjs';
 export { dshFolderName, dshSessions } from './dsh-sessions.mjs';

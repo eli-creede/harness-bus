@@ -1,5 +1,7 @@
 /** Small helpers the drivers share. Node built-ins only. */
 
+import { createHash } from 'node:crypto';
+
 /** Forward slashes, so paths read the same everywhere and survive being put in JSON. */
 export const slash = (p) => String(p).replace(/\\/g, '/');
 
@@ -36,4 +38,20 @@ export function binaryPath(install, name, missing) {
     return `<${name}: not installed>`;
   }
   return slash(file);
+}
+
+/**
+ * Extra HTTP headers an endpoint requires from callers that do not send their own session header. OpenCode Go rejects
+ * requests without a stable `x-opencode-session` header (HTTP 400); CLIs whose native session header OpenCode already
+ * recognizes need nothing, while Kimi Code and the raw endpoint probe use this.
+ */
+export function openCodeHeaders(endpoint, seed = 'default') {
+  try {
+    const host = new URL(String(endpoint)).hostname;
+    if (!/(?:^|\.)opencode\.ai$/i.test(host)) return {};
+  } catch {
+    return {};
+  }
+  const id = createHash('sha256').update(String(seed)).digest('hex').slice(0, 24);
+  return { 'x-opencode-session': `ses_${id}` };
 }

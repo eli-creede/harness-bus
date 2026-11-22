@@ -11,11 +11,12 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openCodeHeaders, slash } from '../lib.mjs';
 import { AcpProcess } from './acp.mjs';
 
-const slash = (p) => String(p).replace(/\\/g, '/');
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 /** A message with every secret in it blanked out. */
@@ -31,9 +32,10 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
   const base = String(endpoint).replace(/\/+$/, '');
   const anthropic = protocol === 'anthropic';
   const url = anthropic ? `${base}/v1/messages` : `${base}/chat/completions`;
+  const extra = openCodeHeaders(endpoint, `probe:${protocol}:${model}`);
   const headers = anthropic
-    ? { 'content-type': 'application/json', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01' }
-    : { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` };
+    ? { 'content-type': 'application/json', 'user-agent': 'speclock-scaffold/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
+    : { 'content-type': 'application/json', 'user-agent': 'speclock-scaffold/1.0', authorization: `Bearer ${apiKey}`, ...extra };
   try {
     const res = await fetchImpl(url, {
       method: 'POST',
@@ -115,6 +117,14 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
   return { models: [...found].sort((a, b) => a.localeCompare(b)), contexts, errors };
 }
 
+/** Which protocol (`openai` or `anthropic`) a driver uses for a given provider's configured endpoints. */
+export function providerProtocolOf(driver, endpoints = {}) {
+  const cap = driver?.provider;
+  if (!cap) return null;
+  const list = Array.isArray(cap.protocols) && cap.protocols.length ? cap.protocols : [cap.protocol];
+  return list.find((p) => Boolean(endpoints?.[p])) ?? cap.protocol;
+}
+
 /**
  * The provider applied the way the scaffold applies it at a process start. Shared by the test and by the daemon, so what is
  * tested is what runs.
@@ -123,12 +133,63 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
 export function applyProvider({ driver, provider, model, dir, env = {} }) {
   const cap = driver.provider;
   if (!cap) return { ok: false, skipped: 'this CLI has no way to take another provider' };
-  const endpoint = provider.endpoints?.[cap.protocol];
-  if (!endpoint) return { ok: false, skipped: `needs an ${cap.protocol} endpoint, and this provider has none` };
-  const applied = cap.apply({ provider, endpoint, model, dir: slash(dir), env });
+  const protocol = providerProtocolOf(driver, provider.endpoints);
+  const endpoint = protocol ? provider.endpoints?.[protocol] : null;
+  if (!endpoint) {
+    const needed = Array.isArray(cap.protocols) && cap.protocols.length > 1 ? cap.protocols.join(' or ') : cap.protocol;
+    return { ok: false, skipped: `needs an ${needed} endpoint, and this provider has none` };
+  }
+  const applied = cap.apply({ provider, endpoint, model, dir: slash(dir), env, protocol });
   mkdirSync(dir, { recursive: true });
   for (const f of applied.files ?? []) writeFileSync(join(dir, f.name), f.content, 'utf8');
   return { ok: true, env: applied.env ?? {}, args: applied.args ?? [], model: applied.model ?? null, applied };
+}
+
+/**
+ * Ensure a `scope: 'global'` provider (`mcode`) has its isolated `speclock-<id>` entry synced in the CLI's own config.
+ * Cached by a fingerprint in `dir` so repeat process starts do zero extra work unless the provider changed.
+ */
+export function syncGlobalProvider({ driver, install, agentdRoot, applied, dir, env = {} }) {
+  const g = applied?.global;
+  if (!g) return;
+  const launch = driver.launch(install, { agentdRoot });
+  if (launch.missing?.length || !launch.tool) {
+    throw new Error(`${driver.type} cannot register provider: ${launch.missing?.join(', ') || 'missing CLI tool'}`);
+  }
+  const stampFile = dir ? join(dir, 'global-provider.sha') : null;
+  const stamp = createHash('sha256').update(JSON.stringify({ add: g.add, contexts: g.contexts ?? null })).digest('hex');
+  if (stampFile && existsSync(stampFile) && readFileSync(stampFile, 'utf8').trim() === stamp && g.isRegistered?.()) {
+    return;
+  }
+  const runTool = (args) =>
+    spawnSync(launch.tool.cmd, [...launch.tool.args, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  if (g.remove) runTool(g.remove);
+  const r = runTool(g.add);
+  if (r.status !== 0) {
+    throw new Error(`registering provider in ${driver.type} failed: ${clip(r.stderr || r.stdout)}`);
+  }
+  g.afterAdd?.();
+  if (stampFile) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(stampFile, `${stamp}\n`, 'utf8');
+  }
+}
+
+/** Remove a `scope: 'global'` provider's `speclock-<id>` entry from the CLI's own config when the provider is deleted. */
+export function removeGlobalProvider({ driver, install, agentdRoot, providerId }) {
+  const cap = driver?.provider;
+  if (!cap || cap.scope !== 'global') return;
+  const launch = driver.launch(install, { agentdRoot });
+  if (launch.missing?.length || !launch.tool) return;
+  const applied = cap.apply({ provider: { id: providerId, apiKey: 'placeholder', models: ['m'] }, endpoint: 'https://example.invalid', model: 'm' });
+  if (applied?.global?.remove) {
+    spawnSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
+      env: { ...process.env, ...applied.env },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30_000,
+    });
+  }
 }
 
 /**
@@ -165,9 +226,11 @@ export async function testProvider({ driver, install, agentdRoot, provider, mode
   try {
     if (g) {
       if (!launch.tool) return skip('this CLI cannot be driven from the command line here');
+      if (g.remove) tool(g.remove);
       const r = tool(g.add);
       added = r.status === 0;
       if (!added) return out(false, `adding the provider to the CLI failed: ${clip(r.stderr || r.stdout)}`);
+      g.afterAdd?.();
     }
     proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args, ...ap.args], env, cwd });
     const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 90_000);
@@ -182,6 +245,8 @@ export async function testProvider({ driver, install, agentdRoot, provider, mode
     const r = await proc.prompt(sid, 'Reply with exactly the word PONG and nothing else.', timeoutMs);
     if (r.error) return out(false, r.error);
     if (!/PONG/i.test(r.text)) {
+      const cliErr = !r.text ? driver.turnError?.({ sessionId: sid, env }) : null;
+      if (cliErr) return out(false, cliErr);
       return out(false, r.text ? `unexpected answer: ${clip(r.text, 120)}` : 'the CLI ended the turn with no text (the provider refused it, or answered nothing)');
     }
     return out(true, 'answered through the provider');

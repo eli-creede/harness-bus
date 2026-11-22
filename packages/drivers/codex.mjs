@@ -35,8 +35,10 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model }) {
+      const ctx = model ? Number(provider.contexts?.[model]) : NaN;
       const config = {
         ...(model ? { model } : {}),
+        ...(Number.isFinite(ctx) && ctx >= 1000 ? { model_context_window: Math.round(ctx) } : {}),
         model_providers: { [provider.id]: { name: provider.id, base_url: endpoint, env_key: 'SCAFFOLD_PROVIDER_KEY', wire_api: 'responses' } },
       };
       return { env: { MODEL_PROVIDER: provider.id, SCAFFOLD_PROVIDER_KEY: provider.apiKey, CODEX_CONFIG: JSON.stringify(config) }, args: [], files: [], model: null };

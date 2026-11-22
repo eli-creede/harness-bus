@@ -134,12 +134,23 @@ check('providers: apply gives env, args and files, and the key is in the environ
 check('providers: no file written for a CLI carries the key', withProvider.every((t) => applied[t].files.every((f) => !f.content.includes(P.apiKey))));
 check('providers: claude points every model alias at the model', applied.claude.env.ANTHROPIC_BASE_URL === 'https://e.example/x' && applied.claude.env.ANTHROPIC_DEFAULT_OPUS_MODEL === 'm1');
 check('providers: codex names the provider and the Responses protocol', JSON.parse(applied.codex.env.CODEX_CONFIG).model_providers.mm.wire_api === 'responses' && applied.codex.env.MODEL_PROVIDER === 'mm');
+const codexWithCtx = JSON.parse(getDriver('codex').provider.apply({ provider: { ...P, contexts: { m1: 1_000_000 } }, endpoint: 'https://e.example/x', model: 'm1' }).env.CODEX_CONFIG);
+check('providers: codex forwards configured model_context_window', codexWithCtx.model_context_window === 1_000_000, JSON.stringify(codexWithCtx));
 const ocBase = JSON.stringify({ instructions: ['rules.md'] });
 const oc = JSON.parse(getDriver('opencode').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', dir: 'C:/cfg', env: { OPENCODE_CONFIG_CONTENT: ocBase } }).env.OPENCODE_CONFIG_CONTENT);
 check('providers: opencode keeps the rules already in its configuration', oc.instructions[0] === 'rules.md' && oc.model === 'mm/m1' && oc.provider.mm.options.baseURL === 'https://e.example/x' && Object.keys(oc.provider.mm.models).join() === 'm1,m2');
 check('providers: dsh gets a patch file and selects the model through its option value', applied.dsh.args.join(' ') === '--patch C:/cfg/dsh-patch.yml' && applied.dsh.files[0].name === 'dsh-patch.yml' && applied.dsh.model === '["mm","m1"]');
 check('providers: pi gets a folder of its own, the key only by name', applied.pi.env.PI_CODING_AGENT_DIR === 'C:/cfg' && JSON.parse(applied.pi.files[0].content).providers.mm.apiKey === '$SCAFFOLD_PROVIDER_KEY');
-check('providers: kimi gets a home of its own with config.toml, the key only by variable name', applied.kimi.env.KIMI_CODE_HOME === 'C:/cfg' && applied.kimi.files[0].name === 'config.toml' && applied.kimi.files[0].content.includes('api_key_env = "SCAFFOLD_PROVIDER_KEY"') && applied.kimi.model === 'm1');
+check('providers: kimi gets a home of its own with config.toml, the key only by variable name', applied.kimi.env.KIMI_CODE_HOME === 'C:/cfg' && applied.kimi.files[0].name === 'config.toml' && applied.kimi.files[0].content.includes('api_key_env = "SCAFFOLD_PROVIDER_KEY"') && !applied.kimi.files[0].content.includes('custom_headers') && applied.kimi.model === 'm1');
+const kimiOc = getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://opencode.ai/inference/go/openai/v1', model: 'm1', dir: 'C:/cfg/kimi-1', env: {} });
+check('providers: kimi injects x-opencode-session custom_headers for opencode.ai endpoints', /custom_headers = \{ "x-opencode-session" = "ses_[0-9a-f]{24}" \}/.test(kimiOc.files[0].content), kimiOc.files[0].content);
+const fakeKimiHome = mkdtempSync(join(tmpdir(), 'fake-kimi-home-'));
+const wireDir = join(fakeKimiHome, 'sessions', 'wd_demo', 'sess_1', 'agents', 'main');
+mkdirSync(wireDir, { recursive: true });
+writeFileSync(join(wireDir, 'wire.jsonl'), JSON.stringify({ type: 'turn.ended', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', message: `bad request with ${P.apiKey}` }, time: 5000 }) + '\n');
+const kimiErr = getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome, SCAFFOLD_PROVIDER_KEY: P.apiKey }, sinceMs: 4500 });
+check('kimi: turnError surfaces failed wire.jsonl turn and scrubs provider secret', kimiErr === 'bad request with ***', String(kimiErr));
+check('kimi: turnError ignores turns older than sinceMs', getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome }, sinceMs: 9000 }) === null);
 // pi: the levels of a model come from pi's own catalog when it knows the model, else the default
 const fakePi = mkdtempSync(join(tmpdir(), 'fake-pi-'));
 const dataDir = join(fakePi, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
@@ -158,6 +169,8 @@ check('providers: pi keeps "does not reason" for a model it knows, found by the 
 check('providers: pi refuses a model the provider does not list', (() => { try { getDriver('pi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
 check('providers: kimi refuses a model the provider does not list', (() => { try { getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
 check('providers: mcode gives the commands to add and remove it, under its own prefix', applied.mcode.global.add.includes('speclock-mm') && applied.mcode.global.remove.includes('custom_provider:speclock-mm'));
+const mcodeOpenai = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://e.example/v1', model: 'm1', protocol: 'openai' });
+check('providers: mcode supports openai-completions as well as anthropic-messages', mcodeOpenai.global.add.includes('openai-completions') && applied.mcode.global.add.includes('anthropic-messages'));
 
 // the packages and standalone binaries the preflight has to find
 const wanted = wantedPackages();
