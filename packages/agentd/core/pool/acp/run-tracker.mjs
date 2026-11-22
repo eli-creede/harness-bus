@@ -10,13 +10,15 @@ import { appendEntry } from '../../records/index.mjs';
 import { inputText, outputText } from '../tool-text.mjs';
 import { noteSession } from '../store.mjs';
 
-const finished = (status) => status === 'completed' || status === 'failed';
+const finished = (status) =>
+  status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
 
 export class RunTracker {
   /** `getRun()` is the run that is going on (or null). */
-  constructor({ name, getRun }) {
+  constructor({ name, getRun, getContextSize = null }) {
     this.name = name;
     this.getRun = getRun;
+    this.getContextSize = getContextSize;
     /** Set by the front end: receives (jobId, progressPayload). */
     this.sink = null;
     /** Any update is a sign of life; open tool calls mean the agent is waiting on something. */
@@ -92,10 +94,12 @@ export class RunTracker {
       return;
     }
     if (u.sessionUpdate === 'usage_update') {
+      const configuredSize = this.getContextSize?.() ?? null;
+      const size = configuredSize ?? u.size ?? null;
       const ctx = {
         used: u.used ?? null,
-        size: u.size ?? null,
-        percent: u.used != null && u.size ? +((u.used / u.size) * 100).toFixed(1) : null,
+        size,
+        percent: u.used != null && size ? +((u.used / size) * 100).toFixed(1) : null,
       };
       if (run) {
         run.context = ctx;
@@ -223,5 +227,24 @@ export class RunTracker {
     }
     run.flushed = run.text.length;
     run.segAt = null;
+  }
+
+  /** Close any tool calls left open when a run fails or aborts, so the transcript never shows a forever-running tool. */
+  closeOpenTools(run, detail = null) {
+    if (!run?.sessionId || !this.openTools.size) return;
+    for (const toolCallId of [...this.openTools]) {
+      const tool = run.tools?.get(toolCallId);
+      appendEntry(this.name, run.sessionId, {
+        role: 'tool',
+        jobId: run.jobId,
+        toolCallId,
+        title: tool?.title ?? null,
+        kind: null,
+        status: 'failed',
+        input: tool?.input ?? null,
+        output: detail ? `中断：${String(detail).slice(0, 240)}` : '中断',
+      });
+    }
+    this.openTools.clear();
   }
 }

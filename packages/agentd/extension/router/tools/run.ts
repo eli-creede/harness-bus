@@ -25,7 +25,7 @@ export const runTool = defineTool({
 		model: Type.Optional(
 			Type.String({ description: "Model value from agent_models to apply first." }),
 		),
-		timeout: Type.Optional(Type.String({ description: 'Give up after this much silence from the agent, e.g. "30s", "10m". Default "10m". A running tool call (build, long command) is not silence, and the agent keeps going as long as it reports progress.' })),
+		timeout: Type.Optional(Type.String({ description: 'Give up after this much silence from the agent, e.g. "30s", "4m". Default "4m". A running tool call (build, long command) is not silence, and the agent keeps going as long as it reports progress.' })),
 		retry_of: Type.Optional(
 			Type.String({
 				description:
@@ -40,7 +40,7 @@ export const runTool = defineTool({
 		const agent = String(params.agent ?? "").trim();
 		// A malformed call (the model dropped the argument) must not go to some other executor: say what is missing and what exists.
 		if (!agent) throw new Error("agent is required: name the executor to send this to, as listed in the roster / agent_instances. Nothing was sent.");
-		const timeoutMs = parseDuration(params.timeout ?? "10m");
+		const timeoutMs = parseDuration(params.timeout ?? "4m");
 		if (!params.wait) {
 			// The daemon keeps the task and delivers the answer to this dispatcher when it ends (daemon/reports.mjs).
 			const sent = await c.call("run", { agent, prompt: params.prompt, model: params.model, timeoutMs, retryOf: params.retry_of, async: true, report: true });

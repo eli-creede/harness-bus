@@ -7,9 +7,9 @@
 
 import { appendEntry } from '../../records/index.mjs';
 import { COMPACT_PROMPT, maybeCompact } from '../compaction.mjs';
-import { CANCEL_GRACE_MS, CONFIG, MAX_RUN_MS, log } from '../config.mjs';
+import { CANCEL_GRACE_MS, CONFIG, IDLE_RUN_MS, MAX_RUN_MS, log } from '../config.mjs';
 import { mcpServersOf } from '../mcp.mjs';
-import { providerForSpawn } from '../providers.mjs';
+import { getProvider, providerForSpawn } from '../providers.mjs';
 import { modelName, runMetrics } from '../metrics.mjs';
 import { MAX_PROCESSES, START_ATTEMPTS, aliveCount, withStartLock } from '../registry.mjs';
 import { entry, noteSession, saved } from '../store.mjs';
@@ -28,6 +28,12 @@ const NUDGE = {
   tool_as_text:
     '【系统提示】你上一条回复把工具调用写成了普通文字（出现了 <｜DSML｜、<function=…> 或 <parameter=…> 这样的标记），这样不会真正执行。请直接发起真正的工具调用，文字保持简短，接着做刚才没做完的事。',
 };
+const NET_CONTINUE =
+  '【系统提示】刚才流式连接发生了一次网络闪断。你之前的进度和工具修改都在，请不要重复已经完成的步骤，直接接着刚才中断的位置继续完成并给出结果。';
+const BUSY_CONFLICT_RE =
+  /already in[- ]flight|another (?:turn|prompt|request)|still (?:running|in progress)|agent[_ ]busy|turn\.agent_busy|\bbusy\b|正在进行|进行中/i;
+const TRANSIENT_NET_RE =
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_SOCKET|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset)\b|\bupstream error:\s*terminated\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
 export class AcpClient {
   constructor(name, spec) {
@@ -84,7 +90,7 @@ export class AcpClient {
     // -- streaming / metrics --
     /** The runs: the one going on, the last thirty, how long they took. */
     this.runs = new RunLog({ name });
-    this.tracker = new RunTracker({ name, getRun: () => this.run });
+    this.tracker = new RunTracker({ name, getRun: () => this.run, getContextSize: () => this.configuredContextSize() });
 
     /** Called when the agent process exits unexpectedly. */
     this.onExit = null;
@@ -159,9 +165,10 @@ export class AcpClient {
       const prov = providerForSpawn({ driver, name: this.name, choice, env });
       env = { ...env, ...prov.env };
       extraArgs = prov.args;
-      // the model that provider needs, unless the executor was given one of its own
-      if (prov.model && !this.spec.model) this.preferModel = prov.model;
+      // the model that provider needs (when a provider is chosen, its model supersedes any native CLI model)
+      if (prov.model) this.preferModel = prov.model;
     }
+    this.spawnedEnv = env;
     this.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
   }
 
@@ -278,6 +285,20 @@ export class AcpClient {
   }
   get lastUsage() {
     return this.tracker.lastUsage;
+  }
+
+  /** Context window size explicitly configured on this executor's custom provider for the active model, or null. */
+  configuredContextSize() {
+    const choice = typeof this.spec.provider === 'function' ? this.spec.provider() : this.spec.provider;
+    if (!choice?.id) return null;
+    try {
+      const p = getProvider(choice.id);
+      const model = choice.model || p.models?.[0];
+      const n = model ? Number(p.contexts?.[model]) : NaN;
+      return Number.isFinite(n) && n >= 1000 ? n : null;
+    } catch {
+      return null;
+    }
   }
 
   // The line's state, under the names the rest of the daemon and the tests use.
@@ -460,7 +481,7 @@ export class AcpClient {
    * Start a prompt and return `{ jobId, done }` immediately, so the caller can
    * report the job id before the run finishes (async / streaming mode).
    */
-  startPrompt(text, { timeoutMs = 300_000, cwd, reset, sessionId, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs = IDLE_RUN_MS, cwd, reset, sessionId, meta = null, display = null } = {}) {
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,
@@ -516,6 +537,61 @@ export class AcpClient {
     run.spawnsAtStart = this.spawnCount;
   }
 
+  /** Send one `session/prompt`, retrying briefly if the CLI has not finished releasing the previous turn's lock yet. */
+  async _promptTurn(promptText, timeoutMs) {
+    let lastErr;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        return await this._request(
+          'session/prompt',
+          { sessionId: this.sessionId, prompt: [{ type: 'text', text: this._withRules(promptText) }] },
+          { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+        );
+      } catch (err) {
+        lastErr = err;
+        if (!this.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message) || attempt === 3) throw err;
+        const waitMs = Math.min(1200 * 2 ** attempt, Math.max(60, Math.floor(timeoutMs / 4)));
+        log(`[${this.name}] session still releasing lock (${err.message}); retrying in ${waitMs}ms (${attempt + 1}/3)`);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    }
+    throw lastErr;
+  }
+
+  /** Run one prompt turn, auto-continuing at most once per run on a pure transient network/stream drop. */
+  async _promptWithRecovery(run, promptText, { timeoutMs, meta }) {
+    try {
+      return await this._promptTurn(promptText, timeoutMs);
+    } catch (err) {
+      const canRecover =
+        !run.netRetried &&
+        this.child &&
+        this.run === run &&
+        !run.cancelRequested &&
+        !err.forced &&
+        err.kind !== 'timeout' &&
+        TRANSIENT_NET_RE.test(err.message);
+      if (!canRecover) throw err;
+      run.netRetried = true;
+      const waitMs = Math.min(2000, Math.max(60, Math.floor(timeoutMs / 5)));
+      log(`[${this.name}] transient stream drop (${err.message}); continuing once after ${waitMs}ms`);
+      this.tracker.flushPieces(run);
+      this.tracker.closeOpenTools(run, err.message);
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (!this.child || this.run !== run || run.cancelRequested) throw err;
+      appendEntry(this.name, this.sessionId, {
+        role: 'user',
+        jobId: run.jobId,
+        ...meta,
+        text: '（网络闪断自动续接）流连接短暂中断，正在接着刚才的进度继续…',
+        model: run.model,
+      });
+      this.tracker.lastKind = null;
+      this.tracker.textMark = this.tracker.streamedText.length;
+      return await this._promptTurn(NET_CONTINUE, timeoutMs);
+    }
+  }
+
   /** Write what was asked into the transcript, give it to the CLI and wait for the end of the turn. */
   async _sendPrompt(run, text, { timeoutMs, meta, display }) {
     appendEntry(this.name, this.sessionId, {
@@ -525,14 +601,18 @@ export class AcpClient {
       text: display ?? text,
       model: run.model,
     });
-    let res = await this._request(
-      'session/prompt',
-      { sessionId: this.sessionId, prompt: [{ type: 'text', text: this._withRules(text) }] },
-      { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
-    );
+    let res = await this._promptWithRecovery(run, text, { timeoutMs, meta });
     // An answer without a stop reason is not "the turn ended": some CLIs (seen with opencode) answer while the model is still
     // calling tools. Wait until it has gone quiet before calling the run over, so the reply is what it finally said.
     if (!res?.stopReason) await this._untilQuiet(run, timeoutMs);
+    if (!this.tracker.streamedText.trim() && this.spec.driver?.turnError) {
+      const cliErr = this.spec.driver.turnError({ sessionId: this.sessionId, env: this.spawnedEnv, sinceMs: run.startedAt });
+      if (cliErr) {
+        const err = new Error(cliErr);
+        err.source = 'cli';
+        throw err;
+      }
+    }
     // A turn that ended on a thought or a tool result, or on a tool call written out as text, is not finished: cheap models do
     // this halfway through a task (they answer with nothing, or with the call as text). Ask it to go on, a couple of times.
     // not for a command (a compaction ends without saying anything, and that is right)
@@ -540,16 +620,31 @@ export class AcpClient {
     for (let n = 0; n < MAX_NUDGES; n += 1) {
       const why = nudgeable && this.child && this.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? this.tracker.unfinished() : null;
       if (!why) break;
+      // Wait briefly for late tool updates and the CLI's internal turn lock to settle before sending a follow-up prompt.
+      const settleDeadline = Date.now() + (res?.stopReason ? 250 : Math.min(3000, Math.max(100, Math.floor(timeoutMs / 2))));
+      while (this.openTools.size > 0 && this.child && this.run === run && !run.cancelRequested && Date.now() < settleDeadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      this.openTools.clear();
+      const settleMs = Number(process.env.AGENTD_NUDGE_SETTLE_MS ?? Math.min(600, Math.max(20, Math.floor(timeoutMs / 30))));
+      if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+      if (!this.child || this.run !== run || run.cancelRequested) break;
+      const whyAfterSettle = this.tracker.unfinished();
+      if (!whyAfterSettle) break;
       run.nudges = n + 1;
-      log(`[${this.name}] the turn ended without a result (${why}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
-      appendEntry(this.name, this.sessionId, { role: 'user', jobId: run.jobId, ...meta, text: `（自动提醒）${NUDGE[why].replace(/^【系统提示】/, '')}`, model: run.model });
+      log(`[${this.name}] the turn ended without a result (${whyAfterSettle}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
+      appendEntry(this.name, this.sessionId, { role: 'user', jobId: run.jobId, ...meta, text: `（自动提醒）${NUDGE[whyAfterSettle].replace(/^【系统提示】/, '')}`, model: run.model });
       this.tracker.lastKind = null;
       this.tracker.textMark = this.tracker.streamedText.length;
-      res = await this._request(
-        'session/prompt',
-        { sessionId: this.sessionId, prompt: [{ type: 'text', text: this._withRules(NUDGE[why]) }] },
-        { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
-      );
+      try {
+        res = await this._promptWithRecovery(run, NUDGE[whyAfterSettle], { timeoutMs, meta });
+      } catch (err) {
+        if (BUSY_CONFLICT_RE.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0)) {
+          log(`[${this.name}] session stayed busy on nudge (${err.message}); preserving partial work`);
+          break;
+        }
+        throw err;
+      }
       if (!res?.stopReason) await this._untilQuiet(run, timeoutMs);
     }
     run.unfinished = nudgeable && this.child && this.run === run && res?.stopReason !== 'cancelled' ? this.tracker.unfinished() : null;
@@ -604,6 +699,7 @@ export class AcpClient {
     run.forced = Boolean(err.forced);
     // Record the failure and any partial answer, so the transcript has no gap.
     this.tracker.flushPieces(run);
+    this.tracker.closeOpenTools(run, err.message);
     appendEntry(this.name, run.sessionId, {
       role: 'error',
       jobId: run.jobId,

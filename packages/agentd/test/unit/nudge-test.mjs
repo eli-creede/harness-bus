@@ -27,6 +27,8 @@ writeFileSync(
   `
 const send = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 let current = '';
+let busyOnce = false;
+let droppedOnce = false;
 process.stdin.on('data', (d) => {
   for (const line of String(d).split(String.fromCharCode(10)).filter(Boolean)) {
     const m = JSON.parse(line);
@@ -36,10 +38,27 @@ process.stdin.on('data', (d) => {
       const text = m.params.prompt[0].text;
       const update = (u) => send({ method: 'session/update', params: { sessionId: 'S1', update: u } });
       const say = (t) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } });
-      const tool = () => { update({ sessionUpdate: 'tool_call', toolCallId: 't' + Math.random(), title: 'bash', status: 'in_progress' }); update({ sessionUpdate: 'tool_call_update', toolCallId: 't', status: 'completed' }); };
+      const tool = () => { const tid = 't' + Math.random(); update({ sessionUpdate: 'tool_call', toolCallId: tid, title: 'bash', status: 'in_progress' }); update({ sessionUpdate: 'tool_call_update', toolCallId: tid, status: 'completed' }); };
       const isNudge = text.includes('系统提示');
       if (!isNudge) current = text;
       if (current.startsWith('halfway')) { if (isNudge) say('finished it'); else tool(); }
+      else if (current.startsWith('busy-nudge')) {
+        if (isNudge && !busyOnce) {
+          busyOnce = true;
+          send({ id: m.id, error: { code: -32000, message: 'session already in flight' } });
+          continue;
+        }
+        if (isNudge) say('finished after lock settled');
+        else tool();
+      } else if (current.startsWith('net-drop')) {
+        if (!droppedOnce) {
+          droppedOnce = true;
+          tool();
+          send({ id: m.id, error: { code: -32000, message: 'model call failed: fetch failed (ECONNRESET)' } });
+          continue;
+        }
+        say('recovered after net drop');
+      }
       else if (current.startsWith('astext')) { if (isNudge) { tool(); say('done for real'); } else say('<｜DSML｜ invoke name="bash">'); }
       else if (current.startsWith('never')) { tool(); }
       else if (current.startsWith('/')) { tool(); }
@@ -70,6 +89,12 @@ check('a turn that ends with a message is left alone', !(fine instanceof Error) 
 
 const cmd = await run('/compact');
 check('a command is not asked to go on', !(cmd instanceof Error) && !cmd.metrics.attention.some((x) => /auto_continued|ended_without/.test(x.code)), JSON.stringify(cmd.metrics?.attention));
+
+const busyRes = await a.startPrompt('busy-nudge', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
+check('a nudge rejected once as "already in flight" backs off and succeeds', !(busyRes instanceof Error) && /finished after lock settled/.test(busyRes.text), busyRes.text ?? busyRes.message);
+
+const netRes = await a.startPrompt('net-drop', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
+check('a transient network drop (ECONNRESET) auto-continues once and preserves the run', !(netRes instanceof Error) && /recovered after net drop/.test(netRes.text), netRes.text ?? netRes.message);
 
 await a.shutdown();
 console.log(process.exitCode ? '\n=> ✗ NUDGE BROKEN' : '\n=> ✓ NUDGE OK');
