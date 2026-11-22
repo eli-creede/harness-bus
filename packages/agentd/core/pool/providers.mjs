@@ -14,7 +14,18 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyProvider, checkEndpoint, discoverModels, drivers, getDriver, scrub, testProvider } from '@speclock-scaffold/drivers';
+import {
+  applyProvider,
+  checkEndpoint,
+  discoverModels,
+  drivers,
+  getDriver,
+  providerProtocolOf,
+  removeGlobalProvider,
+  scrub,
+  syncGlobalProvider,
+  testProvider,
+} from '@speclock-scaffold/drivers';
 import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
 import { currentInstall, piPaths } from './install.mjs';
 
@@ -123,6 +134,17 @@ export function removeProvider(id) {
   if (!data.providers[id]) throw new Error(`unknown provider "${id}"`);
   delete data.providers[id];
   persist(data);
+  const agentdRoot = process.env.AGENTD_ROOT || fileURLToPath(new URL('../..', import.meta.url));
+  const install = currentInstall();
+  for (const d of Object.values(drivers)) {
+    if (d.provider?.scope === 'global') {
+      try {
+        removeGlobalProvider({ driver: d, install, agentdRoot, providerId: id });
+      } catch {
+        /* ignore cleanup errors when CLI is absent */
+      }
+    }
+  }
   return { id, removed: true };
 }
 
@@ -148,33 +170,36 @@ export function providerSupport(p) {
   return Object.values(drivers).map((d) => {
     const cap = d.provider;
     if (!cap) return { type: d.type, label: d.label, supported: false, reason: 'no way to take another provider' };
-    const has = Boolean(p.endpoints?.[cap.protocol]);
+    const proto = providerProtocolOf(d, p.endpoints);
+    const has = Boolean(proto && p.endpoints?.[proto]);
+    const needed = Array.isArray(cap.protocols) && cap.protocols.length > 1 ? cap.protocols.join(' / ') : cap.protocol;
     return {
       type: d.type,
       label: d.label,
       supported: has,
       enabled: (p.types ?? []).includes(d.type),
-      protocol: cap.protocol,
+      protocol: proto || cap.protocol,
       scope: cap.scope,
-      reason: has ? null : `needs an ${cap.protocol} endpoint`,
+      reason: has ? null : `needs an ${needed} endpoint`,
     };
   });
 }
 
 /**
- * Check that an executor may use a provider, and which model: `{ id, model }` or null. A CLI that keeps providers in its
- * own configuration (scope "global") is not started with one: it would have to change that configuration for good.
+ * Check that an executor may use a provider, and which model: `{ id, model }` or null. A CLI with `scope: 'global'` (`mcode`)
+ * may also use one once ticked in the provider's settings: its isolated `speclock-<id>` entry is synced automatically on spawn.
  */
 export function cleanInstanceProvider(value, type) {
   if (value == null || value === '' || value.id === '' || value.id == null) return null;
   const driver = getDriver(type);
   if (!driver?.provider) throw new Error(`${type} cannot use another provider`);
-  if (driver.provider.scope !== 'process') {
-    throw new Error(`${type} keeps its providers in its own configuration, so an executor cannot be started with one; use the provider test to see that it works`);
-  }
   const p = getProvider(String(value.id));
   if (!p.types.includes(type)) throw new Error(`provider "${p.id}" is not enabled for ${type}: tick it in the provider's settings first`);
-  if (!p.endpoints[driver.provider.protocol]) throw new Error(`provider "${p.id}" has no ${driver.provider.protocol} endpoint, which ${type} needs`);
+  const proto = providerProtocolOf(driver, p.endpoints);
+  if (!proto || !p.endpoints[proto]) {
+    const needed = Array.isArray(driver.provider.protocols) && driver.provider.protocols.length > 1 ? driver.provider.protocols.join(' or ') : driver.provider.protocol;
+    throw new Error(`provider "${p.id}" has no ${needed} endpoint, which ${type} needs`);
+  }
   const model = String(value.model || p.models[0]);
   return { id: p.id, model: model.slice(0, 200) };
 }
@@ -191,6 +216,10 @@ export function providerForSpawn({ driver, name, choice, env }) {
   const dir = projectPath(name, 'provider-config', String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_'));
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
+  if (r.applied?.global) {
+    const agentdRoot = process.env.AGENTD_ROOT || fileURLToPath(new URL('../..', import.meta.url));
+    syncGlobalProvider({ driver, install: currentInstall(), agentdRoot, applied: r.applied, dir, env: { ...process.env, ...env, ...r.env } });
+  }
   return { env: r.env, args: r.args, model: r.model };
 }
 
@@ -202,7 +231,8 @@ export function providerForDispatcher({ project, choice, env }) {
 
 /**
  * Test a provider: the endpoints themselves first (one request each), then every CLI that can take it, at the same time.
- * A CLI whose protocol's endpoint was refused is not started: the answer would be the same, and slower.
+ * Only an unreachable endpoint (`status === null`: DNS/TCP failure) skips launching CLIs; an HTTP 4xx on the raw pre-check
+ * (e.g. gateways requiring CLI-native headers) still lets each CLI test its own real connection.
  */
 export async function testProviderAll(id, { model, types } = {}) {
   const p = getProvider(id);
@@ -220,12 +250,12 @@ export async function testProviderAll(id, { model, types } = {}) {
   const wanted = Object.values(drivers).filter((d) => p.types.includes(d.type) && (!types || types.includes(d.type)));
   const results = await Promise.all(
     wanted.map(async (d) => {
-      const proto = d.provider?.protocol;
+      const proto = providerProtocolOf(d, p.endpoints);
       const ep = proto ? endpoints[proto] : null;
       if (!d.provider) return { type: d.type, ok: false, skipped: 'no way to take another provider', detail: 'no way to take another provider', ms: 0 };
       if (!ep) return { type: d.type, ok: false, skipped: `needs an ${proto} endpoint`, detail: `needs an ${proto} endpoint, and this provider has none`, ms: 0 };
-      if (!ep.ok && ep.status != null) {
-        return { type: d.type, ok: false, skipped: 'endpoint refused', detail: `the ${proto} endpoint refused the test request (${ep.status}): ${ep.detail}`, ms: 0 };
+      if (!ep.ok && ep.status === null) {
+        return { type: d.type, ok: false, skipped: 'endpoint unreachable', detail: `the ${proto} endpoint could not be reached: ${ep.detail}`, ms: 0 };
       }
       const workRoot = mkdtempSync(join(tmpdir(), `provider-test-${d.type}-`));
       try {

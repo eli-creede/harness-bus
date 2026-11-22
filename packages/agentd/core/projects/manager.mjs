@@ -544,8 +544,14 @@ export async function updateInstance(projectId, id, { role, model, effort, name,
     // A process that is running keeps the endpoint it started with: stop it so the next use starts it with the new one.
     const next = cleanInstanceProvider(provider, inst.type);
     if (agent.busy) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
-    if (next) inst.provider = next;
-    else delete inst.provider;
+    if (next) {
+      inst.provider = next;
+      if (model === undefined) {
+        inst.model = null;
+        agent.spec.model = null;
+        await agent.chooseModel(null);
+      }
+    } else delete inst.provider;
     if (agent.child) await agent.shutdown();
   }
   if (compactAt !== undefined) {
@@ -576,11 +582,15 @@ export async function stopInstances(projectId, { force = false } = {}) {
   const agents = instancesOf(projectId);
   const busy = busyOf(agents);
   if (busy.length && !force) throw new Error(`running: ${busy.join(', ')}`);
+  const aliveBefore = agents.filter((a) => Boolean(a.child)).length;
   for (const a of agents) {
     if (a.busy) await Promise.resolve(a.cancel()).catch(() => {});
     await a.shutdown();
   }
-  return { project: projectId, stopped: agents.filter((a) => !a.child).length, busy };
+  if (aliveBefore > 0 && process.platform === 'win32') {
+    await new Promise((r) => setTimeout(r, 300)); // let taskkill release Windows directory handles
+  }
+  return { project: projectId, stopped: aliveBefore, busy };
 }
 
 export async function removeInstance(projectId, id, { force = false } = {}) {

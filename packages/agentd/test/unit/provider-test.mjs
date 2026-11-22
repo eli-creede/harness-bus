@@ -21,6 +21,7 @@ process.env.AGENTD_DATA_DIR = dir;
 
 const { check } = await import('../lib/scheduler.mjs');
 const { cleanInstanceProvider, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/pool/providers.mjs');
+const { buildInstance, contextOf } = await import('../../core/pool/index.mjs');
 const { checkEndpoint, discoverModels, getDriver } = await import('@speclock-scaffold/drivers');
 
 console.log('\n=== providers ===\n');
@@ -67,14 +68,19 @@ saveProvider({ ...spec, apiKey: '', types: ['claude', 'codex', 'dsh', 'kimi', 'o
 
 // 3
 const support = Object.fromEntries(providerSupport(getProvider('acme')).map((s) => [s.type, s]));
-check('support says which CLIs can take it: the OpenAI ones yes, the Anthropic ones no (no such endpoint), and agy never', support.opencode.supported && support.dsh.supported && support.codex.supported && support.pi.supported && support.kimi.supported && !support.claude.supported && !support.mcode.supported && !support.agy.supported && /no way/.test(support.agy.reason), JSON.stringify(Object.entries(support).map(([k, v]) => `${k}:${v.supported}`)));
+check('support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode yes, claude no (needs anthropic), and agy never', support.opencode.supported && support.dsh.supported && support.codex.supported && support.pi.supported && support.kimi.supported && support.mcode.supported && !support.claude.supported && !support.agy.supported && /no way/.test(support.agy.reason), JSON.stringify(Object.entries(support).map(([k, v]) => `${k}:${v.supported}`)));
 check('a CLI that cannot take another provider is refused on an executor', /cannot use another provider/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'agy')) ?? ''));
 check('an executor may be given it when its CLI can start with it', cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'opencode').model === 'm2');
 check('the first model is the default', cleanInstanceProvider({ id: 'acme' }, 'dsh').model === 'm1');
 check('no provider is no provider', cleanInstanceProvider(null, 'dsh') === null && cleanInstanceProvider({ id: '' }, 'dsh') === null);
 check('a CLI that needs the other protocol is refused', /no anthropic endpoint/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'claude')) ?? ''));
 saveProvider({ ...spec, apiKey: '', endpoints: { openai: 'https://api.acme.test/v1', anthropic: 'https://api.acme.test/anthropic' } });
-check('mcode keeps providers in its own configuration, so an executor cannot have one', /own configuration/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'mcode')) ?? ''));
+check('mcode is refused until enabled in the provider settings, and accepted once enabled', /not enabled for mcode/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'mcode')) ?? '') && (() => {
+  saveProvider({ ...spec, apiKey: '', endpoints: { openai: 'https://api.acme.test/v1', anthropic: 'https://api.acme.test/anthropic' }, types: ['claude', 'codex', 'dsh', 'kimi', 'mcode', 'opencode', 'pi'] });
+  const ok = cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'mcode')?.model === 'm2';
+  saveProvider({ ...spec, apiKey: '', endpoints: { openai: 'https://api.acme.test/v1', anthropic: 'https://api.acme.test/anthropic' }, types: ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'pi'] });
+  return ok;
+})());
 check('an unknown provider is refused', /unknown provider/.test(throws(() => cleanInstanceProvider({ id: 'nope' }, 'dsh')) ?? ''));
 
 // 4
@@ -109,6 +115,18 @@ check('the Anthropic check posts to v1/messages with the key in x-api-key', seen
 const refused = await checkEndpoint({ protocol: 'openai', endpoint: `${base}/v1`, apiKey: 'wrong-key-0123456789', model: 'm1' });
 check('a refused key is reported with the endpoint\'s own words', !refused.ok && refused.status === 401 && /invalid key/.test(refused.detail), refused.detail);
 check('and the key is not repeated in the report', !refused.detail.includes('wrong-key-0123456789'), refused.detail);
+let ocHeaders = {};
+const ocCheck = await checkEndpoint({
+  protocol: 'openai',
+  endpoint: 'https://opencode.ai/inference/go/openai/v1',
+  apiKey: KEY,
+  model: 'm1',
+  fetchImpl: async (_url, init) => {
+    ocHeaders = init.headers;
+    return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+  },
+});
+check('checkEndpoint sends x-opencode-session and user-agent for opencode.ai endpoints', ocCheck.ok && /^ses_[0-9a-f]{24}$/.test(ocHeaders['x-opencode-session'] ?? '') && Boolean(ocHeaders['user-agent']), JSON.stringify(ocHeaders));
 // model discovery
 const listing = createServer((req, res) => {
   const ok = req.headers.authorization === `Bearer ${KEY}` || req.headers['x-api-key'] === KEY;
@@ -143,6 +161,11 @@ check("pi's models carry the context length, and a model without one is left to 
 const kimiApplied = getDriver('kimi').provider.apply({ provider: { id: 'ctx-demo', apiKey: KEY, models: ['big', 'small'], contexts: { big: 1_000_000 } }, endpoint: 'https://x.example/v1', model: 'big', dir: '/tmp/x' });
 const kimiToml = kimiApplied.files.find((x) => x.name === 'config.toml').content;
 check("kimi's config.toml carries the context length, and defaults when none is given", kimiToml.includes('max_context_size = 1000000') && kimiToml.includes('max_context_size = 262144'), kimiToml);
+const codexInst = buildInstance({ id: 'ctx-codex', type: 'codex', cwd: dir, provider: { id: 'ctx-demo', model: 'big' } });
+codexInst.sessionId = 'S-ctx';
+codexInst.tracker.onUpdate({ sessionUpdate: 'usage_update', used: 100_000, size: 258_400 }, 'S-ctx');
+const codexCtx = contextOf(codexInst);
+check("an executor's context percent uses the provider's configured window instead of codex's 258K fallback", codexCtx?.size === 1_000_000 && codexCtx?.percent === 10, JSON.stringify(codexCtx));
 
 server.close();
 const down = await checkEndpoint({ protocol: 'openai', endpoint: 'http://127.0.0.1:1/v1', apiKey: KEY, model: 'm1', timeoutMs: 3000 });
