@@ -53,6 +53,9 @@ interface UiState {
    */
   viewing: Record<string, string>;
   setViewing: (key: string, sessionId: string | null) => void;
+  /** Members whose new-session handshake is currently in flight, so the composer holds off until ready. */
+  creatingSession: Record<string, boolean>;
+  setCreatingSession: (key: string, busy: boolean) => void;
   setProject: (id: string) => void;
   select: (key: string) => void;
   setDrawer: (open: boolean) => void;
@@ -90,6 +93,14 @@ export const useUi = create<UiState>((set) => ({
       if (sessionId) viewing[key] = sessionId;
       else delete viewing[key];
       return { viewing, conversationVersion: s.conversationVersion + 1 };
+    }),
+  creatingSession: {},
+  setCreatingSession: (key, busy) =>
+    set((s) => {
+      const creatingSession = { ...s.creatingSession };
+      if (busy) creatingSession[key] = true;
+      else delete creatingSession[key];
+      return { creatingSession };
     }),
   setProject: (id) => {
     localStorage.setItem('project', id);

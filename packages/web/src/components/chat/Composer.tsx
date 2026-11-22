@@ -18,6 +18,7 @@ export function Composer({ placeholder, busy, onSend }: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
   const project = useUi((s) => s.project);
   const sel = useUi((s) => s.sel);
+  const creating = useUi((s) => Boolean(s.creatingSession[s.sel]));
 
   // Grow with the text up to a limit, then scroll.
   useLayoutEffect(() => {
@@ -28,6 +29,7 @@ export function Composer({ placeholder, busy, onSend }: Props) {
   }, [text]);
 
   const submit = async () => {
+    if (creating) return;
     const t = text.trim();
     if (!t) return;
     setText('');
@@ -62,7 +64,7 @@ export function Composer({ placeholder, busy, onSend }: Props) {
         ref={box}
         rows={1}
         value={text}
-        placeholder={placeholder}
+        placeholder={creating ? '正在初始化新会话，握手完成后即可发送…' : placeholder}
         aria-label="消息"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -78,8 +80,8 @@ export function Composer({ placeholder, busy, onSend }: Props) {
           {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
         </Button>
       ) : null}
-      <Button type="submit" variant="primary" size="none" className="size-8 disabled:opacity-20" title="发送" aria-label="发送" disabled={!text.trim()}>
-        <ArrowUp className="size-4" />
+      <Button type="submit" variant="primary" size="none" className="size-8 disabled:opacity-20" title={creating ? '正在初始化新会话…' : '发送'} aria-label="发送" disabled={creating || !text.trim()}>
+        {creating ? <Spinner /> : <ArrowUp className="size-4" />}
       </Button>
     </form>
   );

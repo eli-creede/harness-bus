@@ -454,7 +454,8 @@ export function useConversation(project: string, sel: string, member: Member | u
           }
         } else {
           echoed.current.push(text);
-          await api('POST', `/api/agents/${enc(sel)}/run`, { prompt: text, sessionId: sessionId.current || undefined });
+          const targetSession = useUi.getState().viewing[sel] || undefined;
+          await api('POST', `/api/agents/${enc(sel)}/run`, { prompt: text, sessionId: targetSession });
           mark({ ack: true });
           if (startedHere) phaseOf('已收到，开始处理');
         }

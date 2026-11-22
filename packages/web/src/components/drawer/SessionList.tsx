@@ -4,8 +4,10 @@ import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
 import { Empty } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
+import { useUi } from '@/store';
 import { SectionHead } from './parts';
 
 export interface SessionRowData {
@@ -108,7 +110,9 @@ export function SessionList({ rows, error, emptyText, onUse, onRename, onDelete 
 }
 
 /** The "会话" block of a settings page: its title, a button for a new one, and the list. */
-export function SessionsSection({ onNew, ...list }: Props & { onNew: () => Promise<void> }) {
+export function SessionsSection({ onNew, busyKey, ...list }: Props & { onNew: () => Promise<string | void>; busyKey?: string }) {
+  const [creating, setCreating] = useState(false);
+  const setCreatingSession = useUi((s) => s.setCreatingSession);
   return (
     <section>
       <SectionHead
@@ -116,16 +120,29 @@ export function SessionsSection({ onNew, ...list }: Props & { onNew: () => Promi
         action={
           <Button
             variant="link"
+            disabled={creating}
             onClick={async () => {
+              if (creating) return;
+              setCreating(true);
+              if (busyKey) setCreatingSession(busyKey, true);
               try {
-                await onNew();
-                toast('已新建会话');
+                const msg = await onNew();
+                toast(msg || '已新建会话');
               } catch (e) {
                 toast((e as Error).message);
+              } finally {
+                setCreating(false);
+                if (busyKey) setCreatingSession(busyKey, false);
               }
             }}
           >
-            ＋ 新建
+            {creating ? (
+              <>
+                <Spinner /> 新建中…
+              </>
+            ) : (
+              '＋ 新建'
+            )}
           </Button>
         }
       />

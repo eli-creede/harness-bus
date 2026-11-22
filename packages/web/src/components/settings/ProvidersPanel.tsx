@@ -136,7 +136,7 @@ export function ProvidersPanel() {
           <span className="pt-0.5">CLI</span>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink">
             {clis.map((c) => (
-              <Checkbox key={c.type} checked={edit.d.types.includes(c.type)} onChange={(on) => set({ types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type) })} title={c.scope === 'global' ? '会写入它自己的全局配置：测试时临时加、测完删；执行者暂不能用' : undefined}>
+              <Checkbox key={c.type} checked={edit.d.types.includes(c.type)} onChange={(on) => set({ types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type) })} title={c.scope === 'global' ? '启用后可在该工具执行者中直接选用：启动时同步独立配置项 speclock-<id>，不改默认登录、不落盘明文密钥' : undefined}>
                 {c.label}
               </Checkbox>
             ))}
@@ -176,6 +176,11 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
   const ok = usable.filter((s) => byType.get(s.type)?.ok).length;
   const ran = usable.filter((s) => byType.has(s.type)).length;
   const busy = testing !== null;
+  const precheckWarn = tested
+    ? Object.entries(tested.endpoints)
+        .filter(([, ep]) => !ep.ok && ep.status != null)
+        .map(([proto, ep]) => `${proto} 裸探活返回 ${ep.status}`)
+    : [];
   return (
     <li className="card">
       <div className="flex items-center gap-2 px-2.5 py-2">
@@ -209,7 +214,15 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
       </div>
       {result && 'error' in result ? <div className="px-3 pb-2 text-[12.5px] text-danger">{result.error}</div> : null}
       {expanded ? (
-        <ul className="m-0 grid list-none gap-1 border-t border-line px-3 py-2 text-[12.5px]">
+        <div className="border-t border-line px-3 py-2 text-[12.5px]">
+          {precheckWarn.length > 0 || (ran > 0 && ok < usable.length) ? (
+            <div className="mb-2 rounded bg-hover/60 px-2.5 py-1.5 text-[12px] leading-snug text-muted">
+              {precheckWarn.length > 0
+                ? `接口预检未放行（${precheckWarn.join('、')}），已按各工具真实进程逐一实测；预检或单项未通过不影响保存供执行者尝试。`
+                : '提示：单项测试未通过不影响保存与选用，部分带特殊请求头或环境限制的接口在实际派单时仍可由对应执行者直连尝试。'}
+            </div>
+          ) : null}
+          <ul className="m-0 grid list-none gap-1 p-0">
           {p.support.map((s) => {
             const running = s.enabled && s.supported && (testing === p.id || testing === `${p.id}:${s.type}`);
             const r = running ? undefined : byType.get(s.type);
@@ -227,7 +240,8 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </div>
       ) : null}
     </li>
   );

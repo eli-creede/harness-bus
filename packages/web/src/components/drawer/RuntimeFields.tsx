@@ -6,7 +6,7 @@ import { useProviders } from '@/hooks/queries';
 /** The providers kept on this device that `type` (a CLI, or pi for a dispatcher) may start with. */
 export function useUsableProviders(type: string) {
   const providers = useProviders().data?.providers ?? [];
-  return providers.filter((p) => p.support.some((s) => s.type === type && s.supported && s.enabled && s.scope === 'process'));
+  return providers.filter((p) => p.support.some((s) => s.type === type && s.supported && s.enabled));
 }
 
 interface Props {
@@ -30,17 +30,25 @@ interface Props {
 export function RuntimeFields({ type, providerId, providerModel, onProvider, onProviderModel, base, effort }: Props) {
   const usable = useUsableProviders(type);
   const chosen = usable.find((p) => p.id === providerId);
+  const chosenScope = chosen?.support.find((s) => s.type === type)?.scope;
   const modelOptions = chosen
     ? [...new Set([...chosen.models, ...(providerModel && !chosen.models.includes(providerModel) ? [providerModel] : [])])].map((m) => ({ value: m, label: m }))
     : base.options;
   return (
     <>
       <Field label="供应商">
-        <Select
-          value={providerId}
-          onChange={(id) => onProvider(id, usable.find((p) => p.id === id)?.models[0] ?? '')}
-          options={[{ value: '', label: '自带登录' }, ...usable.map((p) => ({ value: p.id, label: p.name })), ...(providerId && !chosen ? [{ value: providerId, label: `${providerId}（不可用）` }] : [])]}
-        />
+        <div className="grid gap-1">
+          <Select
+            value={providerId}
+            onChange={(id) => onProvider(id, usable.find((p) => p.id === id)?.models[0] ?? '')}
+            options={[{ value: '', label: '自带登录' }, ...usable.map((p) => ({ value: p.id, label: p.name })), ...(providerId && !chosen ? [{ value: providerId, label: `${providerId}（不可用）` }] : [])]}
+          />
+          {chosen && chosenScope === 'global' ? (
+            <small className="text-[11.5px] leading-snug text-muted">
+              启动时自动在工具配置中同步独立项（speclock-{chosen.id}），密钥走进程环境变量，不影响自带默认登录。
+            </small>
+          ) : null}
+        </div>
       </Field>
       <Field label="模型">
         {chosen ? <Select value={providerModel} onChange={onProviderModel} options={modelOptions} /> : <Select value={base.value} onChange={base.onChange} disabled={base.disabled} options={base.options} />}

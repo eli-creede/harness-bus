@@ -141,9 +141,12 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
       </form>
 
       <SessionsSection
+          busyKey={m.key}
           onNew={async () => {
-            await api('POST', `${base}/sessions`, {});
+            setViewing(m.key, null);
+            const r = await api<{ queued?: boolean }>('POST', `${base}/sessions`, {});
             await refreshAll();
+            return r?.queued ? '已排队：当前任务结束后新建会话' : '已新建会话';
           }}
           rows={sessions?.map((s) => ({ key: s.sessionId, title: s.label || s.title || s.sessionId.slice(0, 8), sub: when(s.updatedAt), current: s.sessionId === active, viewing: s.sessionId === viewing, canReturn: s.sessionId === active && viewing != null }))}
           error={sessionsError?.message}

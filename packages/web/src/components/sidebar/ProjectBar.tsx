@@ -49,12 +49,23 @@ export function ProjectBar() {
     }
   };
 
+  const aliveCount = (project?.dispatcher?.alive ? 1 : 0) + (project?.instances.filter((i) => i.alive).length ?? 0);
+
   const stop = async () => {
     setOpen(null);
-    if (!project || !(await confirm({ title: `关闭项目「${project.name}」？`, confirmText: '关闭' }))) return;
+    if (
+      !project ||
+      !(await confirm({
+        title: `停止项目「${project.name}」的全部进程？`,
+        description: '将停止本项目的调度器与全部执行者驻留进程，立即释放工作目录文件锁；项目配置与历史会话全部保留。',
+        confirmText: '停止进程',
+      }))
+    ) {
+      return;
+    }
     try {
-      if (await forceable('关闭项目', (force) => api('POST', `/api/projects/${enc(project.id)}/stop`, { force }))) {
-        toast('项目已关闭');
+      if (await forceable('停止项目全部进程', (force) => api('POST', `/api/projects/${enc(project.id)}/stop`, { force }))) {
+        toast('已停止本项目全部进程');
         await refresh();
       }
     } catch (err) {
@@ -145,9 +156,9 @@ export function ProjectBar() {
             <Ellipsis className="size-4" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-40">
+        <PopoverContent align="end" className="w-48">
           <MenuItem onClick={() => void stop()}>
-            关闭项目
+            停止全部进程{aliveCount > 0 ? `（${aliveCount}）` : ''}
           </MenuItem>
           <MenuItem className="text-danger" onClick={() => void remove()}>
             删除项目

@@ -11,7 +11,7 @@ import { useDraft } from '@/hooks/useDraft';
 import { api, enc, pq } from '@/lib/api';
 import { effortOptions, modelLabel, when } from '@/lib/format';
 import type { PromptMode } from '@/lib/types';
-import { useUi } from '@/store';
+import { DISPATCHER, useUi } from '@/store';
 import { RuntimeFields } from './RuntimeFields';
 import { SessionsSection } from './SessionList';
 import { DraftActions } from './parts';
@@ -176,6 +176,7 @@ export function DispatcherSettings({ projectId }: { projectId: string }) {
       </form>
 
       <SessionsSection
+        busyKey={DISPATCHER}
         onNew={async () => {
           await api('POST', `/api/dispatcher/new${pq(projectId)}`);
           await refreshAll();
