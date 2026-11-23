@@ -15,6 +15,19 @@ export function runMetrics(agent, run) {
   const tps = outputTokens != null && seconds > 0 ? +(outputTokens / seconds).toFixed(1) : null;
   const charsPerSecond = run.text.length && seconds > 0 ? +(run.text.length / seconds).toFixed(1) : null;
 
+  const outcome = outcomeOf(run);
+  const toolCalls = run.tools instanceof Map ? run.tools.size + (run.anonToolCalls ?? 0) : (run.toolCalls ?? 0);
+  const stopReason =
+    outcome === 'cancelled'
+      ? 'cancelled'
+      : outcome === 'timeout'
+        ? 'timeout'
+        : run.error
+          ? run.errorSource === 'cli'
+            ? 'upstream_error'
+            : 'error'
+          : (run.stopReason || 'end_turn');
+
   const metrics = {
     jobId: run.jobId,
     durationMs,
@@ -22,7 +35,8 @@ export function runMetrics(agent, run) {
     chars: run.text.length,
     chunks: run.chunks,
     thinkingChars: run.thoughtChars,
-    stopReason: run.stopReason,
+    toolCalls,
+    stopReason,
     model: run.model,
     modelName: modelName(agent, run.model),
     tokens,
@@ -34,7 +48,7 @@ export function runMetrics(agent, run) {
     logFile: run.logFile,
     error: run.error,
     // How the run ended: done, failed, timeout, cancelled. `forced`: the process had to be killed to end it.
-    outcome: outcomeOf(run),
+    outcome,
     // Who the failure comes from: 'cli' (its own error, forwarded as it came) or 'agentd' (we report it).
     failureSource: run.error ? (run.errorSource ?? 'agentd') : null,
     forced: Boolean(run.forced),

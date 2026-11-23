@@ -13,6 +13,18 @@ const receiptCache = new Map();
 
 export function appendReceipt(agent, result, prompt, eventId = null, task = {}) {
   const m = result?.metrics ?? {};
+  const status = m.outcome ?? (m.error ? 'failed' : m.stopReason === 'cancelled' ? 'cancelled' : 'done');
+  const stopReason =
+    m.stopReason ??
+    (status === 'cancelled'
+      ? 'cancelled'
+      : status === 'timeout'
+        ? 'timeout'
+        : m.error
+          ? m.failureSource === 'cli'
+            ? 'upstream_error'
+            : 'error'
+          : 'end_turn');
   const receipt = {
     ts: new Date().toISOString(),
     eventId,
@@ -23,10 +35,11 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
     caller: task.caller ?? 'user',
     agent,
     sessionId: result?.sessionId ?? null,
-    status: m.outcome ?? (m.error ? 'failed' : m.stopReason === 'cancelled' ? 'cancelled' : 'done'),
+    status,
     forced: Boolean(m.forced),
     failureSource: m.failureSource ?? null,
-    stopReason: m.stopReason ?? null,
+    stopReason,
+    toolCalls: m.toolCalls ?? 0,
     durationMs: m.durationMs ?? null,
     health: m.health ?? 'ok',
     attention: m.attention ?? [],

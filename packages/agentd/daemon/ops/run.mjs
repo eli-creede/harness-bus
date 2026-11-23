@@ -69,17 +69,19 @@ export function runOps(ctx) {
             ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
             : { result }),
         });
-        // The receipt embeds the event id, so history and stream can be joined.
-        ev.receipt = appendReceipt(
-          a.name,
-          error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : result,
-          prompt,
-          ev.id,
-          task,
-        );
+        // Skip writing empty receipts and counting failure streaks for queued jobs dropped before reaching the CLI.
+        if (!error?.neverStarted) {
+          ev.receipt = appendReceipt(
+            a.name,
+            error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : result,
+            prompt,
+            ev.id,
+            task,
+          );
+          const failed = (!!error || !!result?.metrics?.error) && error?.metrics?.outcome !== 'cancelled';
+          noteRunOutcome(a, failed, error?.message ?? result?.metrics?.error ?? '');
+        }
         publish(ev);
-        const failed = (!!error || !!result?.metrics?.error) && error?.metrics?.outcome !== 'cancelled';
-        noteRunOutcome(a, failed, error?.message ?? result?.metrics?.error ?? '');
         if (reporting) {
           const m = error ? error.metrics : result?.metrics;
           const cancelled = m?.outcome === 'cancelled' || result?.stopReason === 'cancelled';

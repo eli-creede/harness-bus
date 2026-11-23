@@ -81,6 +81,42 @@ check('and again after half a second', sent.length === 3);
 run = newRun();
 t.onUpdate({ sessionUpdate: 'usage_update', used: 25_000, size: 100_000, cost: { amount: 0.1 } });
 check('context figures are on the run and are the latest figures', run.context.percent === 25 && t.lastUsage.used === 25_000 && t.lastUsage.cost.amount === 0.1, JSON.stringify(t.lastUsage));
+t.onUpdate({ sessionUpdate: 'usage_update', used: 0, size: 100_000 }, 'S1');
+check('intermediate 0-usage updates do not overwrite a positive context figure', run.context.used === 25_000 && t.lastUsage.used === 25_000, JSON.stringify(t.lastUsage));
+
+// 6b: internal CLI auto-compaction detection & deduplicated tool calls / unified receipt fields
+{
+  const { saved } = await import('../../core/pool/store.mjs');
+  const { runMetrics } = await import('../../core/pool/metrics.mjs');
+  const { appendReceipt } = await import('../../daemon/receipts.mjs');
+  const { createHandoffs } = await import('../../core/projects/handoff.mjs');
+  let autoCompactInfo = null;
+  let r2 = { ...newRun(), sessionId: 'S-compact', tools: new Map(), anonToolCalls: 0 };
+  const t2 = new RunTracker({ name: 'p~tracker-test', getRun: () => r2, onAutoCompact: (info) => { autoCompactInfo = info; } });
+  t2.onUpdate({ sessionUpdate: 'usage_update', used: 220_000, size: 258_000 }, 'S-compact');
+  t2.onUpdate({ sessionUpdate: 'usage_update', used: 43_000, size: 258_000 }, 'S-compact');
+  check('sharp drop in same session increments compactions and fires onAutoCompact', saved('p~tracker-test', 'S-compact')?.compactions === 1 && autoCompactInfo?.compactions === 1 && autoCompactInfo?.before?.used === 220_000 && autoCompactInfo?.after?.used === 43_000, JSON.stringify(autoCompactInfo));
+
+  // Deduplicated toolCalls even when CLI repeats tool_call or sends tool_call_update directly
+  t2.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', status: 'in_progress' });
+  t2.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', status: 'completed' });
+  t2.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-2', title: 'edit', status: 'completed' });
+  check('toolCalls deduplicates repeated toolCallId and counts update-only toolCallId', r2.toolCalls === 2, String(r2.toolCalls));
+  const mDone = runMetrics({ name: 'p~tracker-test', configOptions: [], spawnCount: 1, durationHistory: [] }, { ...r2, endedAt: r2.startedAt + 500, stopReason: null, error: null });
+  const recDone = appendReceipt('p~tracker-test', { metrics: mDone, sessionId: 'S-compact' }, 'fix bug');
+  check('receipts always carry deduplicated toolCalls and explicit stopReason', recDone.toolCalls === 2 && recDone.stopReason === 'end_turn', JSON.stringify({ toolCalls: recDone.toolCalls, stopReason: recDone.stopReason }));
+  const mUpstream = runMetrics({ name: 'p~tracker-test', configOptions: [], spawnCount: 1, durationHistory: [] }, { ...r2, endedAt: r2.startedAt + 500, stopReason: null, error: 'upstream error: terminated', errorSource: 'cli' });
+  check('upstream CLI failure normalizes stopReason to upstream_error', mUpstream.stopReason === 'upstream_error', mUpstream.stopReason);
+
+  // Handoff dismissFor clears stale proposals for only the target executor
+  const changes = [];
+  const hf = createHandoffs({ getAgent: () => ({ busy: false }), keyOf: (proj, id) => `${proj}~${id}`, onChange: (p) => changes.push(p) });
+  hf.propose({ project: 'p', agent: 'mcode-runner', reason: '连续 3 次任务失败', evidence: 'err' });
+  hf.propose({ project: 'p', agent: 'kimi-runner', reason: '连续 3 次任务失败', evidence: 'err' });
+  const dismissed = hf.dismissFor('p~mcode-runner');
+  const remaining = hf.list({ project: 'p' }).handoffs;
+  check('dismissFor clears only the target executor handoff proposal', dismissed === 1 && remaining.length === 1 && remaining[0].agent === 'kimi-runner', JSON.stringify(remaining));
+}
 
 // the figure is kept with the conversation that reported it
 t.onUpdate({ sessionUpdate: 'usage_update', used: 10, size: 100 }, 'S-other');

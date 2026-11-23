@@ -91,6 +91,27 @@ export class PromptQueue {
     return true;
   }
 
+  /** Drop every waiting prompt and queued session operation before it starts. Returns how many prompts were dropped. */
+  clearWaiting() {
+    if (!this.items.length) return 0;
+    const removed = this.items.splice(0, this.items.length);
+    let dropped = 0;
+    for (const item of removed) {
+      if (item.jobId) {
+        this.queuedJobs.delete(item.jobId);
+        dropped += 1;
+        item.reject(item.cancelled());
+      } else {
+        const err = new Error('cancelled before it started');
+        err.kind = 'cancelled';
+        err.neverStarted = true;
+        item.reject(err);
+      }
+    }
+    this.touch();
+    return dropped;
+  }
+
   /**
    * Move a waiting prompt to the front: it goes next, after the one that runs now. Several promoted prompts keep the order they
    * were promoted in, ahead of everything that was not. `{ promoted: false, reason }` when it is not waiting, or cannot be moved.

@@ -217,15 +217,33 @@ export class AcpTransport {
     return true;
   }
 
-  /** End the process politely (stdin closed), then make sure. Its `close` is reported to `onClose`. */
-  stop() {
-    if (!this.child) return;
+  /** End the process politely (stdin closed), kill its tree, and wait briefly for OS handles to release. */
+  async stop() {
+    const child = this.child;
+    if (!child) return;
+    this.child = null;
+    for (const { reject } of this.pending.values()) {
+      const err = new Error(`${this.name} process stopped`);
+      err.stopped = true;
+      err.kind = 'cancelled';
+      reject(err);
+    }
+    this.pending.clear();
+    const closed = new Promise((resolve) => child.once('close', resolve));
     try {
-      this.child.stdin.end();
-      killTree(this.child);
+      child.stdin.end();
+      killTree(child);
     } catch {
       /* ignore */
     }
-    this.child = null;
+    let giveUp;
+    await Promise.race([
+      closed,
+      new Promise((resolve) => {
+        giveUp = setTimeout(resolve, 4000);
+        giveUp.unref?.();
+      }),
+    ]);
+    clearTimeout(giveUp);
   }
 }

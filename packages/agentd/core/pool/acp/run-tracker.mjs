@@ -8,17 +8,19 @@ import { appendLog } from './log-writer.mjs';
 import { TOOL_CALL_AS_TEXT } from '../../base/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
 import { inputText, outputText } from '../tool-text.mjs';
-import { noteSession } from '../store.mjs';
+import { entry, noteSession, saved } from '../store.mjs';
 
 const finished = (status) =>
   status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
 
 export class RunTracker {
   /** `getRun()` is the run that is going on (or null). */
-  constructor({ name, getRun, getContextSize = null }) {
+  constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null }) {
     this.name = name;
     this.getRun = getRun;
     this.getContextSize = getContextSize;
+    this.isCompacting = isCompacting;
+    this.onAutoCompact = onAutoCompact;
     /** Set by the front end: receives (jobId, progressPayload). */
     this.sink = null;
     /** Any update is a sign of life; open tool calls mean the agent is waiting on something. */
@@ -76,8 +78,13 @@ export class RunTracker {
     const run = this.getRun();
     const isTool = u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update';
     if (run && isTool) {
-      if (u.sessionUpdate === 'tool_call') {
-        run.toolCalls = (run.toolCalls ?? 0) + 1;
+      if (u.toolCallId) {
+        if (!run.tools.has(u.toolCallId)) run.tools.set(u.toolCallId, {});
+      } else if (u.sessionUpdate === 'tool_call') {
+        run.anonToolCalls = (run.anonToolCalls ?? 0) + 1;
+      }
+      run.toolCalls = run.tools.size + (run.anonToolCalls ?? 0);
+      if (u.sessionUpdate === 'tool_call' || (!run.lastTool && (u.title || u.kind))) {
         run.lastTool = u.title ?? u.kind ?? null;
       }
       this.progress(run, u.sessionUpdate === 'tool_call');
@@ -94,22 +101,60 @@ export class RunTracker {
       return;
     }
     if (u.sessionUpdate === 'usage_update') {
+      const sid = sessionId ?? run?.sessionId ?? null;
       const configuredSize = this.getContextSize?.() ?? null;
-      const size = configuredSize ?? u.size ?? null;
-      const ctx = {
-        used: u.used ?? null,
-        size,
-        percent: u.used != null && size ? +((u.used / size) * 100).toFixed(1) : null,
-      };
+      const prev =
+        (sid && this.lastUsage?.sessionId === sid ? this.lastUsage : null) ??
+        (sid ? saved(this.name, sid)?.context : null) ??
+        (!sid ? run?.context : null);
       if (run) {
-        run.context = ctx;
         if (u.cost) run.cost = u.cost;
         if (u.tokens) run.tokens = u.tokens;
       }
+      const rawUsed = u.used != null ? Number(u.used) : null;
+      const hasPositiveUsed = Number.isFinite(rawUsed) && rawUsed > 0;
+      // Ignore transient 0 / null usage reports when a positive context figure already exists for this session
+      // (e.g. Claude emitting intermediate 0-usage updates between sub-steps), or before any tokens are used.
+      if (!hasPositiveUsed) {
+        if (prev?.used > 0) {
+          const size = configuredSize ?? u.size ?? prev.size ?? null;
+          const ctx = {
+            used: prev.used,
+            size,
+            percent: size ? +((prev.used / size) * 100).toFixed(1) : prev.percent ?? null,
+          };
+          if (run) run.context = ctx;
+          this.lastUsage = { ...ctx, cost: u.cost ?? this.lastUsage?.cost ?? null, tokens: u.tokens ?? this.lastUsage?.tokens ?? null, sessionId: sid };
+        }
+        return;
+      }
+      const size = configuredSize ?? u.size ?? prev?.size ?? null;
+      const ctx = {
+        used: rawUsed,
+        size,
+        percent: size ? +((rawUsed / size) * 100).toFixed(1) : null,
+      };
+      // Detect internal CLI auto-compaction within the same session (e.g. Codex 220K -> 43K, DSH 125K -> 57K)
+      // when agentd itself is not running an explicit compaction command.
+      if (
+        sid &&
+        !this.isCompacting?.() &&
+        prev?.used >= 40_000 &&
+        rawUsed <= prev.used * 0.65 &&
+        prev.used - rawUsed >= 25_000
+      ) {
+        const e = entry(this.name, sid);
+        if (!(e.compactedAt && Date.now() - e.compactedAt < 10_000)) {
+          const compactions = (e.compactions ?? 0) + 1;
+          noteSession(this.name, sid, { compactions, compactedAt: Date.now(), lastCompactUsed: prev.used });
+          this.onAutoCompact?.({ agent: this.name, sessionId: sid, before: prev, after: ctx, threshold: null, compactions });
+        }
+      }
+      if (run) run.context = ctx;
       // Kept with its conversation: the process serves several, and a figure from one is not how full another is.
-      this.lastUsage = { ...ctx, cost: u.cost ?? null, tokens: u.tokens ?? null, sessionId: sessionId ?? run?.sessionId ?? null };
+      this.lastUsage = { ...ctx, cost: u.cost ?? null, tokens: u.tokens ?? null, sessionId: sid };
       // Kept at once, not only when a run ends: a run that never ends well (stopped, failed) would leave an idle executor with no figure.
-      if (this.lastUsage.sessionId && ctx.percent != null) noteSession(this.name, this.lastUsage.sessionId, { context: ctx });
+      if (sid && ctx.percent != null) noteSession(this.name, sid, { context: ctx });
       return;
     }
     if (run?.sessionId && isTool) this._tool(run, u);

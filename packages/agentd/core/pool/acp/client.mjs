@@ -33,7 +33,7 @@ const NET_CONTINUE =
 const BUSY_CONFLICT_RE =
   /already in[- ]flight|another (?:turn|prompt|request)|still (?:running|in progress)|agent[_ ]busy|turn\.agent_busy|\bbusy\b|正在进行|进行中/i;
 const TRANSIENT_NET_RE =
-  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_SOCKET|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset)\b|\bupstream error:\s*terminated\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_SOCKET|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|Transport channel closed)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|50[234])\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
 export class AcpClient {
   constructor(name, spec) {
@@ -57,6 +57,8 @@ export class AcpClient {
     this.lastActive = Date.now();
     /** Set while we stop the process on purpose, so it is not reported as a crash. */
     this.stopping = false;
+    this._shuttingDown = false;
+    this._lastDriverUsageAt = 0;
 
     this.transport = new AcpTransport({ name, onNotification: (m) => this._onNotification(m), onClose: (e) => this._onClose(e) });
 
@@ -90,7 +92,13 @@ export class AcpClient {
     // -- streaming / metrics --
     /** The runs: the one going on, the last thirty, how long they took. */
     this.runs = new RunLog({ name });
-    this.tracker = new RunTracker({ name, getRun: () => this.run, getContextSize: () => this.configuredContextSize() });
+    this.tracker = new RunTracker({
+      name,
+      getRun: () => this.run,
+      getContextSize: () => this.configuredContextSize(),
+      isCompacting: () => this._compacting,
+      onAutoCompact: (info) => this.onCompact?.(info),
+    });
 
     /** Called when the agent process exits unexpectedly. */
     this.onExit = null;
@@ -213,6 +221,24 @@ export class AcpClient {
     if (!u) return;
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) this.configOptions = u.configOptions;
     this.tracker.onUpdate(u, msg.params?.sessionId ?? null);
+    if ((u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && Date.now() - this._lastDriverUsageAt >= 2000) {
+      this._lastDriverUsageAt = Date.now();
+      this._syncDriverUsage();
+    }
+  }
+
+  /** Pull context usage from the driver's session sidecar when the CLI does not emit `usage_update` over ACP. */
+  _syncDriverUsage() {
+    if (!this.sessionId || !this.spec.driver?.sessionUsage) return;
+    const usage = this.spec.driver.sessionUsage({ sessionId: this.sessionId, env: this.spawnedEnv });
+    if (!usage?.used) return;
+    this.tracker.onUpdate({ sessionUpdate: 'usage_update', used: usage.used, size: usage.size ?? null }, this.sessionId);
+    if (Number(usage.compactions) > 0) {
+      const e = entry(this.name, this.sessionId);
+      if ((e.compactions ?? 0) < usage.compactions) {
+        noteSession(this.name, this.sessionId, { compactions: usage.compactions, compactedAt: e.compactedAt ?? Date.now() });
+      }
+    }
   }
 
   _write(obj) {
@@ -488,15 +514,22 @@ export class AcpClient {
       display ?? text,
       () => this._runPrompt(jobId, text, { timeoutMs, cwd, reset, sessionId, meta, display }),
       // Cancelled while it waited: it never reaches the CLI.
-      () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started' }),
+      () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true }),
       // which conversation it names (it attaches to it itself), or that it makes a new one: the line needs to know to move it up
       { session: reset ? { kind: 'other' } : sessionId ? { kind: 'use', id: sessionId } : null },
     );
     return { jobId, done, ahead };
   }
 
-  /** Its turn has come: refuse it when the process is unstable, else run it and record how it went. */
+  /** Its turn has come: refuse it when the process is unstable or shutting down, else run it and record how it went. */
   async _runPrompt(jobId, text, opts) {
+    if (this._shuttingDown) {
+      throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
+        health: 'warn',
+        text: 'the run was cancelled while stopping the process',
+        neverStarted: true,
+      });
+    }
     if (this.unstable) {
       const message =
         `${this.name} is marked unstable: its process had to be killed ${this.health.count} times in the last ${this.health.windowMinutes} min. ` +
@@ -594,6 +627,7 @@ export class AcpClient {
 
   /** Write what was asked into the transcript, give it to the CLI and wait for the end of the turn. */
   async _sendPrompt(run, text, { timeoutMs, meta, display }) {
+    run.promptSent = true;
     appendEntry(this.name, this.sessionId, {
       role: 'user',
       jobId: run.jobId,
@@ -664,6 +698,7 @@ export class AcpClient {
 
   /** The turn ended well: what is left after the last tool call goes into the transcript, and the caller gets its answer. */
   _complete(run, text, res, meta) {
+    this._syncDriverUsage();
     const jobId = run.jobId;
     run.stopReason = res?.stopReason ?? null;
     noteSession(this.name, this.sessionId, { updatedAt: new Date().toISOString() });
@@ -693,20 +728,27 @@ export class AcpClient {
 
   /** The turn failed: what was said so far and the failure go into the transcript, and the error carries the run's metrics. */
   _fail(run, err, meta) {
+    this._syncDriverUsage();
+    if (err.stopped || run.cancelRequested) {
+      err.kind = 'cancelled';
+      if (!run.promptSent) err.neverStarted = true;
+    }
     run.error = err.message;
     run.errorKind = err.kind ?? null;
     run.errorSource = err.source ?? 'agentd'; // 'cli': what the CLI reported; anything else is agentd's own
     run.forced = Boolean(err.forced);
-    // Record the failure and any partial answer, so the transcript has no gap.
+    // Record the failure and any partial answer, so the transcript has no gap (unless it never reached the session).
     this.tracker.flushPieces(run);
     this.tracker.closeOpenTools(run, err.message);
-    appendEntry(this.name, run.sessionId, {
-      role: 'error',
-      jobId: run.jobId,
-      ...meta,
-      text: null,
-      error: err.message,
-    });
+    if (!err.neverStarted) {
+      appendEntry(this.name, run.sessionId, {
+        role: 'error',
+        jobId: run.jobId,
+        ...meta,
+        text: null,
+        error: err.message,
+      });
+    }
     // Keep the metrics on the error: a crashed run still produces a receipt with duration, model and inferred attention.
     err.metrics = this._finishRun(run);
     err.sessionId = run.sessionId;
@@ -809,6 +851,11 @@ export class AcpClient {
     return this.line.waiting();
   }
 
+  /** Drop every queued prompt waiting behind the active run. */
+  clearQueue() {
+    return { agent: this.name, cleared: this.line.clearWaiting() };
+  }
+
   get busy() {
     return Boolean(this.run);
   }
@@ -824,13 +871,20 @@ export class AcpClient {
     return id ? (saved(this.name, id)?.label ?? null) : null;
   }
 
-  async shutdown() {
+  async shutdown({ clearQueue = false } = {}) {
+    if (clearQueue) this.line.clearWaiting();
     if (!this.child) return;
     this.stopping = true;
+    this._shuttingDown = true;
+    if (this.run) this.run.cancelRequested = true;
     // Forget the process now. Its `close` arrives later, and if the executor was started again in between it is treated
     // as a replaced process and skips this, which left the old session id to be sent to the new process ("unknown session").
     this.initPromise = null;
     this.sessions.forgetProcess();
-    this.transport.stop();
+    try {
+      await this.transport.stop();
+    } finally {
+      this._shuttingDown = false;
+    }
   }
 }

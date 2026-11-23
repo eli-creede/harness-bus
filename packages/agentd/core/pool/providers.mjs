@@ -68,8 +68,8 @@ export const providerClis = () =>
     .filter((d) => d.provider)
     .map((d) => ({ type: d.type, label: d.label, protocol: d.provider.protocol, scope: d.provider.scope }));
 
-/** What a provider may be used with when nothing was chosen: every CLI that takes it per process, not the ones that change their own configuration. */
-const defaultTypes = () => providerClis().filter((c) => c.scope === 'process').map((c) => c.type);
+/** What a provider may be used with when nothing was chosen: every CLI that supports custom providers (including mcode's isolated `speclock-<id>` entry). */
+const defaultTypes = () => providerClis().map((c) => c.type);
 
 /** A stored record always has `types` (records saved before the choice existed get the default). */
 const withTypes = (p) => ({ ...p, types: Array.isArray(p.types) ? p.types : defaultTypes() });

@@ -16,13 +16,16 @@ const KEEP_DURATIONS = 20;
  * An error for a run that was refused before it reached the CLI, with the metrics its receipt will carry.
  * `kind`: 'cancelled' (a person stopped it while it waited) or 'unstable' (the process was killed too often).
  */
-export function refusedRun(jobId, kind, message, { health, text }) {
+export function refusedRun(jobId, kind, message, { health, text, neverStarted = false }) {
   const err = new Error(message);
   err.kind = kind;
+  err.neverStarted = Boolean(neverStarted);
   err.metrics = {
     jobId,
     error: message,
     outcome: kind,
+    stopReason: kind === 'cancelled' ? 'cancelled' : 'error',
+    toolCalls: 0,
     forced: false,
     failureSource: 'agentd',
     health,
@@ -55,6 +58,8 @@ export class RunLog {
       thoughtChars: 0,
       thought: '',
       tools: new Map(),
+      toolCalls: 0,
+      anonToolCalls: 0,
       // How much of the text and reasoning already went into the transcript as pieces, and when the current piece began.
       flushed: 0,
       flushedThought: 0,

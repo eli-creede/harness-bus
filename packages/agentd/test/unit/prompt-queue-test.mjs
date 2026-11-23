@@ -107,6 +107,21 @@ check('they ran in that order, and the session operation kept its place behind t
   await Promise.all([making.done, after.done].map(settle));
 }
 
+// 7: clearWaiting drops all queued prompts & session ops immediately without running them when the active task finishes
+{
+  order.length = 0;
+  const unstarted = () => Object.assign(new Error('cancelled before start'), { kind: 'cancelled', neverStarted: true });
+  const c1 = q.submit('c1', 'running', job('c1', 35), unstarted);
+  const c2 = q.submit('c2', 'queued-1', job('c2', 5), unstarted);
+  const cs = q.enqueue(async () => order.push('queued-session'));
+  const c3 = q.submit('c3', 'queued-2', job('c3', 5), unstarted);
+  await sleep(5);
+  const dropped = q.clearWaiting();
+  check('clearWaiting drops every waiting prompt and clears the waiting list', dropped === 2 && q.waiting().length === 0, `${dropped} / ${q.waiting().length}`);
+  const [oc2, ocs, oc3, oc1] = await Promise.all([c2.done, cs, c3.done, c1.done].map(settle));
+  check('dropped prompts carry neverStarted and never execute after c1 finishes', !oc2.ok && oc2.e.neverStarted === true && !oc3.ok && oc3.e.neverStarted === true && !ocs.ok && oc1.ok && order.join() === 'start:c1,end:c1', order.join());
+}
+
 await sleep(20);
 check('nothing is left behind', q.inflight === 0 && q.queuedJobs.size === 0 && q.items.length === 0 && !q.running, JSON.stringify([q.inflight, q.queuedJobs.size, q.items.length, q.running]));
 
