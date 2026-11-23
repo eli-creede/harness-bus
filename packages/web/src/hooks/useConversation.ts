@@ -244,6 +244,7 @@ export function useConversation(project: string, sel: string, member: Member | u
     sessionId.current = null;
     itemsRef.current = [];
     starts.current.clear();
+    putTurn(null);
     setLoading(true);
     try {
       if (!project) return commit();

@@ -4,13 +4,14 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ContextRing } from '@/components/ui/context-ring';
 import { IconButton } from '@/components/ui/icon-button';
+import { Spinner } from '@/components/ui/spinner';
 import { Tag } from '@/components/ui/tag';
 import { toast } from '@/components/ui/toast';
 import { useCatalog, useDispatcherModels, useExecutorSessions, useProviderName, useSelectedMember } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
-import { api, enc } from '@/lib/api';
+import { api, enc, pq } from '@/lib/api';
 import { memberLlm, modelLabel, took } from '@/lib/format';
-import { useUi } from '@/store';
+import { DISPATCHER, useUi } from '@/store';
 
 /** The two drawers' buttons, at the right end of the header. */
 function PanelButtons() {
@@ -37,6 +38,8 @@ export function ChatHeader() {
   const { data: catalog } = useCatalog(member?.type);
   const providerName = useProviderName();
   const [starting, setStarting] = useState(false);
+  const [clearingQueue, setClearingQueue] = useState(false);
+  const creating = useUi((s) => Boolean(s.creatingSession[isDispatcher ? DISPATCHER : (member?.key ?? '')]));
   const live = useActivity(!isDispatcher && member?.busy ? member.key : undefined);
   // The conversation on screen: the executor's own, or one being looked at while it works in another.
   const viewingId = useUi((s) => (member ? s.viewing[member.key] : undefined));
@@ -66,6 +69,7 @@ export function ChatHeader() {
   const busy = isDispatcher ? d?.busy : member?.busy;
   const alive = isDispatcher ? d?.alive : member?.alive;
   const context = isDispatcher ? d?.context : member?.context;
+  const waitingCount = isDispatcher ? (d?.queued?.length ?? 0) : (member?.waiting ?? 0);
   const llm = isDispatcher && d?.provider
     ? { text: `${providerName(d.provider.id)} · ${d.provider.model}`, faint: false }
     : isDispatcher
@@ -74,7 +78,21 @@ export function ChatHeader() {
       ? memberLlm(member, catalog, providerName)
       : { text: null, faint: true };
 
-  let state = member?.unstable ? '不稳定：最近多次被强制结束，已暂停派活' : busy ? (live ? `工作中 · 已用时 ${took(live.elapsedMs)}` : '工作中') : member?.interrupted ? '上次任务因服务重启被中断，可能只做了一半，请先检查文件' : alive ? '待命' : member?.lastError ? `启动失败：${member.lastError.slice(0, 80)}` : '未启动，发消息时才会启动';
+  let state = creating ? '初始化新会话中…' : member?.unstable ? '不稳定：最近多次被强制结束，已暂停派活' : busy ? (live ? `工作中 · 已用时 ${took(live.elapsedMs)}` : '工作中') : member?.interrupted ? '上次任务因服务重启被中断，可能只做了一半，请先检查文件' : alive ? '待命' : member?.lastError ? `启动失败：${member.lastError.slice(0, 80)}` : '未启动，发消息时才会启动';
+
+  const clearQueue = async () => {
+    setClearingQueue(true);
+    try {
+      if (isDispatcher) await api('POST', `/api/dispatcher/queue/clear${pq(project.id)}`);
+      else if (member) await api('POST', `/api/agents/${enc(member.key)}/queue/clear`);
+      toast('已清空排队任务');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setClearingQueue(false);
+      await qc.invalidateQueries({ queryKey: ['projects'] });
+    }
+  };
 
   const retry = async () => {
     if (!member) return;
@@ -112,7 +130,15 @@ export function ChatHeader() {
       </div>
       <div className="flex min-w-0 items-center gap-2.5">
         <ContextRing c={context} />
-        <span className="min-w-0 truncate text-[12.5px] text-muted">{starting ? '正在启动…' : state}</span>
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[12.5px] text-muted">
+          {creating || starting ? <Spinner /> : null}
+          {starting ? '正在启动…' : state}
+        </span>
+        {waitingCount > 0 ? (
+          <Button size="sm" disabled={clearingQueue} onClick={() => void clearQueue()}>
+            清空排队（{waitingCount}）
+          </Button>
+        ) : null}
         {member?.unstable ? <Button onClick={() => void recover()}>恢复</Button> : null}
         {member && !alive && member.lastError ? (
           <Button disabled={starting} onClick={() => void retry()}>

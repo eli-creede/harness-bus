@@ -50,21 +50,33 @@ export function ProjectBar() {
   };
 
   const aliveCount = (project?.dispatcher?.alive ? 1 : 0) + (project?.instances.filter((i) => i.alive).length ?? 0);
+  const busyMembers = [
+    ...(project?.dispatcher?.busy || (project?.dispatcher?.queued?.length ?? 0) > 0 ? ['调度器'] : []),
+    ...(project?.instances.filter((i) => i.busy || (i.waiting ?? 0) > 0).map((i) => i.id) ?? []),
+  ];
 
   const stop = async () => {
     setOpen(null);
+    if (!project) return;
+    const hasBusy = busyMembers.length > 0;
     if (
-      !project ||
       !(await confirm({
-        title: `停止项目「${project.name}」的全部进程？`,
-        description: '将停止本项目的调度器与全部执行者驻留进程，立即释放工作目录文件锁；项目配置与历史会话全部保留。',
-        confirmText: '停止进程',
+        title: hasBusy ? `强制停止项目「${project.name}」的全部进程并清空队列？` : `停止项目「${project.name}」的全部进程？`,
+        description: hasBusy
+          ? `当前仍有正在运行或排队的任务（${busyMembers.join('、')}）。确认后将立即强制终止所有进程、清空待执行排队队列并释放工作目录文件锁；项目配置与历史会话全部保留。`
+          : '将停止本项目的调度器与全部执行者驻留进程，清空残留排队项并释放工作目录文件锁；项目配置与历史会话全部保留。',
+        confirmText: hasBusy ? '强制停止并清空队列' : '停止进程',
+        danger: hasBusy,
       }))
     ) {
       return;
     }
     try {
-      if (await forceable('停止项目全部进程', (force) => api('POST', `/api/projects/${enc(project.id)}/stop`, { force }))) {
+      if (hasBusy) {
+        await api('POST', `/api/projects/${enc(project.id)}/stop`, { force: true });
+        toast('已强制停止全部进程并清空待执行队列');
+        await refresh();
+      } else if (await forceable('停止项目全部进程', (force) => api('POST', `/api/projects/${enc(project.id)}/stop`, { force }))) {
         toast('已停止本项目全部进程');
         await refresh();
       }

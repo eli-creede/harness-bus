@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
 import { onLive } from '@/lib/events';
-import { useUi } from '@/store';
+import { DISPATCHER, useUi } from '@/store';
 
 export interface Handoff {
   id: string;
@@ -24,6 +24,7 @@ export interface Handoff {
  */
 export function HandoffBar() {
   const project = useUi((s) => s.project);
+  const sel = useUi((s) => s.sel);
   const qc = useQueryClient();
   const key = ['handoffs', project];
   const { data } = useQuery({
@@ -36,8 +37,9 @@ export function HandoffBar() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const items = data?.handoffs ?? [];
-  const open = items.find((h) => h.id === openId);
+  const allItems = data?.handoffs ?? [];
+  const items = allItems.filter((h) => (sel === DISPATCHER ? h.agent === '@dispatcher' : sel === `${project}~${h.agent}`));
+  const open = allItems.find((h) => h.id === openId);
 
   const act = async (h: Handoff, what: 'generate' | 'apply' | 'cancel') => {
     setBusy(true);

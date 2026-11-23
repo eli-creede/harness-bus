@@ -30,8 +30,8 @@ interface Draft {
   types: string[];
 }
 
-/** A new provider starts with the CLIs that take it per process ticked; one that changes the CLI's own configuration (mcode) is for the person to tick. */
-const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, types: clis.filter((c) => c.scope === 'process').map((c) => c.type) });
+/** A new provider starts with every provider-capable CLI ticked so all executors (including mcode) can use it out of the box. */
+const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, types: clis.map((c) => c.type) });
 
 const draftOf = (p: Provider): Draft => ({ id: p.id, name: p.name, apiKey: '', anthropic: p.endpoints.anthropic ?? '', openai: p.endpoints.openai ?? '', models: p.models.join(', '), contexts: Object.fromEntries(Object.entries(p.contexts ?? {}).map(([m, n]) => [m, sizeText(n)])), types: p.types });
 

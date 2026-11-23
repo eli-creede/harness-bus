@@ -1,3 +1,5 @@
+import { RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { clock, took } from '@/lib/format';
 import type { Item } from '@/lib/types';
@@ -5,10 +7,12 @@ import { cn } from '@/lib/utils';
 import { Markdown } from './Markdown';
 
 type Say = Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
+const STREAM_DROP_RE = /upstream error|terminated|fetch failed|ECONNRESET|socket hang up|network error|connection reset|Transport channel closed|50[234]/i;
 
-export function Message({ item }: { item: Say }) {
+export function Message({ item, onRetry }: { item: Say; onRetry?: () => void }) {
   const user = item.kind === 'user';
   const error = item.kind === 'error';
+  const streamDropped = error && STREAM_DROP_RE.test(item.text);
   return (
     <div className={cn('group grid gap-[3px]', user && 'justify-items-end')}>
       {!user && (item.who || item.at) ? (
@@ -26,6 +30,9 @@ export function Message({ item }: { item: Say }) {
       >
         {item.kind === 'assistant' ? <Markdown text={item.text} /> : item.text}
       </div>
+      {streamDropped ? (
+        <div className="text-[12px] text-muted">上游模型流连接意外断开，已完成的文件改动仍保留在工作区，可直接重试继续完成。</div>
+      ) : null}
       {item.kind === 'user' ? (
         <div className="flex items-center gap-2 text-[11.5px] text-muted">
           <CopyButton text={item.text} className="opacity-0 group-hover:opacity-100" />
@@ -33,9 +40,15 @@ export function Message({ item }: { item: Say }) {
           {item.ack ? <span>已收到</span> : null}
           {item.at ? <span title="发送的时刻">{clock(item.at)}</span> : null}
         </div>
-      ) : item.tookMs != null ? (
-        <div className="flex items-center gap-2 text-[11.5px] text-muted">
-          <span>{item.tookLabel ?? '用时'} {took(item.tookMs)}</span>
+      ) : item.tookMs != null || onRetry ? (
+        <div className="flex items-center gap-2.5 text-[11.5px] text-muted">
+          {item.tookMs != null ? <span>{item.tookLabel ?? '用时'} {took(item.tookMs)}</span> : null}
+          {onRetry ? (
+            <Button size="sm" className="h-6 gap-1 px-2 text-[12px]" onClick={onRetry}>
+              <RotateCcw className="size-3" />
+              重试上一轮
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>

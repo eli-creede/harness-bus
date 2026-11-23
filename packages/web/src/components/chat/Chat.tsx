@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { api, enc, pq } from '@/lib/api';
 import { useExecutorSessions, useSelectedMember } from '@/hooks/queries';
-import { useUi } from '@/store';
+import { DISPATCHER, useUi } from '@/store';
 import { useConversation } from '@/hooks/useConversation';
 import type { Item } from '@/lib/types';
 import { Composer } from './Composer';
@@ -179,6 +179,22 @@ export function Chat() {
     await qc.invalidateQueries({ queryKey: ['projects'] });
   };
   const waitingJobs = !isDispatcher && member ? (member.waitingJobs ?? []) : [];
+  const isBusy = isDispatcher ? Boolean(project?.dispatcher?.busy) : Boolean(member?.busy);
+  const creating = useUi((s) => Boolean(s.creatingSession[isDispatcher ? DISPATCHER : (member?.key ?? '')]));
+  const lastBlock = list.at(-1);
+  const lastErrorId = !isBusy && !creating && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
+  const lastUserItem = lastErrorId ? [...items].reverse().find((i) => i.kind === 'user') : undefined;
+  const lastUserPrompt = lastUserItem && 'text' in lastUserItem && lastUserItem.text.trim() ? lastUserItem.text : null;
+  const clearAllWaiting = async () => {
+    try {
+      if (isDispatcher && project) await api('POST', `/api/dispatcher/queue/clear${pq(project.id)}`);
+      else if (member) await api('POST', `/api/agents/${enc(member.key)}/queue/clear`);
+      toast('已清空排队任务');
+    } catch (e) {
+      toast((e as Error).message);
+    }
+    await qc.invalidateQueries({ queryKey: ['projects'] });
+  };
   return (
     <>
       {!isDispatcher && member ? <ViewingBanner memberKey={member.key} active={member.preferSession} /> : null}
@@ -190,12 +206,19 @@ export function Chat() {
         ) : (
           <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-3.5 px-6 pt-1.5 pb-3 *:min-w-0">
             {list.map((b) =>
-              b.kind === 'say' ? <Message key={b.item.id} item={b.item} /> : b.kind === 'dispatch' ? <DispatchLine key={b.item.id} item={b.item} queued={queued.has(b.item.id)} ahead={queued.get(b.item.id)?.ahead} onPromote={queued.get(b.item.id)?.jobId && (queued.get(b.item.id)?.ahead ?? 0) > (project?.instances.find((m) => m.key === queued.get(b.item.id)!.agent)?.busy ? 1 : 0) ? () => void promoteJob(queued.get(b.item.id)!.agent, queued.get(b.item.id)!.jobId!) : undefined} onCancel={queued.get(b.item.id)?.jobId ? () => void cancelJob(queued.get(b.item.id)!.agent, queued.get(b.item.id)!.jobId!) : undefined} /> : b.kind === 'thought' ? <ThoughtBlock key={b.item.id} item={b.item} /> : b.kind === 'report' ? <ReportLine key={b.item.id} item={b.item} /> : <ToolGroup key={b.id} tools={b.tools} />,
+              b.kind === 'say' ? <Message key={b.item.id} item={b.item} onRetry={b.item.id === lastErrorId ? () => void send(isDispatcher ? (lastUserPrompt ?? '请继续完成刚才中断的任务') : '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。') : undefined} /> : b.kind === 'dispatch' ? <DispatchLine key={b.item.id} item={b.item} queued={queued.has(b.item.id)} ahead={queued.get(b.item.id)?.ahead} onPromote={queued.get(b.item.id)?.jobId && (queued.get(b.item.id)?.ahead ?? 0) > (project?.instances.find((m) => m.key === queued.get(b.item.id)!.agent)?.busy ? 1 : 0) ? () => void promoteJob(queued.get(b.item.id)!.agent, queued.get(b.item.id)!.jobId!) : undefined} onCancel={queued.get(b.item.id)?.jobId ? () => void cancelJob(queued.get(b.item.id)!.agent, queued.get(b.item.id)!.jobId!) : undefined} /> : b.kind === 'thought' ? <ThoughtBlock key={b.item.id} item={b.item} /> : b.kind === 'report' ? <ReportLine key={b.item.id} item={b.item} /> : <ToolGroup key={b.id} tools={b.tools} />,
             )}
           </div>
         )}
         {waitingMsgs.length ? (
           <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 *:min-w-0">
+            {waitingMsgs.length > 1 ? (
+              <div className="flex justify-end">
+                <button type="button" className="text-[12px] text-muted hover:text-danger hover:underline" onClick={() => void clearAllWaiting()}>
+                  清空全部排队（{waitingMsgs.length}）
+                </button>
+              </div>
+            ) : null}
             {waitingMsgs.map((m, i) => (
               <div key={`${i}-${m.slice(0, 20)}`} className="flex items-center justify-end gap-2 text-[12.5px] text-muted">
                 <span className="shrink-0">排队中</span>
@@ -214,6 +237,13 @@ export function Chat() {
         ) : null}
         {waitingJobs.length ? (
           <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 *:min-w-0">
+            {waitingJobs.length > 1 ? (
+              <div className="flex justify-end">
+                <button type="button" className="text-[12px] text-muted hover:text-danger hover:underline" onClick={() => void clearAllWaiting()}>
+                  清空全部排队（{waitingJobs.length}）
+                </button>
+              </div>
+            ) : null}
             {waitingJobs.map((j, i) => (
               <div key={j.jobId} className="flex items-center justify-end gap-2 text-[12.5px] text-muted">
                 <span className="shrink-0">排队中</span>

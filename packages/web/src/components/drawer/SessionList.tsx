@@ -125,12 +125,19 @@ export function SessionsSection({ onNew, busyKey, ...list }: Props & { onNew: ()
               if (creating) return;
               setCreating(true);
               if (busyKey) setCreatingSession(busyKey, true);
+              let timer: ReturnType<typeof setTimeout> | undefined;
               try {
-                const msg = await onNew();
+                const msg = await Promise.race([
+                  onNew(),
+                  new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('新建会话初始化超时（45 秒），请重试或先停止进程后再试')), 45_000);
+                  }),
+                ]);
                 toast(msg || '已新建会话');
               } catch (e) {
                 toast((e as Error).message);
               } finally {
+                if (timer) clearTimeout(timer);
                 setCreating(false);
                 if (busyKey) setCreatingSession(busyKey, false);
               }
