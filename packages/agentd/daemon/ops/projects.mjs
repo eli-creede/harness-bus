@@ -21,14 +21,15 @@ import {
 import { dispatchers, wireAgent } from '../dispatchers.mjs';
 import { withInterrupted } from '../startup.mjs';
 
-/** Refuse while something of the project runs (unless forced), then stop its dispatcher. */
+/** Refuse while something of the project runs or waits in queue (unless forced), then stop its dispatcher. */
 async function stopProjectProcesses(project, force) {
   const d = dispatchers.get(project);
   const busy = [
-    ...projects.instancesOf(project).filter((a) => a.busy).map((a) => a.shortId),
-    ...(d?.busy ? ['(dispatcher)'] : []),
+    ...projects.instancesOf(project).filter((a) => a.inUse).map((a) => a.shortId),
+    ...(d?.busy || d?.queue?.length ? ['(dispatcher)'] : []),
   ];
   if (busy.length && !force) throw new Error(`still running: ${busy.join(', ')}`);
+  d?.clearQueue?.();
   if (d?.busy) await d.abort().catch(() => {});
   await d?.shutdown();
 }

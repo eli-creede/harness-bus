@@ -573,33 +573,36 @@ export async function updateInstance(projectId, id, { role, model, effort, name,
 }
 
 function busyOf(agents) {
-  return agents.filter((a) => a.busy).map((a) => a.shortId);
+  return agents.filter((a) => a.inUse).map((a) => a.shortId);
 }
 
-/** Stop the processes of every instance of a project. Configuration stays. */
+/** Stop the processes of every instance of a project and drop any queued prompts. Configuration stays. */
 export async function stopInstances(projectId, { force = false } = {}) {
   find(projectId);
   const agents = instancesOf(projectId);
   const busy = busyOf(agents);
   if (busy.length && !force) throw new Error(`running: ${busy.join(', ')}`);
   const aliveBefore = agents.filter((a) => Boolean(a.child)).length;
+  let cleared = 0;
   for (const a of agents) {
+    cleared += a.clearQueue().cleared;
     if (a.busy) await Promise.resolve(a.cancel()).catch(() => {});
-    await a.shutdown();
   }
+  await Promise.all(agents.map((a) => a.shutdown({ clearQueue: true })));
   if (aliveBefore > 0 && process.platform === 'win32') {
-    await new Promise((r) => setTimeout(r, 300)); // let taskkill release Windows directory handles
+    await new Promise((r) => setTimeout(r, 250)); // let taskkill release Windows directory handles
   }
-  return { project: projectId, stopped: aliveBefore, busy };
+  return { project: projectId, stopped: aliveBefore, cleared, busy };
 }
 
 export async function removeInstance(projectId, id, { force = false } = {}) {
   const project = find(projectId);
   const agent = pool.get(keyOf(projectId, id));
   if (!agent || !project.instances.some((i) => i.id === id)) throw new Error(`unknown instance "${id}" in project "${projectId}"`);
-  if (agent.busy && !force) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
+  if (agent.inUse && !force) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
+  agent.clearQueue();
   if (agent.busy) await Promise.resolve(agent.cancel()).catch(() => {});
-  await agent.shutdown();
+  await agent.shutdown({ clearQueue: true });
   pool.delete(agent.name);
   project.instances = project.instances.filter((i) => i.id !== id);
   save();

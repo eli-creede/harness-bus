@@ -137,5 +137,17 @@ export function createHandoffs({ getAgent, keyOf, onChange, onApplied }) {
     return touch(p, { status: 'cancelled' });
   }
 
-  return { propose, list, generate, apply, cancel };
+  /** Dismiss any open, non-inflight handoff proposal for `key` (e.g. when a brand-new session is started manually). */
+  function dismissFor(key) {
+    let dismissed = 0;
+    for (const p of proposals.values()) {
+      if (p.key === key && ['pending', 'review'].includes(p.status)) {
+        touch(p, { status: 'cancelled' });
+        dismissed += 1;
+      }
+    }
+    return dismissed;
+  }
+
+  return { propose, list, generate, apply, cancel, dismissFor };
 }

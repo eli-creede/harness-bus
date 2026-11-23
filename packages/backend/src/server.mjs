@@ -115,6 +115,7 @@ const routes = [
   ['GET', '/api/agents/:id/tail', ({ params }) => call('tail', { agent: params.id })],
   ['POST', '/api/agents/:id/promote', ({ params, body }) => call('promote', { agent: params.id, jobId: body.jobId })],
   ['POST', '/api/agents/:id/cancel', ({ params, body }) => call('cancel', { agent: params.id, jobId: body?.jobId })],
+  ['POST', '/api/agents/:id/queue/clear', ({ params }) => call('queue.clear', { agent: params.id })],
 
   // Projects. Everything belongs to one: the dispatcher routes need `?project=<id>`, and executors are created under
   // `/api/projects/:id/instances`.
@@ -164,6 +165,7 @@ const routes = [
   ['POST', '/api/dispatcher/prompt', ({ query, body }) => call('dispatcher.prompt', { project: query.project, message: body.message })],
   ['POST', '/api/dispatcher/abort', ({ query }) => call('dispatcher.abort', { project: query.project })],
   ['POST', '/api/dispatcher/dequeue', ({ query, body }) => call('dispatcher.dequeue', { project: query.project, index: body.index })],
+  ['POST', '/api/dispatcher/queue/clear', ({ query }) => call('dispatcher.clearQueue', { project: query.project })],
   ['POST', '/api/dispatcher/promote', ({ query, body }) => call('dispatcher.promote', { project: query.project, index: body.index })],
   ['POST', '/api/dispatcher/rename', ({ query, body }) => call('dispatcher.renameSession', { project: query.project, sessionFile: body.sessionFile, label: body.label })],
   ['DELETE', '/api/agents/:id/sessions/:sid', ({ params }) => call('deleteSession', { agent: params.id, sessionId: params.sid })],

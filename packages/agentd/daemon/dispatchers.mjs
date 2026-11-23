@@ -149,3 +149,9 @@ export function noteRunOutcome(agent, failed, message) {
   failStreak.set(agent.name, streak);
   suggestHandoff(agent, `连续 ${streak} 次任务失败`, `最近 ${streak} 次运行都失败了：${message ?? ''}`, streak >= FAILURES_BEFORE_HANDOFF);
 }
+
+/** Starting a fresh session manually resets the consecutive failure streak and clears stale handoff banners for that member. */
+export function resetSessionHealth(key) {
+  failStreak.delete(key);
+  handoffs.dismissFor(key);
+}

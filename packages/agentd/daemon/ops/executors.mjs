@@ -6,7 +6,7 @@
 import { AGENTS, getAgent, listInstances, pool } from '../../core/pool/index.mjs';
 import { readTranscript } from '../../core/records/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
-import { wireAgent } from '../dispatchers.mjs';
+import { resetSessionHealth, wireAgent } from '../dispatchers.mjs';
 import { allocEvent, publish } from '../events.mjs';
 import { viewRows } from '../guard.mjs';
 import { withInterrupted } from '../startup.mjs';
@@ -89,6 +89,7 @@ export function executorOps(ctx) {
       const make = async () => {
         const sessionId = await a.newSession(cwd);
         if (label) a.renameSession(sessionId, label);
+        resetSessionHealth(a.name);
         return sessionId;
       };
       if (!inUse(a)) return { agent: a.name, sessionId: await make(), cwd: a.cwd, label: label ?? null };
@@ -125,6 +126,9 @@ export function executorOps(ctx) {
       const a = getAgent(agent);
       return { agent, running: a.run ? { jobId: a.run.jobId } : null, waiting: a.waitingJobs() };
     },
+
+    /** Drop every waiting prompt in the executor's queue without touching the active run. */
+    'queue.clear': ({ agent }) => getAgent(agent).clearQueue(),
 
     /** Move a waiting task to the front: it goes next, after the one that runs now. */
     promote: ({ agent, jobId }) => getAgent(agent).promote(jobId),

@@ -441,6 +441,13 @@ export class Dispatcher {
     return this.turns.promote(index);
   }
 
+  /** Drop every queued message waiting behind the active turn. */
+  clearQueue() {
+    const cleared = this.turns.items.length;
+    this.turns.clear();
+    return { cleared };
+  }
+
   async abort() {
     if (!this.child) return { aborted: false, reason: 'not running' };
     // Stop means stop: what was waiting behind the turn is dropped too.

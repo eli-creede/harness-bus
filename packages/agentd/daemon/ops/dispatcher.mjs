@@ -5,7 +5,8 @@
 
 import { addPiProvider, agentDir, listPiProviders, removePiProvider } from '../../core/pi/index.mjs';
 import { testLlm } from '../../core/dispatcher/index.mjs';
-import { anyDispatcherBusy, getDispatcher, handoffs, restartRunningDispatchers } from '../dispatchers.mjs';
+import * as projects from '../../core/projects/index.mjs';
+import { DISPATCHER_ID, anyDispatcherBusy, getDispatcher, handoffs, resetSessionHealth, restartRunningDispatchers } from '../dispatchers.mjs';
 
 /** @param {{ protocol: number, startedAt: string, idleInstanceMs: number }} ctx */
 export function dispatcherOps(ctx) {
@@ -35,9 +36,15 @@ export function dispatcherOps(ctx) {
 
     'dispatcher.dequeue': ({ project, index }) => getDispatcher(project).dequeue(index),
 
+    'dispatcher.clearQueue': ({ project } = {}) => getDispatcher(project).clearQueue(),
+
     'dispatcher.promote': ({ project, index }) => getDispatcher(project).promote(index),
 
-    'dispatcher.new': ({ project } = {}) => getDispatcher(project).newSession(),
+    'dispatcher.new': async ({ project } = {}) => {
+      const r = await getDispatcher(project).newSession();
+      if (project) resetSessionHealth(`${project}${projects.SEP}${DISPATCHER_ID}`);
+      return r;
+    },
 
     'dispatcher.sessions': ({ project } = {}) => getDispatcher(project).sessions(),
 
