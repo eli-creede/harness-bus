@@ -13,6 +13,34 @@ import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from './lib.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 
+function findWireFile(sessionId, env = {}) {
+  if (!sessionId) return null;
+  const home = env.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
+  const sessionsRoot = join(home, 'sessions');
+  if (!existsSync(sessionsRoot)) return null;
+  try {
+    for (const wd of readdirSync(sessionsRoot)) {
+      const wire = join(sessionsRoot, wd, sessionId, 'agents', 'main', 'wire.jsonl');
+      if (existsSync(wire)) return { home, wire };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readMaxContextSize(home) {
+  try {
+    const cfg = join(home, 'config.toml');
+    if (!existsSync(cfg)) return 262144;
+    const m = /^\s*max_context_size\s*=\s*(\d+)/m.exec(readFileSync(cfg, 'utf8'));
+    const n = m ? Number(m[1]) : NaN;
+    return Number.isFinite(n) && n >= 1000 ? n : 262144;
+  } catch {
+    return 262144;
+  }
+}
+
 export default {
   type: 'kimi',
   label: 'Kimi Code',
@@ -91,32 +119,58 @@ export default {
    * the caller reports the CLI's real error instead of nudging an empty turn.
    */
   turnError({ sessionId, env = {}, sinceMs = 0 }) {
-    if (!sessionId) return null;
-    const home = env.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
-    const sessionsRoot = join(home, 'sessions');
-    if (!existsSync(sessionsRoot)) return null;
+    const found = findWireFile(sessionId, env);
+    if (!found) return null;
     try {
-      for (const wd of readdirSync(sessionsRoot)) {
-        const wire = join(sessionsRoot, wd, sessionId, 'agents', 'main', 'wire.jsonl');
-        if (!existsSync(wire)) continue;
-        const lines = readFileSync(wire, 'utf8').trim().split('\n');
-        for (let i = lines.length - 1; i >= 0; i -= 1) {
-          if (!lines[i]) continue;
-          const rec = JSON.parse(lines[i]);
-          if (rec?.type !== 'turn.ended') continue;
-          if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
-          if (rec.reason === 'failed' && rec.error?.message) {
-            const secret = env.SCAFFOLD_PROVIDER_KEY;
-            const msg = String(rec.error.message);
-            return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
-          }
-          return null;
+      const lines = readFileSync(found.wire, 'utf8').trim().split('\n');
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (!lines[i]) continue;
+        const rec = JSON.parse(lines[i]);
+        if (rec?.type !== 'turn.ended') continue;
+        if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
+        if (rec.reason === 'failed' && rec.error?.message) {
+          const secret = env.SCAFFOLD_PROVIDER_KEY;
+          const msg = String(rec.error.message);
+          return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
         }
+        return null;
       }
     } catch {
       return null;
     }
     return null;
+  },
+
+  /**
+   * `kimi acp` skips `usage_update` when running against custom provider models not in its built-in catalog, while writing
+   * exact per-step context counts (`token_counting.measured` / `token_counting.turn_recorded`) to `wire.jsonl`.
+   */
+  sessionUsage({ sessionId, env = {} }) {
+    const found = findWireFile(sessionId, env);
+    if (!found) return null;
+    try {
+      const lines = readFileSync(found.wire, 'utf8').trim().split('\n');
+      let used = null;
+      let compactions = 0;
+      for (let i = 0; i < lines.length; i += 1) {
+        if (!lines[i]) continue;
+        let rec;
+        try {
+          rec = JSON.parse(lines[i]);
+        } catch {
+          continue;
+        }
+        if ((rec?.type === 'token_counting.measured' || rec?.type === 'token_counting.turn_recorded') && Number(rec.tokens) > 0) {
+          used = Number(rec.tokens);
+        } else if (rec?.type === 'compaction.completed' || rec?.type === 'compaction.succeeded' || rec?.type === 'compaction.done') {
+          compactions += 1;
+        }
+      }
+      if (!used) return null;
+      return { used, size: readMaxContextSize(found.home), compactions };
+    } catch {
+      return null;
+    }
   },
 
   rules() {

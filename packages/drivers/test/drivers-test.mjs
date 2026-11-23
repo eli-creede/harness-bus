@@ -147,10 +147,21 @@ check('providers: kimi injects x-opencode-session custom_headers for opencode.ai
 const fakeKimiHome = mkdtempSync(join(tmpdir(), 'fake-kimi-home-'));
 const wireDir = join(fakeKimiHome, 'sessions', 'wd_demo', 'sess_1', 'agents', 'main');
 mkdirSync(wireDir, { recursive: true });
-writeFileSync(join(wireDir, 'wire.jsonl'), JSON.stringify({ type: 'turn.ended', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', message: `bad request with ${P.apiKey}` }, time: 5000 }) + '\n');
+writeFileSync(
+  join(wireDir, 'wire.jsonl'),
+  [
+    JSON.stringify({ type: 'token_counting.measured', agentId: 'main', tokens: 48671, time: 4600 }),
+    JSON.stringify({ type: 'compaction.completed', agentId: 'main', time: 4700 }),
+    JSON.stringify({ type: 'token_counting.turn_recorded', agentId: 'main', turnId: 0, tokens: 19420, time: 4800 }),
+    JSON.stringify({ type: 'turn.ended', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', message: `bad request with ${P.apiKey}` }, time: 5000 }),
+  ].join('\n') + '\n',
+);
+writeFileSync(join(fakeKimiHome, 'config.toml'), 'max_context_size = 512000\n');
 const kimiErr = getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome, SCAFFOLD_PROVIDER_KEY: P.apiKey }, sinceMs: 4500 });
 check('kimi: turnError surfaces failed wire.jsonl turn and scrubs provider secret', kimiErr === 'bad request with ***', String(kimiErr));
 check('kimi: turnError ignores turns older than sinceMs', getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome }, sinceMs: 9000 }) === null);
+const kimiUsage = getDriver('kimi').sessionUsage({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome } });
+check('kimi: sessionUsage reads latest token count, compactions and max_context_size from wire.jsonl', kimiUsage?.used === 19420 && kimiUsage?.size === 512000 && kimiUsage?.compactions === 1, JSON.stringify(kimiUsage));
 // pi: the levels of a model come from pi's own catalog when it knows the model, else the default
 const fakePi = mkdtempSync(join(tmpdir(), 'fake-pi-'));
 const dataDir = join(fakePi, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
