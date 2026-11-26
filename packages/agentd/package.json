@@ -9,6 +9,7 @@
   },
   "scripts": {
     "daemon": "node daemon/agentd.mjs",
+    "mcp": "node mcp/server.mjs",
     "daemon:stop": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\"Name='node.exe'\\\" | Where-Object { $_.CommandLine -like '*agentd.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"",
     "daemon:log": "powershell -NoProfile -Command \"Get-Content -Wait -Tail 40 data/global/agentd.log\"",
     "test": "node scripts/run-isolated.mjs",
@@ -62,7 +63,7 @@
     "test:isolated": "node scripts/run-isolated.mjs",
     "test:templates": "node test/live/templates-test.mjs",
     "test:data-layout": "node test/unit/data-layout-test.mjs",
-    "test:mcp": "node test/unit/mcp-test.mjs",
+    "test:mcp": "node test/unit/mcp-test.mjs && node test/unit/mcp-server-test.mjs",
     "test:mcp-live": "node test/live/mcp-live-test.mjs",
     "test:install": "node test/unit/install-test.mjs",
     "test:provider": "node test/unit/provider-test.mjs",

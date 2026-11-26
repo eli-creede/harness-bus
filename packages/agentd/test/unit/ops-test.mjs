@@ -47,11 +47,13 @@ check('the table is the sum of the files', names.length === owners.size);
 // 2: calls by name
 const calledIn = (file) => {
   const text = readFileSync(file, 'utf8');
-  return [...text.matchAll(/\bcall\(\s*['"]([A-Za-z]+(?:\.[A-Za-z]+)?)['"]/g)].map((m) => m[1]);
+  return [...text.matchAll(/\b(?:call|callDaemon)\(\s*['"]([A-Za-z]+(?:\.[A-Za-z]+)?)['"]/g)].map((m) => m[1]);
 };
 const sources = [
   ...readdirSync(join(ROOT, '..', 'backend', 'src')).filter((f) => f.endsWith('.mjs')).map((f) => join(ROOT, '..', 'backend', 'src', f)),
   join(ROOT, 'extension', 'agent-router.ts'),
+  ...readdirSync(join(ROOT, 'extension', 'router', 'tools')).filter((f) => f.endsWith('.ts')).map((f) => join(ROOT, 'extension', 'router', 'tools', f)),
+  join(ROOT, 'mcp', 'server.mjs'),
 ];
 for (const file of sources) {
   const missing = [...new Set(calledIn(file))].filter((n) => !(n in ops));

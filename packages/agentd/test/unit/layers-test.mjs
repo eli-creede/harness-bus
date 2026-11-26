@@ -48,7 +48,7 @@ function importsOf(file) {
 
 console.log('\n=== layers ===\n');
 
-const files = ['core', 'daemon', 'client', 'extension', 'pi-adapter'].flatMap((d) => sources(join(ROOT, d)));
+const files = ['core', 'daemon', 'client', 'extension', 'pi-adapter', 'mcp'].flatMap((d) => sources(join(ROOT, d)));
 const graph = new Map(files.map((f) => [rel(f), importsOf(f)]));
 
 // each group and the groups it may reach (pool/acp is part of pool: only the rest of the pool goes through its entry)
