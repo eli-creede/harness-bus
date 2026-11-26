@@ -28,12 +28,14 @@ writeFileSync(
 const send = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 let current = '';
 let busyOnce = false;
-let droppedOnce = false;
+let dropCount = 0;
+let wedgedForeverInThisProc = false;
 process.stdin.on('data', (d) => {
   for (const line of String(d).split(String.fromCharCode(10)).filter(Boolean)) {
     const m = JSON.parse(line);
     if (m.method === 'initialize') send({ id: m.id, result: { agentInfo: { name: 'fake' }, agentCapabilities: {} } });
     else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 'S1' } });
+    else if (m.method === 'session/resume') send({ id: m.id, result: { sessionId: m.params.sessionId || 'S1' } });
     else if (m.method === 'session/prompt') {
       const text = m.params.prompt[0].text;
       const update = (u) => send({ method: 'session/update', params: { sessionId: 'S1', update: u } });
@@ -50,14 +52,23 @@ process.stdin.on('data', (d) => {
         }
         if (isNudge) say('finished after lock settled');
         else tool();
-      } else if (current.startsWith('net-drop')) {
-        if (!droppedOnce) {
-          droppedOnce = true;
-          tool();
-          send({ id: m.id, error: { code: -32000, message: 'model call failed: fetch failed (ECONNRESET)' } });
+      } else if (current.startsWith('wedged-lock')) {
+        if (!wedgedForeverInThisProc && process.env.WEDGED_ONCE !== 'done') {
+          wedgedForeverInThisProc = true;
+        }
+        if (wedgedForeverInThisProc) {
+          send({ id: m.id, error: { code: -32000, message: 'another turn is still in progress' } });
           continue;
         }
-        say('recovered after net drop');
+        say('healed by restarting process on S1');
+      } else if (current.startsWith('net-drop')) {
+        if (dropCount < 2) {
+          dropCount += 1;
+          tool();
+          send({ id: m.id, error: { code: -32000, message: 'model call failed: connection reset by peer' } });
+          continue;
+        }
+        say('recovered after 2 net drops');
       }
       else if (current.startsWith('astext')) { if (isNudge) { tool(); say('done for real'); } else say('<｜DSML｜ invoke name="bash">'); }
       else if (current.startsWith('never')) { tool(); }
@@ -70,8 +81,9 @@ process.stdin.on('data', (d) => {
 `,
 );
 
+let launches = 0;
 const a = buildInstance({ id: 'nudge-test', type: 'dsh', cwd: dir });
-a.spec.launch = () => ({ cmd: process.execPath, args: [script], env: {}, missing: [] });
+a.spec.launch = () => ({ cmd: process.execPath, args: [script], env: { WEDGED_ONCE: launches++ >= 1 ? 'done' : '' }, missing: [] });
 const run = (text) => a.startPrompt(text, { timeoutMs: 30_000 }).done.then((r) => r, (e) => e);
 
 const halfway = await run('halfway');
@@ -94,7 +106,13 @@ const busyRes = await a.startPrompt('busy-nudge', { timeoutMs: 1200 }).done.then
 check('a nudge rejected once as "already in flight" backs off and succeeds', !(busyRes instanceof Error) && /finished after lock settled/.test(busyRes.text), busyRes.text ?? busyRes.message);
 
 const netRes = await a.startPrompt('net-drop', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
-check('a transient network drop (ECONNRESET) auto-continues once and preserves the run', !(netRes instanceof Error) && /recovered after net drop/.test(netRes.text), netRes.text ?? netRes.message);
+check('two consecutive transient upstream resets auto-continue with backoff and preserve the run', !(netRes instanceof Error) && /recovered after 2 net drops/.test(netRes.text), netRes.text ?? netRes.message);
+
+launches = 0;
+await a.shutdown();
+await a.ensureReady(); // spawn #1 (WEDGED_ONCE === '')
+const wedgedRes = await a.startPrompt('wedged-lock', { timeoutMs: 600 }).done.then((r) => r, (e) => e);
+check('a permanently wedged session lock restarts the CLI process and reattaches session S1 cleanly', !(wedgedRes instanceof Error) && /healed by restarting process on S1/.test(wedgedRes.text) && wedgedRes.sessionId === 'S1', wedgedRes.text ?? wedgedRes.message);
 
 await a.shutdown();
 console.log(process.exitCode ? '\n=> ✗ NUDGE BROKEN' : '\n=> ✓ NUDGE OK');

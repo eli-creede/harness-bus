@@ -13,7 +13,7 @@
 
 import { join } from 'node:path';
 import { NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
-import { reasoningFor } from './pi-catalog.mjs';
+import { modelProfileFor } from './pi-catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
 
@@ -82,7 +82,7 @@ export default {
     scope: 'process',
     apply({ provider, endpoint, model, dir, env = {} }) {
       // `contextWindow` is the provider's figure when it has one; left out, pi assumes 128K whatever the model really takes.
-      const models = (provider.models?.length ? provider.models : [model]).filter(Boolean).map((id) => ({ id, ...(provider.contexts?.[id] ? { contextWindow: provider.contexts[id] } : {}), ...reasoningFor(id, env.PI_CLI, provider.id), compat: { supportsDeveloperRole: false } }));
+      const models = (provider.models?.length ? provider.models : [model]).filter(Boolean).map((id) => ({ id, ...(provider.contexts?.[id] ? { contextWindow: provider.contexts[id] } : {}), ...modelProfileFor(id, env.PI_CLI, provider.id) }));
       const modelsJson = { providers: { [provider.id]: { baseUrl: endpoint, api: 'openai-completions', apiKey: '$SCAFFOLD_PROVIDER_KEY', models } } };
       // pi falls back silently to its own default (an Anthropic model) when defaultModel is not in models.json, so refuse a model that is not listed.
       const exact = model ? models.find((m) => m.id === model)?.id : null;

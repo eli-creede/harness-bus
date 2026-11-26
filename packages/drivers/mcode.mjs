@@ -46,6 +46,9 @@ function patchMcodeProviderYaml({ name, models, contexts = {}, apiFormat }) {
       if (/deepseek/i.test(m)) {
         modelLines.push('          thinkingFormat: deepseek');
         modelLines.push('          requiresReasoningContentOnAssistantMessages: true');
+      } else if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(m)) {
+        modelLines.push('          thinkingFormat: zai');
+        modelLines.push('          supportsReasoningEffort: true');
       }
     }
     modelLines.push('        reasoning: true');

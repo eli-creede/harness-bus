@@ -32,7 +32,16 @@ function catalogOf(cli) {
       const data = JSON.parse(readFileSync(join(dir, file), 'utf8'));
       for (const group of Object.values(data)) {
         for (const m of Object.values(group)) {
-          if (m?.id && m.reasoning !== undefined) list.push({ provider: file.slice(0, -5), id: m.id, reasoning: Boolean(m.reasoning), map: m.thinkingLevelMap ?? null });
+          if (m?.id && m.reasoning !== undefined) {
+            list.push({
+              provider: file.slice(0, -5),
+              id: m.id,
+              reasoning: Boolean(m.reasoning),
+              map: m.thinkingLevelMap ?? null,
+              compat: m.compat && typeof m.compat === 'object' ? m.compat : null,
+              maxTokens: Number.isFinite(m.maxTokens) && m.maxTokens > 0 ? m.maxTokens : null,
+            });
+          }
         }
       }
     }
@@ -77,4 +86,57 @@ export function reasoningFor(id, cli, providerId) {
     else if (l === 'xhigh' || l === 'max') map[l] = l;
   }
   return { reasoning: true, thinkingLevelMap: map };
+}
+
+/** Fallback wire-compatibility hints for model families when not found in pi's bundled catalog. */
+export function inferPiCompat(id) {
+  const s = String(id ?? '');
+  if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+    return {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      supportsReasoningEffort: true,
+      maxTokensField: 'max_tokens',
+      thinkingFormat: 'zai',
+      zaiToolStream: true,
+    };
+  }
+  if (/deepseek/i.test(s)) {
+    return {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      maxTokensField: 'max_tokens',
+      requiresReasoningContentOnAssistantMessages: true,
+      thinkingFormat: 'deepseek',
+    };
+  }
+  if (/qwen|qwq/i.test(s)) {
+    return {
+      supportsDeveloperRole: false,
+      maxTokensField: 'max_tokens',
+      thinkingFormat: 'qwen',
+    };
+  }
+  return { supportsDeveloperRole: false };
+}
+
+/**
+ * Full custom-provider model metadata for `models.json`: reasoning levels, catalog `maxTokens`, and `compat` wire flags
+ * (preserving `thinkingFormat: "zai"` for GLM, `"deepseek"` for DeepSeek, etc., so thinking effort controls actually work).
+ */
+export function modelProfileFor(id, cli, providerId) {
+  const reasoning = reasoningFor(id, cli, providerId);
+  const list = catalogOf(cli);
+  const found = list ? matches(list, id) : [];
+  const hit = found.find((m) => m.provider === providerId) ?? found[0] ?? null;
+  const compat = {
+    ...inferPiCompat(id),
+    ...(hit?.compat ?? {}),
+    supportsDeveloperRole: false,
+  };
+  return {
+    ...reasoning,
+    ...(hit?.maxTokens ? { maxTokens: hit.maxTokens } : {}),
+    compat,
+  };
 }

@@ -30,10 +30,12 @@ const NUDGE = {
 };
 const NET_CONTINUE =
   '【系统提示】刚才流式连接发生了一次网络闪断。你之前的进度和工具修改都在，请不要重复已经完成的步骤，直接接着刚才中断的位置继续完成并给出结果。';
+/** How many times a transient upstream disconnect is auto-continued per run. */
+const MAX_NET_RETRIES = 2;
 const BUSY_CONFLICT_RE =
   /already in[- ]flight|another (?:turn|prompt|request)|still (?:running|in progress)|agent[_ ]busy|turn\.agent_busy|\bbusy\b|正在进行|进行中/i;
 const TRANSIENT_NET_RE =
-  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_SOCKET|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|Transport channel closed)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|50[234])\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
 export class AcpClient {
   constructor(name, spec) {
@@ -570,8 +572,28 @@ export class AcpClient {
     run.spawnsAtStart = this.spawnCount;
   }
 
-  /** Send one `session/prompt`, retrying briefly if the CLI has not finished releasing the previous turn's lock yet. */
-  async _promptTurn(promptText, timeoutMs) {
+  /** Restart a wedged or disconnected child process in-place and reattach to `sessionId` so an active run can continue. */
+  async _restartProcessForRecovery(sessionId, cwd) {
+    if (this.child) {
+      this.stopping = true;
+      this.initPromise = null;
+      this.sessions.forgetProcess();
+      await this.transport.stop();
+    } else {
+      this.initPromise = null;
+      this.sessions.forgetProcess();
+    }
+    this.preferSession = sessionId;
+    await this._init();
+    await this.sessions.attach(sessionId, cwd || this.cwd || this.spec.defaultCwd);
+    if (this.modelDirty) {
+      this.modelDirty = false;
+      await this.sessions.applyPreferredModel();
+    }
+  }
+
+  /** Send one `session/prompt`, retrying if the CLI has not finished releasing the previous turn's lock yet, and restarting once if wedged. */
+  async _promptTurn(promptText, timeoutMs, run = this.run) {
     let lastErr;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
@@ -582,7 +604,23 @@ export class AcpClient {
         );
       } catch (err) {
         lastErr = err;
-        if (!this.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message) || attempt === 3) throw err;
+        if (!this.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message)) throw err;
+        if (attempt === 3) {
+          // If the resident CLI (e.g. Kimi after a silent stall) never released its internal turn lock, restart the child
+          // process once and reattach to the exact same session on disk instead of leaving the session permanently deadlocked.
+          const sid = this.sessionId ?? run?.sessionId;
+          if (sid && !run?.lockRecovered && !run?.cancelRequested) {
+            if (run) run.lockRecovered = true;
+            log(`[${this.name}] session lock stayed wedged (${err.message}); restarting process and reattaching ${sid}`);
+            await this._restartProcessForRecovery(sid, this.cwd);
+            return await this._request(
+              'session/prompt',
+              { sessionId: this.sessionId, prompt: [{ type: 'text', text: this._withRules(promptText) }] },
+              { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+            );
+          }
+          throw err;
+        }
         const waitMs = Math.min(1200 * 2 ** attempt, Math.max(60, Math.floor(timeoutMs / 4)));
         log(`[${this.name}] session still releasing lock (${err.message}); retrying in ${waitMs}ms (${attempt + 1}/3)`);
         await new Promise((r) => setTimeout(r, waitMs));
@@ -591,37 +629,49 @@ export class AcpClient {
     throw lastErr;
   }
 
-  /** Run one prompt turn, auto-continuing at most once per run on a pure transient network/stream drop. */
+  /** Run one prompt turn, auto-continuing up to `MAX_NET_RETRIES` times with exponential backoff on transient stream/network drops. */
   async _promptWithRecovery(run, promptText, { timeoutMs, meta }) {
-    try {
-      return await this._promptTurn(promptText, timeoutMs);
-    } catch (err) {
-      const canRecover =
-        !run.netRetried &&
-        this.child &&
-        this.run === run &&
-        !run.cancelRequested &&
-        !err.forced &&
-        err.kind !== 'timeout' &&
-        TRANSIENT_NET_RE.test(err.message);
-      if (!canRecover) throw err;
-      run.netRetried = true;
-      const waitMs = Math.min(2000, Math.max(60, Math.floor(timeoutMs / 5)));
-      log(`[${this.name}] transient stream drop (${err.message}); continuing once after ${waitMs}ms`);
-      this.tracker.flushPieces(run);
-      this.tracker.closeOpenTools(run, err.message);
-      await new Promise((r) => setTimeout(r, waitMs));
-      if (!this.child || this.run !== run || run.cancelRequested) throw err;
-      appendEntry(this.name, this.sessionId, {
-        role: 'user',
-        jobId: run.jobId,
-        ...meta,
-        text: '（网络闪断自动续接）流连接短暂中断，正在接着刚才的进度继续…',
-        model: run.model,
-      });
-      this.tracker.lastKind = null;
-      this.tracker.textMark = this.tracker.streamedText.length;
-      return await this._promptTurn(NET_CONTINUE, timeoutMs);
+    let currentPrompt = promptText;
+    for (;;) {
+      try {
+        return await this._promptTurn(currentPrompt, timeoutMs, run);
+      } catch (err) {
+        const retries = run.netRetries ?? 0;
+        const diedMidStream = !this.child && /\bACP exited\b/i.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0);
+        const canRecover =
+          retries < MAX_NET_RETRIES &&
+          this.run === run &&
+          !run.cancelRequested &&
+          !this._shuttingDown &&
+          !err.forced &&
+          err.kind !== 'timeout' &&
+          (TRANSIENT_NET_RE.test(err.message) || diedMidStream);
+        if (!canRecover) throw err;
+        run.netRetries = retries + 1;
+        run.netRetried = true;
+        const baseWait = retries === 0 ? 2000 : 5000;
+        const waitMs = Math.min(baseWait, Math.max(60, Math.floor(timeoutMs / 5)));
+        log(`[${this.name}] transient stream drop (${err.message}); continuing (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
+        this.tracker.flushPieces(run);
+        this.tracker.closeOpenTools(run, err.message);
+        await new Promise((r) => setTimeout(r, waitMs));
+        if (this.run !== run || run.cancelRequested || this._shuttingDown) throw err;
+        if (!this.child) {
+          const sid = this.sessionId ?? run.sessionId;
+          if (!sid) throw err;
+          await this._restartProcessForRecovery(sid, this.cwd);
+        }
+        appendEntry(this.name, this.sessionId, {
+          role: 'user',
+          jobId: run.jobId,
+          ...meta,
+          text: `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`,
+          model: run.model,
+        });
+        this.tracker.lastKind = null;
+        this.tracker.textMark = this.tracker.streamedText.length;
+        currentPrompt = NET_CONTINUE;
+      }
     }
   }
 
