@@ -43,10 +43,11 @@ const throws = (fn) => {
 
 // 1. Built-in presets
 const initial = listPresets();
-check('three built-in presets exist by default (software-dev, multi-agent-arena, media-studio)', initial.map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio');
+check('four built-in presets exist by default (software-dev, multi-agent-arena, media-studio, benchmark-evolution)', initial.map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio,benchmark-evolution');
 check('built-ins start unmodified with full dispatcher & executor rules', initial.every((p) => p.builtIn && !p.modified && p.dispatcherPrompt.length > 200 && p.executorPrompt.length > 200));
 check('arena preset carries anti-cheat sandbox and omniscient commentary rules', /防作弊|全知/.test(getPreset('multi-agent-arena').dispatcherPrompt) && /严禁窥探/.test(getPreset('multi-agent-arena').executorPrompt));
 check('media-studio preset carries editorial pipeline and fact-checking anti-AI-cliche rules', /执行主编/.test(getPreset('media-studio').dispatcherPrompt) && /事实可溯源/.test(getPreset('media-studio').executorPrompt));
+check('benchmark-evolution preset carries generational loop, blind review and discrimination diagnosis rules', /评测进化总控/.test(getPreset('benchmark-evolution').dispatcherPrompt) && /区分度/.test(getPreset('benchmark-evolution').dispatcherPrompt) && /信任域/.test(getPreset('benchmark-evolution').executorPrompt));
 
 // 2. Editing & resetting a built-in preset
 const edited = savePreset({
@@ -72,7 +73,7 @@ const custom = savePreset({
   dispatcherPrompt: '# 辩论主席规则',
   executorPrompt: '# 辩手通用底规',
 });
-check('custom preset is listed after built-ins', !custom.builtIn && listPresets().map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio,debate-club');
+check('custom preset is listed after built-ins', !custom.builtIn && listPresets().map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio,benchmark-evolution,debate-club');
 
 // 4. Project-level switching, append & override
 const workA = join(root, 'work-a');
@@ -102,6 +103,16 @@ projects.addInstance('studio', { id: 'animator', type: 'dsh', dir: '.', template
 const animAgent = projects.instancesOf('studio')[0];
 check('executor in media-studio project gets media base rules + media-animator template rules', /事实可溯源/.test(animAgent.rules) && /代码动画工程师的工作方式/.test(animAgent.rules));
 
+const workD = join(root, 'work-d');
+mkdirSync(workD, { recursive: true });
+projects.createProject({ id: 'bench', name: 'Bench', root: workD, preset: 'benchmark-evolution' });
+projects.addInstance('bench', { id: 'designer', type: 'dsh', dir: '.', template: 'benchmark-designer' });
+projects.addInstance('bench', { id: 'contestant', type: 'dsh', dir: '.', template: 'benchmark-contestant' });
+projects.addInstance('bench', { id: 'judge', type: 'dsh', dir: '.', template: 'benchmark-judge' });
+projects.addInstance('bench', { id: 'cleaner', type: 'dsh', dir: '.', template: 'benchmark-cleaner' });
+const benchAgents = Object.fromEntries(projects.instancesOf('bench').map((a) => [a.shortId, a]));
+check('benchmark-evolution executors assemble base trust-domain rules with all 4 role templates cleanly', /基准架构师的工作方式/.test(benchAgents.designer.rules) && /受测模型选手的工作方式/.test(benchAgents.contestant.rules) && /评测主审官的工作方式/.test(benchAgents.judge.rules) && /换代清场员的工作方式/.test(benchAgents.cleaner.rules) && /信任域边界/.test(benchAgents.contestant.rules));
+
 // Live switch of project preset + override mode updates both dispatcher rules and existing executor rules immediately
 projects.setProjectPrompts('arena', {
   preset: 'debate-club',
@@ -112,7 +123,7 @@ check('switching project preset & append updates executor rules immediately', te
 check('presetUsers tracks projects using a preset', projects.presetUsers('debate-club').map((u) => u.id).join() === 'arena');
 
 projects.setProjectPrompts('arena', { preset: 'software-dev', prompts: null });
-check('custom preset can be removed once unused', removePreset('debate-club').removed && listPresets().length === 3);
+check('custom preset can be removed once unused', removePreset('debate-club').removed && listPresets().length === 4);
 
 // 5. Security: dispatcher may not touch presets
 for (const op of ['preset.save', 'preset.reset', 'preset.remove']) {

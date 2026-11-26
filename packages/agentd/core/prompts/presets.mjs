@@ -39,6 +39,13 @@ const BUILTINS = [
     dispatcherFile: 'presets/media-studio/project.md',
     executorFile: 'presets/media-studio/executor.md',
   },
+  {
+    id: 'benchmark-evolution',
+    name: '评测基准进化',
+    description: '基准设计升级、换代清场、多模型隔离盲测、分档盲评出榜与区分度迭代闭环',
+    dispatcherFile: 'presets/benchmark-evolution/project.md',
+    executorFile: 'presets/benchmark-evolution/executor.md',
+  },
 ];
 
 const BUILTIN_MAP = new Map(BUILTINS.map((b) => [b.id, b]));
