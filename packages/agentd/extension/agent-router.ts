@@ -17,7 +17,7 @@ import { registerRoster } from "./router/roster.ts";
 import { runTool } from "./router/tools/run.ts";
 import { proposeHandoffTool } from "./router/tools/handoff.ts";
 import { cancelTool, jumpTool, queueTool } from "./router/tools/queue.ts";
-import { createInstanceTool, instancesTool } from "./router/tools/instances.ts";
+import { catalogTool, createInstanceTool, instancesTool } from "./router/tools/instances.ts";
 import { deleteSessionTool, modelsTool, newSessionTool, renameSessionTool, sessionsTool, setModelTool, statusTool, useSessionTool } from "./router/tools/sessions.ts";
 
 export default function agentRouter(pi: ExtensionAPI) {
@@ -46,6 +46,7 @@ export default function agentRouter(pi: ExtensionAPI) {
 	pi.registerTool(proposeHandoffTool);
 	pi.registerTool(setModelTool);
 	pi.registerTool(statusTool);
+	pi.registerTool(catalogTool);
 	pi.registerTool(instancesTool);
 	pi.registerTool(createInstanceTool);
 

@@ -127,8 +127,8 @@ export function projectOps(ctx) {
     /** Existing sessions of a CLI type in a project directory, to pick from when creating an instance. */
     'project.sessions': ({ project, type, dir }) => projects.probeSessions(project, type, dir),
 
-    /** Edit an instance: role and preferred model. A running instance with a session switches model now. */
-    'project.updateInstance': async ({ project, id, role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec }) => {
+    /** Edit an instance: role, preferred model, and (while idle) name or CLI type. A running instance with a session switches model now. */
+    'project.updateInstance': async ({ project, id, type, role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec }) => {
       // The SpecLock role first: a new one means a new key, the old one is taken away (Core names key files by label, so the old goes before the new comes).
       let nextSpec;
       if (spec !== undefined) {
@@ -145,7 +145,7 @@ export function projectOps(ctx) {
           }
         }
       }
-      const r = await projects.updateInstance(project, id, { role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec: nextSpec });
+      const r = await projects.updateInstance(project, id, { type, role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec: nextSpec });
       if (nextSpec) await refreshDispatcher(project);
       const agent = pool.get(r.key);
       wireAgent(agent);

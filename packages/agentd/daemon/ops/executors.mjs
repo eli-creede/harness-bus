@@ -41,11 +41,36 @@ export function executorOps(ctx) {
     }),
 
     /** Add an executor to a project; its directory is relative to the project root. Without a project there is nothing to add it to. */
-    'instance.create': ({ id, type, cwd, dir, role, project }) => {
+    'instance.create': ({ id, type, cwd, dir, role, model, effort, template, provider, project }) => {
       if (!project) throw new Error('a project is required: executors belong to a project (project.addInstance)');
-      const r = projects.addInstance(project, { id, type, dir: dir ?? cwd ?? '.', role });
+      const normalizedProvider =
+        typeof provider === 'string' && provider.trim()
+          ? { id: provider.trim(), model: model ?? '' }
+          : provider && typeof provider === 'object'
+            ? provider
+            : undefined;
+      const r = projects.addInstance(project, {
+        id,
+        type,
+        dir: dir ?? cwd ?? '.',
+        role,
+        model: normalizedProvider ? undefined : model,
+        effort,
+        template,
+        provider: normalizedProvider,
+      });
       wireAgent(pool.get(r.key));
-      return { id: r.id, type: r.type, cwd: r.cwd, key: r.key, role: r.role };
+      return {
+        id: r.id,
+        type: r.type,
+        cwd: r.cwd,
+        key: r.key,
+        role: r.role,
+        model: r.model ?? null,
+        effort: r.effort ?? null,
+        template: r.template ?? null,
+        provider: r.provider ?? null,
+      };
     },
 
     /**
@@ -71,6 +96,53 @@ export function executorOps(ctx) {
       const a = getAgent(agent);
       await a.serialized(() => a.ensureReady());
       return a.status();
+    },
+
+    /**
+     * Lightweight end-to-end connectivity & thinking-parameter preflight on an idle executor: opens a scratch session,
+     * sends a tiny zero-tool prompt, and hides the scratch session afterwards without touching workspace files.
+     */
+    'instance.probe': async ({ agent, timeoutMs = 45_000 }) => {
+      const a = getAgent(agent);
+      if (a.inUse) throw new Error(`${a.name} is busy; wait for it to finish before probing`);
+      const prevSession = a.sessionId ?? a.preferSession ?? null;
+      const t0 = Date.now();
+      let probeSid = null;
+      try {
+        probeSid = await a.newSession();
+        const res = await a.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
+        return {
+          ok: true,
+          agent: a.name,
+          type: a.type,
+          ms: Date.now() - t0,
+          model: res.metrics?.modelName ?? res.metrics?.model ?? a.currentModel(),
+          reply: String(res.text ?? '').trim().slice(0, 80),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          agent: a.name,
+          type: a.type,
+          ms: Date.now() - t0,
+          model: a.currentModel(),
+          error: err?.message ?? String(err),
+        };
+      } finally {
+        if (prevSession && prevSession !== probeSid) {
+          await a.useSession(prevSession).catch(() => {});
+        } else if (!prevSession) {
+          a.sessionId = null;
+          a.preferSession = null;
+        }
+        if (probeSid && probeSid !== a.sessionId) {
+          try {
+            a.deleteSession(probeSid);
+          } catch {
+            /* best effort cleanup */
+          }
+        }
+      }
     },
 
     // Switching or opening a conversation has to happen between runs. While the executor is working it is put in line

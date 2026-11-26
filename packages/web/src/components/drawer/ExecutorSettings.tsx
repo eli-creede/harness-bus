@@ -5,8 +5,9 @@ import { useConfirm } from '@/components/ui/confirm';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { useCatalog, useExecutorSessions, useModelEffort, useProviders, useTemplates } from '@/hooks/queries';
+import { useCatalog, useExecutorSessions, useInstanceTypes, useModelEffort, useProviders, useTemplates } from '@/hooks/queries';
 import { useDraft } from '@/hooks/useDraft';
 import { useForceable } from '@/hooks/useForceable';
 import { api, enc } from '@/lib/api';
@@ -25,25 +26,29 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
   const forceable = useForceable();
   const { select, setDrawer, reloadConversation, setViewing } = useUi.getState();
   const viewing = useUi((s) => s.viewing[m.key]);
-  const { data: catalog } = useCatalog(m.type);
+  const { data: types = [] } = useInstanceTypes();
   const { data: sessions, error: sessionsError } = useExecutorSessions(m.key);
   const { data: templates = [] } = useTemplates();
   const providers = useProviders().data?.providers ?? [];
 
-  let current = m.model ?? m.preferModel ?? '';
-  if (current === catalog?.default) current = '';
-  const saved = { name: m.id, role: m.role ?? '', template: m.template ?? '', spec: m.spec ?? '', model: current, effort: m.preferEffort ?? '', compactK: m.compactAt ? String(Math.round(m.compactAt / 1000)) : '', provider: m.provider?.id ?? '', providerModel: m.provider?.model ?? '' };
-  const dirLabel = relDir(m.dir, root);
-  const draft = useDraft(`draft:instance:${projectId}:${m.id}`, saved);
+  const [probingInstance, setProbingInstance] = useState(false);
+
+  const savedBase = { name: m.id, type: m.type, role: m.role ?? '', template: m.template ?? '', spec: m.spec ?? '', model: m.model ?? m.preferModel ?? '', effort: m.preferEffort ?? '', compactK: m.compactAt ? String(Math.round(m.compactAt / 1000)) : '', provider: m.provider?.id ?? '', providerModel: m.provider?.model ?? '' };
+  const draft = useDraft(`draft:instance:${projectId}:${m.id}`, savedBase);
   const v = draft.values;
+  const { data: catalog } = useCatalog(v.type || m.type);
+  let current = v.type === m.type ? (m.model ?? m.preferModel ?? '') : '';
+  if (current === catalog?.default) current = '';
+  const saved = { ...savedBase, model: current };
+  const dirLabel = relDir(m.dir, root);
 
   // The reasoning levels depend on the model in use: the default model's come with the model list, another model's are asked for.
   const chosenModel = v.provider ? '' : v.model;
   // A model of its own or a provider's model: asking means starting the CLI, so it happens when the list is opened, not when the page is.
   const lazy = Boolean(chosenModel || v.provider);
-  const probeKey = `${chosenModel}|${v.provider}|${v.providerModel}`;
+  const probeKey = `${v.type}|${chosenModel}|${v.provider}|${v.providerModel}`;
   const [probed, setProbed] = useState('');
-  const modelEffort = useModelEffort(m.type, chosenModel, v.provider, v.providerModel, probed === probeKey);
+  const modelEffort = useModelEffort(v.type || m.type, chosenModel, v.provider, v.providerModel, probed === probeKey);
   const effortSource = lazy ? modelEffort.data : catalog?.effort;
 
   const options = [{ value: '', label: catalog?.default ? `默认（${modelName(catalog, catalog.default)}）` : '默认' }, ...(catalog?.models ?? []).map((x) => ({ value: x.value, label: modelLabel(x.value, x.name) }))];
@@ -60,6 +65,7 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
     e.preventDefault();
     const patch: Record<string, unknown> = {};
     if (v.name !== m.id) patch.name = v.name;
+    if (v.type !== m.type) patch.type = v.type;
     if (v.role !== (m.role ?? '')) patch.role = v.role;
     if (v.template !== saved.template) patch.template = v.template || null;
     if (v.spec !== saved.spec) patch.spec = v.spec || null;
@@ -75,7 +81,7 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
       if (r.key !== m.key) select(r.key);
       toast('已提交');
       await qc.invalidateQueries({ queryKey: ['projects'] });
-      if (patch.name !== undefined) reloadConversation();
+      if (patch.name !== undefined || patch.type !== undefined) reloadConversation();
     } catch (err) {
       toast((err as Error).message);
     }
@@ -83,6 +89,20 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
 
   const base = `/api/agents/${enc(m.key)}`;
   const active = sessions ? activeSession(m, sessions) : null;
+
+  const runProbe = async () => {
+    setProbingInstance(true);
+    try {
+      const r = await api<{ ok: boolean; ms: number; model?: string; reply?: string; error?: string }>('POST', `${base}/probe`, {});
+      if (r.ok) toast(`预检通过（${(r.ms / 1000).toFixed(1)} 秒）：${r.reply || 'OK'}`);
+      else toast(`预检未通过：${r.error || '未知错误'}`);
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setProbingInstance(false);
+      await qc.invalidateQueries({ queryKey: ['projects'] });
+    }
+  };
 
   const remove = async () => {
     if (!(await confirm({ title: `删除执行者「${m.id}」？`, description: '只移除配置和进程，它的会话记录保留在磁盘上。', confirmText: '删除', danger: true }))) return;
@@ -102,6 +122,14 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
       <form onSubmit={submit} className="grid gap-2">
         <Field label="名称">
           <Input required value={v.name} onChange={(e) => draft.set({ name: e.target.value })} />
+        </Field>
+        <Field label="CLI">
+          <Select
+            value={v.type}
+            disabled={m.busy}
+            onChange={(x) => draft.set({ type: x, model: '', effort: '' })}
+            options={(types.length ? types : [m.type]).map((t) => ({ value: t, label: t }))}
+          />
         </Field>
         <Field label="用途">
           <Input placeholder="调度器据此挑人，例如 后端服务" value={v.role} onChange={(e) => draft.set({ role: e.target.value })} />
@@ -126,7 +154,7 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
           </div>
         </Field>
         <RuntimeFields
-          type={m.type}
+          type={v.type}
           providerId={v.provider}
           providerModel={v.providerModel}
           onProvider={(id, model) => draft.set({ provider: id, providerModel: model, effort: '' })}
@@ -176,7 +204,11 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
           }}
         />
 
-      <div className="border-t border-line pt-3.5">
+      <div className="flex items-center justify-between border-t border-line pt-3.5">
+        <Button size="sm" disabled={m.busy || draft.dirty || probingInstance} title={draft.dirty ? '请先提交修改后再做连通性预检' : '拉起一次极短零工具探针，验证鉴权与思考参数是否兼容'} onClick={() => void runProbe()}>
+          {probingInstance ? <Spinner /> : null}
+          {probingInstance ? '预检中…' : '快速预检'}
+        </Button>
         <Button variant="linkDanger" onClick={() => void remove()}>
           删除这个执行者
         </Button>

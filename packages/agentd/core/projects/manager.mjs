@@ -497,25 +497,42 @@ export function setDispatcherCompactAt(projectId, value) {
   return project.dispatcherCompactAt;
 }
 
-export async function updateInstance(projectId, id, { role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec }) {
+export async function updateInstance(projectId, id, { type, role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec }) {
   const project = find(projectId);
   const inst = project.instances.find((i) => i.id === id);
   if (!inst) throw new Error(`unknown instance "${id}" in project "${projectId}"`);
   let agent = pool.get(keyOf(projectId, id));
   const rename = name !== undefined && name !== id;
+  const retype = type !== undefined && type !== inst.type;
   if (dir !== undefined) {
     const next = relative(project.root, ensureInside(project.root, dir || '.')).split(sep).join('/') || '.';
     if (next !== inst.dir) throw new Error("an executor's directory cannot be changed after it is created; create a new executor in that directory instead");
   }
+  if (retype) {
+    if (!AGENTS[type]) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
+    if (agent.inUse) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
+    const targetProv = provider !== undefined ? provider : inst.provider;
+    if (targetProv) cleanInstanceProvider(targetProv, type); // validate compatibility before tearing down old instance
+  }
   if (rename) {
     checkId('instance', name);
     if (project.instances.some((i) => i.id === name)) throw new Error(`instance "${name}" already exists in project "${projectId}"`);
-    if (agent.busy) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
-    await agent.shutdown();
+    if (agent.inUse) throw new Error(`instance "${id}" is running a prompt; cancel it first`);
+  }
+  if (rename || retype) {
+    await agent.shutdown({ clearQueue: true });
     pool.delete(agent.name);
-    inst.id = name;
+    if (rename) {
+      inst.id = name;
+      id = inst.id;
+    }
+    if (retype) {
+      inst.type = type;
+      delete inst.sessionId;
+      if (model === undefined) inst.model = null;
+      if (effort === undefined) delete inst.effort;
+    }
     agent = register(project, inst);
-    id = inst.id;
   }
   if (role !== undefined) {
     inst.role = role ? String(role).slice(0, 500) : null;
@@ -569,7 +586,7 @@ export async function updateInstance(projectId, id, { role, model, effort, name,
     await agent.chooseEffort(next);
   }
   save();
-  return { key: agent.name, id, role: inst.role, model: inst.model, effort: inst.effort ?? null, dir: inst.dir, compactAt: inst.compactAt, template: inst.template ?? null, provider: inst.provider ?? null, spec: inst.spec?.role ?? null };
+  return { key: agent.name, id, type: inst.type, role: inst.role, model: inst.model, effort: inst.effort ?? null, dir: inst.dir, compactAt: inst.compactAt, template: inst.template ?? null, provider: inst.provider ?? null, spec: inst.spec?.role ?? null };
 }
 
 function busyOf(agents) {
