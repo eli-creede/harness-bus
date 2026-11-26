@@ -76,12 +76,40 @@ export class RunTracker {
     else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) this.lastKind = 'thought';
     else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') this.lastKind = 'tool';
     const run = this.getRun();
+    if (run) {
+      run.lastSignalAt = this.lastSignal;
+      run.lastKind = this.lastKind;
+      run.openToolCount = this.openTools.size;
+    }
     const isTool = u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update';
     if (run && isTool) {
+      const done = finished(u.status);
+      const shortIn = inputText(u.rawInput);
+      const clippedIn = shortIn ? String(shortIn).replace(/\s+/g, ' ').trim().slice(0, 160) : null;
       if (u.toolCallId) {
-        if (!run.tools.has(u.toolCallId)) run.tools.set(u.toolCallId, {});
+        let rec = run.tools.get(u.toolCallId);
+        if (!rec) {
+          rec = { id: u.toolCallId, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'in_progress', input: clippedIn, startedAt: Date.now(), endedAt: null };
+          run.tools.set(u.toolCallId, rec);
+          run.toolTrace ??= [];
+          run.toolTrace.push(rec);
+          if (run.toolTrace.length > 40) run.toolTrace.shift();
+        } else {
+          if (u.title && !done && !u.title.endsWith('…')) rec.title = u.title;
+          else if (!rec.title && u.title) rec.title = u.title;
+          if (u.kind && !rec.kind) rec.kind = u.kind;
+          if (clippedIn && !rec.input) rec.input = clippedIn;
+          if (u.status) rec.status = u.status;
+          if (done && !rec.endedAt) rec.endedAt = Date.now();
+        }
+        if (rec.input) run.lastToolInput = rec.input;
       } else if (u.sessionUpdate === 'tool_call') {
         run.anonToolCalls = (run.anonToolCalls ?? 0) + 1;
+        const rec = { id: `anon-${run.anonToolCalls}`, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'started', input: clippedIn, startedAt: Date.now(), endedAt: done ? Date.now() : null };
+        run.toolTrace ??= [];
+        run.toolTrace.push(rec);
+        if (run.toolTrace.length > 40) run.toolTrace.shift();
+        if (clippedIn) run.lastToolInput = clippedIn;
       }
       run.toolCalls = run.tools.size + (run.anonToolCalls ?? 0);
       if (u.sessionUpdate === 'tool_call' || (!run.lastTool && (u.title || u.kind))) {

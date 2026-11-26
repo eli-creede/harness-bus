@@ -55,8 +55,23 @@ export function listInstances() {
     cwd: a.spec.defaultCwd ?? null,
     alive: Boolean(a.child),
     busy: a.busy,
-    /** What the running task is doing now, so a page opened mid-run can show it at once. */
-    activity: a.run ? { startedAt: a.run.startedAt, tool: a.run.lastTool ?? null, toolCalls: a.run.toolCalls ?? 0, openTools: a.openTools.size, quietSince: a.openTools.size ? Date.now() - a.quietMs : null, thinking: a.run.thoughtChars } : null,
+    /** What the running task is doing now, so a page or controller opened mid-run can tell progress from a silent stall at once. */
+    activity: a.run
+      ? {
+          jobId: a.run.jobId,
+          startedAt: a.run.startedAt,
+          elapsedMs: Date.now() - a.run.startedAt,
+          idleMs: Math.max(0, Date.now() - (a.run.lastSignalAt ?? a.run.startedAt)),
+          phase: a.openTools.size ? 'tool' : (a.tracker.lastKind ?? 'starting'),
+          tool: a.run.lastTool ?? null,
+          lastToolInput: a.run.lastToolInput ?? null,
+          toolCalls: a.run.toolCalls ?? 0,
+          openTools: a.openTools.size,
+          quietSince: a.openTools.size ? Date.now() - a.quietMs : null,
+          thinking: a.run.thoughtChars,
+          chars: a.run.text.length,
+        }
+      : null,
     /** Prompts waiting behind the one that runs, so a page opened mid-run can tell which task is queued. */
     waiting: a.waitingJobs().length,
     /** The same prompts one by one, so each can be cancelled: [{ jobId, text, at }]. */

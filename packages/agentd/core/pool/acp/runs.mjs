@@ -58,8 +58,14 @@ export class RunLog {
       thoughtChars: 0,
       thought: '',
       tools: new Map(),
+      toolTrace: [],
       toolCalls: 0,
       anonToolCalls: 0,
+      lastSignalAt: Date.now(),
+      lastKind: null,
+      openToolCount: 0,
+      lastTool: null,
+      lastToolInput: null,
       // How much of the text and reasoning already went into the transcript as pieces, and when the current piece began.
       flushed: 0,
       flushedThought: 0,
@@ -106,11 +112,19 @@ export class RunLog {
   tail(jobId, metricsOf) {
     const run = jobId ? this.jobs.get(jobId) : this.run ?? [...this.jobs.values()].pop();
     if (!run) return null;
+    const now = Date.now();
     return {
       jobId: run.jobId,
       agent: run.agent,
       running: !run.endedAt,
-      elapsedMs: (run.endedAt ?? Date.now()) - run.startedAt,
+      elapsedMs: (run.endedAt ?? now) - run.startedAt,
+      idleMs: !run.endedAt ? Math.max(0, now - (run.lastSignalAt ?? run.startedAt)) : 0,
+      phase: !run.endedAt ? (run.openToolCount > 0 ? 'tool' : run.lastKind || 'starting') : 'finished',
+      lastTool: run.lastTool ?? null,
+      lastToolInput: run.lastToolInput ?? null,
+      toolCalls: run.toolCalls ?? 0,
+      openTools: !run.endedAt ? (run.openToolCount ?? 0) : 0,
+      recentTools: (run.toolTrace ?? []).slice(-15),
       chars: run.text.length,
       chunks: run.chunks,
       thinkingChars: run.thoughtChars,
