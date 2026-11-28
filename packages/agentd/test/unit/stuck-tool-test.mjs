@@ -30,10 +30,15 @@ import { writeFileSync } from 'node:fs';
 const send = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let openId = null;
+let waitingPerm = null;
 process.stdin.on('data', async (d) => {
   for (const line of String(d).split(String.fromCharCode(10)).filter(Boolean)) {
     const m = JSON.parse(line);
-    if (m.method === 'initialize') send({ id: m.id, result: { agentInfo: { name: 'fake' }, agentCapabilities: {} } });
+    if (!m.method && waitingPerm && m.id === waitingPerm.id) {
+      const resolve = waitingPerm.resolve;
+      waitingPerm = null;
+      resolve(m.result);
+    } else if (m.method === 'initialize') send({ id: m.id, result: { agentInfo: { name: 'fake' }, agentCapabilities: {} } });
     else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 'S1' } });
     else if (m.method === 'session/cancel') {
       writeFileSync(${JSON.stringify(cancelled)}, 'yes');
@@ -46,6 +51,29 @@ process.stdin.on('data', async (d) => {
         await wait(800);
         update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });
         update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'built' } }); // a turn ends with a message, or it is asked to go on
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      } else if (text === 'perm-collision') {
+        // Deliberately send session/request_permission with the EXACT same numeric id as the in-flight session/prompt,
+        // and put reject-once BEFORE allow-once to verify option selection + bidirectional JSON-RPC routing.
+        update({ sessionUpdate: 'tool_call', toolCallId: 't-perm', title: 'pwsh', status: 'in_progress', rawInput: { command: 'python next_stage.py' } });
+        const permRes = await new Promise((resolve) => {
+          waitingPerm = { id: m.id, resolve };
+          send({
+            id: m.id,
+            method: 'session/request_permission',
+            params: {
+              sessionId: 'S1',
+              toolCall: { toolCallId: 't-perm' },
+              options: [
+                { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+                { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+              ],
+            },
+          });
+        });
+        const granted = permRes?.outcome?.outcome === 'selected' && permRes?.outcome?.optionId === 'allow-once';
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 't-perm', status: granted ? 'completed' : 'failed' });
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: granted ? 'escalated-ok' : 'denied' } });
         send({ id: m.id, result: { stopReason: 'end_turn' } });
       } else {
         update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'bash', status: 'in_progress', rawInput: { command: 'npm run dev' } });
@@ -64,11 +92,22 @@ const run = (text, idleMs) => a.startPrompt(text, { timeoutMs: idleMs }).done.th
 const short = await run('short', 60_000);
 check('a tool call that ends within the limit is left alone', !(short instanceof Error), short.message);
 
+const permRun = await run('perm-collision', 60_000);
+check(
+  'inbound session/request_permission sharing the same id as session/prompt is answered (picking allow-once over reject-once) without colliding with pending prompt',
+  !(permRun instanceof Error) && permRun.text === 'escalated-ok',
+  permRun instanceof Error ? permRun.message : permRun.text,
+);
+const permSnap = a.tail(permRun.metrics?.jobId);
+check('permission auto-grant is recorded on the run snapshot', permSnap?.permissionsGranted === 1, JSON.stringify(permSnap));
+
 const t0 = Date.now();
 const pending = run('stuck', 4000); // the idle limit sets how often the run is looked at
 await new Promise((r) => setTimeout(r, 900));
 const quiet = a.quietMs;
 check('while a tool call is open the executor says how long it has been quiet', quiet > 0 && quiet < 1500, `${quiet} ms`);
+const liveSnap = a.tail();
+check('tail snapshot exposes openToolMs and openToolSummary while tool is open', liveSnap?.openTools === 1 && liveSnap?.openToolMs > 0 && /npm run dev/.test(liveSnap?.openToolSummary ?? ''), JSON.stringify(liveSnap));
 const stuck = await pending;
 check('a tool call that stays open is cancelled', stuck instanceof Error && /no sign of life/.test(stuck.message), stuck.message);
 check('the agent was told to cancel', existsSync(cancelled));

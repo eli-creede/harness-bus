@@ -185,6 +185,13 @@ check('providers: kimi refuses a model the provider does not list', (() => { try
 check('providers: mcode gives the commands to add and remove it, under its own prefix', applied.mcode.global.add.includes('speclock-mm') && applied.mcode.global.remove.includes('custom_provider:speclock-mm'));
 const mcodeOpenai = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://e.example/v1', model: 'm1', protocol: 'openai' });
 check('providers: mcode supports openai-completions as well as anthropic-messages', mcodeOpenai.global.add.includes('openai-completions') && applied.mcode.global.add.includes('anthropic-messages'));
+const prevDshPerm = process.env.DSH_PERMISSION_MODE;
+delete process.env.DSH_PERMISSION_MODE;
+check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
+process.env.DSH_PERMISSION_MODE = 'workspace-write';
+check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'workspace-write');
+if (prevDshPerm === undefined) delete process.env.DSH_PERMISSION_MODE;
+else process.env.DSH_PERMISSION_MODE = prevDshPerm;
 
 // the packages and standalone binaries the preflight has to find
 const wanted = wantedPackages();

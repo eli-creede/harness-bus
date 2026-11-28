@@ -30,7 +30,14 @@ export default {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    return { cmd: install.node, args: [`${dir}/lib/bin.js`, '--profile', 'acp'], env: {}, missing };
+    return {
+      cmd: install.node,
+      args: [`${dir}/lib/bin.js`, '--profile', 'acp'],
+      // Headless executors enforce directory boundaries in agentd (`projects.resolveInside`); dsh's default
+      // `workspace-write` spawns a Windows Low-Integrity AppContainer that blocks piped stdio and Python tempfile dirs.
+      env: { DSH_PERMISSION_MODE: process.env.DSH_PERMISSION_MODE || 'danger-full-access' },
+      missing,
+    };
   },
 
   /**

@@ -13,10 +13,11 @@ export class AcpTransport {
    * `onNotification(msg)`: a message from the agent that is neither an answer nor a request (session/update).
    * `onClose({ code, replaced })`: the process ended on its own, or was replaced by a newer one (`replaced`).
    */
-  constructor({ name, onNotification, onClose }) {
+  constructor({ name, onNotification, onClose, onPermission = null }) {
     this.name = name;
     this.onNotification = onNotification;
     this.onClose = onClose;
+    this.onPermission = onPermission;
     this.child = null;
     this.buf = '';
     this.pending = new Map();
@@ -92,6 +93,44 @@ export class AcpTransport {
       return log(`[${this.name}] non-json:`, line.slice(0, 120));
     }
 
+    // Inbound requests and notifications MUST be routed before checking `this.pending`: JSON-RPC request IDs are
+    // independent per direction, so an inbound `session/request_permission` (id: 0, 1, 2, 3, 4…) will eventually
+    // share the numeric `id` of our in-flight `session/prompt` request!
+    if (typeof msg.method === 'string') {
+      if (msg.id != null) {
+        if (msg.method === 'session/request_permission') {
+          const opts = Array.isArray(msg.params?.options) ? msg.params.options : [];
+          const picked =
+            opts.find((o) => /allow[_-]?always/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ??
+            opts.find((o) => /allow|approve|accept|grant/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
+            opts.find((o) => !/reject|deny|cancel|refuse|block/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
+            null;
+          this.write({
+            jsonrpc: '2.0',
+            id: msg.id,
+            // The ACP shape; some adapters (claude, dsh) treat anything else as a refusal.
+            result: { outcome: picked ? { outcome: 'selected', optionId: picked.optionId } : { outcome: 'cancelled' } },
+          });
+          try {
+            this.onPermission?.({
+              sessionId: msg.params?.sessionId ?? null,
+              toolCallId: msg.params?.toolCall?.toolCallId ?? null,
+              optionId: picked?.optionId ?? null,
+              outcome: picked ? 'selected' : 'cancelled',
+            });
+          } catch {
+            /* listener errors must not break wire handling */
+          }
+        } else {
+          this.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unsupported: ${msg.method}` } });
+        }
+        return;
+      }
+      if (msg.method === '$/cancel_request') return;
+      this.onNotification(msg);
+      return;
+    }
+
     if (msg.id != null && this.pending.has(msg.id)) {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
@@ -102,26 +141,7 @@ export class AcpTransport {
         err.code = msg.error.code;
         reject(err);
       } else resolve(msg.result);
-      return;
     }
-
-    if (msg.id != null && msg.method) {
-      if (msg.method === 'session/request_permission') {
-        const opts = msg.params?.options ?? [];
-        const picked = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? '')) ?? opts[0];
-        this.write({
-          jsonrpc: '2.0',
-          id: msg.id,
-          // The ACP shape; some adapters (claude) treat anything else as a refusal.
-          result: { outcome: picked ? { outcome: 'selected', optionId: picked.optionId } : { outcome: 'cancelled' } },
-        });
-      } else {
-        this.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unsupported: ${msg.method}` } });
-      }
-      return;
-    }
-
-    if (msg.method) this.onNotification(msg);
   }
 
   /**

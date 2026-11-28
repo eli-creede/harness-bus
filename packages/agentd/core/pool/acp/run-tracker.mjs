@@ -59,6 +59,22 @@ export class RunTracker {
       .join('; ');
   }
 
+  /** Record an auto-answered `session/request_permission` so activity timestamps and traces stay fresh. */
+  onPermission({ toolCallId = null, optionId = null, outcome = 'selected' } = {}) {
+    this.lastSignal = Date.now();
+    const run = this.getRun();
+    if (!run) return;
+    run.lastSignalAt = this.lastSignal;
+    run.permissionsGranted = (run.permissionsGranted ?? 0) + (outcome === 'selected' ? 1 : 0);
+    if (toolCallId) {
+      const rec = run.tools?.get(toolCallId);
+      if (rec) {
+        rec.permission = optionId ?? outcome;
+        rec.approvedAt = this.lastSignal;
+      }
+    }
+  }
+
   /**
    * Whether the turn that just ended is really over: null when it is, else why not. `no_final`: it ended on a thought or a tool
    * result, with no message after it (some models answer with nothing at all after a tool, or after thinking). `tool_as_text`: its

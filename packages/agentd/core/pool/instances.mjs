@@ -57,20 +57,28 @@ export function listInstances() {
     busy: a.busy,
     /** What the running task is doing now, so a page or controller opened mid-run can tell progress from a silent stall at once. */
     activity: a.run
-      ? {
-          jobId: a.run.jobId,
-          startedAt: a.run.startedAt,
-          elapsedMs: Date.now() - a.run.startedAt,
-          idleMs: Math.max(0, Date.now() - (a.run.lastSignalAt ?? a.run.startedAt)),
-          phase: a.openTools.size ? 'tool' : (a.tracker.lastKind ?? 'starting'),
-          tool: a.run.lastTool ?? null,
-          lastToolInput: a.run.lastToolInput ?? null,
-          toolCalls: a.run.toolCalls ?? 0,
-          openTools: a.openTools.size,
-          quietSince: a.openTools.size ? Date.now() - a.quietMs : null,
-          thinking: a.run.thoughtChars,
-          chars: a.run.text.length,
-        }
+      ? (() => {
+          const now = Date.now();
+          const oldestOpen = a.openTools.size ? (a.run.toolTrace ?? []).find((t) => !t.endedAt) : null;
+          return {
+            jobId: a.run.jobId,
+            startedAt: a.run.startedAt,
+            elapsedMs: now - a.run.startedAt,
+            idleMs: Math.max(0, now - (a.run.lastSignalAt ?? a.run.startedAt)),
+            phase: a.openTools.size ? 'tool' : (a.tracker.lastKind ?? 'starting'),
+            tool: a.run.lastTool ?? null,
+            lastToolInput: a.run.lastToolInput ?? null,
+            toolCalls: a.run.toolCalls ?? 0,
+            openTools: a.openTools.size,
+            openToolMs: oldestOpen?.startedAt ? Math.max(0, now - oldestOpen.startedAt) : a.quietMs,
+            openToolSummary: oldestOpen
+              ? `${oldestOpen.title || oldestOpen.kind || oldestOpen.id}${oldestOpen.input ? `: ${String(oldestOpen.input).slice(0, 80)}` : ''}`
+              : null,
+            quietSince: a.openTools.size ? now - a.quietMs : null,
+            thinking: a.run.thoughtChars,
+            chars: a.run.text.length,
+          };
+        })()
       : null,
     /** Prompts waiting behind the one that runs, so a page opened mid-run can tell which task is queued. */
     waiting: a.waitingJobs().length,

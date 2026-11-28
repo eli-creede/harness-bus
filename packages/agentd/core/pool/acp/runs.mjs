@@ -46,10 +46,12 @@ export class RunLog {
   }
 
   /** A run starts. Its output is also written to a log file of its own, so it can be tailed from outside. */
-  begin(jobId, { sessionId, model }) {
+  begin(jobId, { sessionId, model, callDepth = 1, callChain = null }) {
     const run = {
       jobId,
       agent: this.name,
+      callDepth,
+      callChain: Array.isArray(callChain) && callChain.length ? callChain : [this.name],
       startedAt: Date.now(),
       firstChunkAt: null,
       endedAt: null,
@@ -113,6 +115,12 @@ export class RunLog {
     const run = jobId ? this.jobs.get(jobId) : this.run ?? [...this.jobs.values()].pop();
     if (!run) return null;
     const now = Date.now();
+    const openRecs = !run.endedAt ? (run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
+    const oldestOpen = openRecs[0] ?? null;
+    const openToolMs = oldestOpen?.startedAt ? Math.max(0, now - oldestOpen.startedAt) : 0;
+    const openToolSummary = oldestOpen
+      ? `${oldestOpen.title || oldestOpen.kind || oldestOpen.id}${oldestOpen.input ? `: ${String(oldestOpen.input).slice(0, 80)}` : ''}`
+      : null;
     return {
       jobId: run.jobId,
       agent: run.agent,
@@ -124,6 +132,9 @@ export class RunLog {
       lastToolInput: run.lastToolInput ?? null,
       toolCalls: run.toolCalls ?? 0,
       openTools: !run.endedAt ? (run.openToolCount ?? 0) : 0,
+      openToolMs,
+      openToolSummary,
+      permissionsGranted: run.permissionsGranted ?? 0,
       recentTools: (run.toolTrace ?? []).slice(-15),
       chars: run.text.length,
       chunks: run.chunks,
