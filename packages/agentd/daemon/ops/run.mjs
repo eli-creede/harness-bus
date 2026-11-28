@@ -15,10 +15,49 @@ import { expectReport, settleReport } from '../reports.mjs';
 export function runOps(ctx) {
   return {
     run: async (
-      { agent, prompt, cwd, timeoutMs, reset, sessionId, model, async: isAsync, subscribe: wantSub, retryOf, caller, report },
+      {
+        agent,
+        prompt,
+        cwd,
+        timeoutMs,
+        reset,
+        sessionId,
+        model,
+        async: isAsync,
+        subscribe: wantSub,
+        retryOf,
+        caller,
+        callerAgent,
+        maxDepth,
+        report,
+      },
       sock,
     ) => {
       const a = getAgent(agent);
+      // Cross-CLI delegation depth & cycle guard: prevent A -> B -> A deadlocks and runaway process spawning.
+      let callDepth = 1;
+      let callChain = [a.name];
+      if (callerAgent) {
+        let parent = null;
+        try {
+          parent = getAgent(callerAgent);
+        } catch {
+          parent = null;
+        }
+        const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
+        const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
+        const limit = Number.isFinite(Number(maxDepth)) && Number(maxDepth) >= 1 ? Math.floor(Number(maxDepth)) : 1;
+        if (parentDepth >= limit) {
+          throw new Error(
+            `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit}); start MCP with --max-depth ${parentDepth + 1} to allow deeper nesting`,
+          );
+        }
+        if (a.name === callerAgent || parentChain.includes(a.name)) {
+          throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
+        }
+        callDepth = parentDepth + 1;
+        callChain = [...parentChain, a.name];
+      }
       // A task for a module goes to that module's conversation. When the executor is idle the dispatcher has already switched it,
       // so a different name means it forgot; refused here, with what to do. (While it works a switch may be waiting in line: trusted.)
       const forModule = caller === 'dispatcher' ? /(?:待办|工作项)\s*\**\s*#\d+\s*[（(]\s*模块「([^」]+)」/.exec(String(prompt ?? ''))?.[1]?.trim() : null;
@@ -30,9 +69,23 @@ export function runOps(ctx) {
       }
       // Which task is this an attempt at? Refused here when the task has used up its attempts.
       const plan = planRun({ agent: a.name, prompt, retryOf, counted: caller === 'dispatcher' });
-      const task = { taskId: plan.taskId, attempt: plan.attempt, retryOf: plan.retryOf, maxAttempts: plan.maxAttempts, caller: caller ?? 'user' };
+      const task = {
+        taskId: plan.taskId,
+        attempt: plan.attempt,
+        retryOf: plan.retryOf,
+        maxAttempts: plan.maxAttempts,
+        caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
+      };
       if (model) await a.setConfigOption('model', model, sessionId);
-      const started = a.startPrompt(prompt, { timeoutMs, cwd, reset, sessionId, meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf } });
+      const started = a.startPrompt(prompt, {
+        timeoutMs,
+        cwd,
+        reset,
+        sessionId,
+        callDepth,
+        callChain,
+        meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },
+      });
       recordRun(plan, started.jobId);
 
       // Subscribe before the run can finish. A fast agent could otherwise complete

@@ -10,6 +10,9 @@
   "scripts": {
     "daemon": "node daemon/agentd.mjs",
     "mcp": "node mcp/server.mjs",
+    "mcp:install": "node scripts/mcp-install.mjs",
+    "mcp:status": "node scripts/mcp-install.mjs --status",
+    "mcp:uninstall": "node scripts/mcp-install.mjs --uninstall",
     "daemon:stop": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\"Name='node.exe'\\\" | Where-Object { $_.CommandLine -like '*agentd.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"",
     "daemon:log": "powershell -NoProfile -Command \"Get-Content -Wait -Tail 40 data/global/agentd.log\"",
     "test": "node scripts/run-isolated.mjs",

@@ -53,7 +53,7 @@ const sources = [
   ...readdirSync(join(ROOT, '..', 'backend', 'src')).filter((f) => f.endsWith('.mjs')).map((f) => join(ROOT, '..', 'backend', 'src', f)),
   join(ROOT, 'extension', 'agent-router.ts'),
   ...readdirSync(join(ROOT, 'extension', 'router', 'tools')).filter((f) => f.endsWith('.ts')).map((f) => join(ROOT, 'extension', 'router', 'tools', f)),
-  join(ROOT, 'mcp', 'server.mjs'),
+  ...readdirSync(join(ROOT, 'mcp')).filter((f) => f.endsWith('.mjs')).map((f) => join(ROOT, 'mcp', f)),
 ];
 for (const file of sources) {
   const missing = [...new Set(calledIn(file))].filter((n) => !(n in ops));

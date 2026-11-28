@@ -16,16 +16,21 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../client/index.mjs';
 import { fitReply } from '../core/records/index.mjs';
+import { executeDelegate } from './orchestrator.mjs';
 
-const SERVER_INFO = { name: 'speclock-agentd', version: '1.0.0' };
+const SERVER_INFO = { name: 'harness-bus', version: '1.1.0' };
 const DEFAULT_PROTOCOL = '2024-11-05';
 const SEP = '~';
 
-// -- CLI flags & default project scoping --------------------------------------
+// -- CLI flags, exposure mode & recursion guard -------------------------------
 
-function parseCliArgs(argv) {
-  let defaultProject = process.env.AGENTD_PROJECT || null;
-  let lockProject = process.env.AGENTD_LOCK_PROJECT === '1';
+export function parseCliArgs(argv, env = process.env) {
+  let defaultProject = env.AGENTD_PROJECT || null;
+  let lockProject = env.AGENTD_LOCK_PROJECT === '1';
+  let mode = (env.HARNESS_BUS_MCP_MODE || env.SPECLOCK_MCP_MODE || '').trim().toLowerCase() || null;
+  let maxDepthRaw = env.HARNESS_BUS_MAX_DEPTH ?? env.SPECLOCK_MAX_DEPTH ?? null;
+  let defaultCwd = env.HARNESS_BUS_DEFAULT_CWD || env.SPECLOCK_DEFAULT_CWD || null;
+
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--project' && argv[i + 1]) {
@@ -34,9 +39,32 @@ function parseCliArgs(argv) {
       defaultProject = a.slice('--project='.length).trim() || null;
     } else if (a === '--lock-project') {
       lockProject = true;
+    } else if (a === '--mode' && argv[i + 1]) {
+      mode = argv[++i].trim().toLowerCase() || null;
+    } else if (a.startsWith('--mode=')) {
+      mode = a.slice('--mode='.length).trim().toLowerCase() || null;
+    } else if (a === '--lite') {
+      mode = 'lite';
+    } else if (a === '--full') {
+      mode = 'full';
+    } else if (a === '--max-depth' && argv[i + 1]) {
+      maxDepthRaw = argv[++i].trim();
+    } else if (a.startsWith('--max-depth=')) {
+      maxDepthRaw = a.slice('--max-depth='.length).trim();
+    } else if (a === '--cwd' && argv[i + 1]) {
+      defaultCwd = argv[++i].trim() || null;
+    } else if (a.startsWith('--cwd=')) {
+      defaultCwd = a.slice('--cwd='.length).trim() || null;
     }
   }
-  return { defaultProject, lockProject };
+
+  const parsedDepth = Number(maxDepthRaw);
+  const maxDepth = Number.isFinite(parsedDepth) && parsedDepth >= 0 ? Math.floor(parsedDepth) : 1;
+  const rawCaller = env.HARNESS_BUS_MANAGED_AGENT || env.SPECLOCK_MANAGED_AGENT;
+  const callerAgent = rawCaller ? String(rawCaller).trim() : null;
+  // Default to 'lite' inside allowed nested children unless explicitly requested as 'full'; top-level defaults to 'full'
+  const effectiveMode = mode === 'lite' || mode === 'full' ? mode : callerAgent ? 'lite' : 'full';
+  return { defaultProject, lockProject, mode: effectiveMode, explicitMode: mode, maxDepth, defaultCwd, callerAgent };
 }
 
 const CLI_CFG = parseCliArgs(process.argv.slice(2));
@@ -251,10 +279,14 @@ export const TOOLS = [
           const a = i.activity;
           const elapsed = `${((a.elapsedMs ?? Date.now() - a.startedAt) / 1000).toFixed(0)}s`;
           const silent = `${((a.idleMs ?? 0) / 1000).toFixed(0)}s`;
+          const openNote =
+            a.openTools > 0
+              ? `${a.openTools} open for ${((a.openToolMs ?? 0) / 1000).toFixed(0)}s${a.openToolSummary ? ` [${a.openToolSummary}]` : ''}`
+              : '0 open';
           const act = a.tool ? `${a.tool}${a.lastToolInput ? `: ${String(a.lastToolInput).slice(0, 70)}` : ''}` : '(none yet)';
           return (
             `- ${i.id} [${i.type} · ${llm}]  BUSY (${a.jobId})  elapsed=${elapsed}  silent=${silent}  phase=${a.phase ?? 'running'}\n` +
-            `  tools=${a.toolCalls ?? 0} (${a.openTools ?? 0} open)  chars=${a.chars ?? 0}  thought=${a.thinking ?? 0}  queue=${i.waiting ?? 0}  ${ctx}  ${sess}\n` +
+            `  tools=${a.toolCalls ?? 0} (${openNote})  chars=${a.chars ?? 0}  thought=${a.thinking ?? 0}  queue=${i.waiting ?? 0}  ${ctx}  ${sess}\n` +
             `  lastAction: ${act}`
           );
         }
@@ -561,7 +593,150 @@ export const TOOLS = [
     },
   },
 
-  // 4. Task Execution & Queue Control
+  // 4. High-Level Zero-Ceremony Cross-CLI Delegation & Task Execution
+  {
+    name: 'agent_delegate',
+    description:
+      'One-step cross-CLI delegation: send a task straight to ANY installed CLI (`codex`, `claude`, `dsh`, `kimi`, `mcode`, `opencode`, `pi`, or `agy`) without pre-creating a project or executor seat. Automatically maps `cwd` (defaults to current working directory) to a workspace, binds matching global provider/model, opens a clean session (or continues a named/`reuse` session), and returns the answer + `sessionId`.',
+    inputSchema: {
+      type: 'object',
+      required: ['prompt'],
+      properties: {
+        cli: {
+          type: 'string',
+          description: 'Target CLI type: codex, claude, dsh, kimi, mcode, opencode, pi, or agy. Required unless `agent` is given.',
+        },
+        prompt: { type: 'string', description: 'Task instructions to send to the target CLI.' },
+        cwd: {
+          type: 'string',
+          description: 'Workspace directory on disk (defaults to the caller process working directory).',
+        },
+        model: {
+          type: 'string',
+          description: 'Optional model id. Automatically binds a matching global provider if configured, else uses native CLI model.',
+        },
+        provider: { type: 'string', description: 'Optional explicit global provider id from agent_catalog.' },
+        effort: { type: 'string', description: 'Optional reasoning effort (off, low, medium, high, max).' },
+        template: { type: 'string', description: 'Optional role template id from agent_catalog.' },
+        role: { type: 'string', description: 'Optional custom role instructions.' },
+        session: {
+          type: 'string',
+          description: 'Session mode: "new" (default: fresh clean conversation), "reuse" (continue latest conversation on that seat), or an exact sessionId / label from a previous call.',
+        },
+        sessionLabel: { type: 'string', description: 'Optional label to assign when opening a new session.' },
+        agent: { type: 'string', description: 'Optional existing executor id (or project~id) to reuse directly.' },
+        project: projectProp,
+        wait: { type: 'boolean', description: 'Wait for completion and return the full answer. Default true.' },
+        timeout: { type: 'string', description: 'Idle silence timeout (e.g. "6m", "10m"). Default "6m".' },
+      },
+    },
+    async handler(args) {
+      const res = await executeDelegate(
+        { getDaemon, callDaemon, cliCfg: CLI_CFG, findSession, parseDuration, formatMetrics },
+        args,
+      );
+      if (res.async) {
+        return okText(
+          `Started async delegation ${res.jobId} on ${res.cli} (${res.agentKey})${res.queued ? ` [queued behind ${res.ahead}]` : ''}.\nUse agent_wait_any or agent_tail to collect results.`,
+        );
+      }
+      return okText(
+        `${res.text}\n\n---\n${formatMetrics(res.metrics)}\n[cli=${res.cli}, agent=${res.agentKey}, session=${res.sessionId ?? '-'}, job=${res.jobId}]`,
+      );
+    },
+  },
+  {
+    name: 'agent_fanout',
+    description:
+      'One-step parallel multi-CLI / multi-model dispatch: run multiple target CLIs or models simultaneously on a shared prompt (e.g. cross-review, second opinion, benchmark arena) or per-target sub-tasks, automatically provisioning distinct seats so all targets execute concurrently.',
+    inputSchema: {
+      type: 'object',
+      required: ['targets'],
+      properties: {
+        prompt: { type: 'string', description: 'Shared task prompt sent to every target that does not specify its own `prompt`.' },
+        cwd: { type: 'string', description: 'Default workspace directory on disk (defaults to current working directory).' },
+        targets: {
+          type: 'array',
+          description: 'List of 1-8 CLI targets to run in parallel.',
+          items: {
+            type: 'object',
+            required: ['cli'],
+            properties: {
+              label: { type: 'string', description: 'Optional display label for this target in the combined report.' },
+              cli: { type: 'string', description: 'CLI type: codex, claude, dsh, kimi, mcode, opencode, pi, or agy.' },
+              model: { type: 'string', description: 'Optional model id.' },
+              provider: { type: 'string', description: 'Optional global provider id.' },
+              effort: { type: 'string', description: 'Optional reasoning effort.' },
+              cwd: { type: 'string', description: 'Optional per-target directory override.' },
+              template: { type: 'string', description: 'Optional role template id.' },
+              role: { type: 'string', description: 'Optional custom role.' },
+              prompt: { type: 'string', description: 'Optional per-target prompt override.' },
+              session: { type: 'string', description: 'Optional session mode ("new", "reuse", or sessionId/label). Default "new".' },
+            },
+          },
+        },
+        wait: { type: 'boolean', description: 'Wait for all targets to finish and return a side-by-side summary. Default true.' },
+        timeout: { type: 'string', description: 'Idle silence timeout per target (e.g. "6m"). Default "6m".' },
+      },
+    },
+    async handler(args) {
+      const targets = Array.isArray(args.targets) ? args.targets : [];
+      if (!targets.length) throw new Error('targets must contain at least 1 target');
+      if (targets.length > 8) throw new Error('targets supports at most 8 parallel entries per call');
+      const wait = args.wait !== false;
+
+      const settled = await Promise.allSettled(
+        targets.map((t, idx) => {
+          const itemPrompt = String(t.prompt ?? args.prompt ?? '').trim();
+          if (!itemPrompt) throw new Error(`target #${idx + 1} (${t.cli}) has no prompt and no shared prompt was provided`);
+          return executeDelegate(
+            { getDaemon, callDaemon, cliCfg: CLI_CFG, findSession, parseDuration, formatMetrics },
+            {
+              cli: t.cli,
+              prompt: itemPrompt,
+              cwd: t.cwd || args.cwd,
+              model: t.model,
+              provider: t.provider,
+              effort: t.effort,
+              template: t.template,
+              role: t.role,
+              session: t.session || 'new',
+              wait,
+              timeout: args.timeout,
+            },
+          );
+        }),
+      );
+
+      if (!wait) {
+        const lines = settled.map((s, idx) => {
+          const tag = targets[idx].label || `${targets[idx].cli}${targets[idx].model ? `:${targets[idx].model}` : ''}`;
+          if (s.status === 'fulfilled') {
+            return `- ${tag}: STARTED job=${s.value.jobId} (agent=${s.value.agentKey})`;
+          }
+          return `- ${tag}: FAILED to start — ${s.reason?.message ?? String(s.reason)}`;
+        });
+        const jobIds = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value.jobId);
+        return okText(
+          `Dispatched ${jobIds.length}/${targets.length} parallel CLI task(s):\n${lines.join('\n')}${jobIds.length ? `\n\nWatch with agent_wait_any({ jobIds: ${JSON.stringify(jobIds)} })` : ''}`,
+        );
+      }
+
+      const okCount = settled.filter((s) => s.status === 'fulfilled').length;
+      const sections = settled.map((s, idx) => {
+        const t = targets[idx];
+        const tag = t.label || `${t.cli}${t.model ? ` (${t.model})` : ''}`;
+        if (s.status === 'fulfilled') {
+          const v = s.value;
+          const dur = ((v.metrics?.durationMs ?? 0) / 1000).toFixed(1);
+          const tools = v.metrics?.toolCalls ?? 0;
+          return `### [${idx + 1}/${targets.length}] ${tag} — OK (${dur}s, tools=${tools}, agent=${v.agentKey}, session=${v.sessionId ?? '-'})\n${v.text}`;
+        }
+        return `### [${idx + 1}/${targets.length}] ${tag} — FAILED\n${s.reason?.message ?? String(s.reason)}`;
+      });
+      return okText(`Fan-out finished (${okCount}/${targets.length} succeeded):\n\n${sections.join('\n\n---\n\n')}`);
+    },
+  },
   {
     name: 'agent_run',
     description:
@@ -588,15 +763,19 @@ export const TOOLS = [
       const timeoutMs = parseDuration(args.timeout, 240_000);
       const wait = args.wait !== false;
 
+      const depthArgs = CLI_CFG.callerAgent
+        ? { callerAgent: CLI_CFG.callerAgent, maxDepth: CLI_CFG.maxDepth }
+        : { maxDepth: CLI_CFG.maxDepth };
+
       if (!wait) {
-        const started = await callDaemon('run', { agent: key, prompt, model: args.model, timeoutMs, async: true });
+        const started = await callDaemon('run', { agent: key, prompt, model: args.model, timeoutMs, async: true, ...depthArgs });
         return okText(
           `Started async job ${started.jobId} on ${args.agent}${started.queued ? ` (queued behind ${started.ahead} task(s))` : ''}.\nCheck progress or result with agent_tail.`,
         );
       }
 
       const c = await getDaemon();
-      const started = await c.call('run', { agent: key, prompt, model: args.model, timeoutMs, async: true, subscribe: true });
+      const started = await c.call('run', { agent: key, prompt, model: args.model, timeoutMs, async: true, subscribe: true, ...depthArgs });
       try {
         const deadline = Date.now() + 3 * 60 * 60_000;
         let result = null;
@@ -692,8 +871,9 @@ export const TOOLS = [
           if (!snap) {
             lines.push(`- ${t.shortId} [${t.jobId}]: queued / not started yet`);
           } else if (snap.running) {
+            const openTag = snap.openTools ? `, open=${snap.openTools} (${((snap.openToolMs ?? 0) / 1000).toFixed(0)}s${snap.openToolSummary ? ` ${snap.openToolSummary}` : ''})` : '';
             lines.push(
-              `- ${t.shortId} [${t.jobId}]: RUNNING (${(snap.elapsedMs / 1000).toFixed(0)}s, silent ${(snap.idleMs / 1000).toFixed(0)}s, phase=${snap.phase}, tools=${snap.toolCalls}${snap.lastTool ? `, last=${snap.lastTool}` : ''})`,
+              `- ${t.shortId} [${t.jobId}]: RUNNING (${(snap.elapsedMs / 1000).toFixed(0)}s, silent ${(snap.idleMs / 1000).toFixed(0)}s, phase=${snap.phase}, tools=${snap.toolCalls}${openTag}${!snap.openTools && snap.lastTool ? `, last=${snap.lastTool}` : ''})`,
             );
           } else {
             const st = snap.metrics?.error ? `FAILED (${snap.metrics.error.slice(0, 80)})` : 'FINISHED';
@@ -741,10 +921,14 @@ export const TOOLS = [
             const snap = await c.call('tail', { agent: t.agentKey, jobId: t.jobId }).catch(() => null);
             if (!snap) continue;
             if (!snap.running) return await renderFinished(t, snap);
-            if (stallWarnMs > 0 && snap.idleMs >= stallWarnMs && snap.openTools === 0) {
+            if (stallWarnMs > 0 && snap.idleMs >= stallWarnMs) {
               const rest = await summarizeRemaining(t.jobId);
+              const detail =
+                snap.openTools > 0
+                  ? `in-progress tool (${snap.openToolSummary || snap.lastTool || 'unknown'}) has been open for ${((snap.openToolMs ?? snap.idleMs) / 1000).toFixed(0)}s with no new events`
+                  : `zero events for ${(snap.idleMs / 1000).toFixed(0)}s (phase=${snap.phase}, lastTool=${snap.lastTool ?? 'none'})`;
               return okText(
-                `EVENT: STALL_WARNING — ${t.shortId} [${t.jobId}] has produced zero events for ${(snap.idleMs / 1000).toFixed(0)}s (elapsed ${(snap.elapsedMs / 1000).toFixed(0)}s, phase=${snap.phase}, tools=${snap.toolCalls}, lastTool=${snap.lastTool ?? 'none'}).\nUse agent_tail (mode="tools") to inspect or agent_queue (action="cancel") to abort if hung.${rest}`,
+                `EVENT: STALL_WARNING — ${t.shortId} [${t.jobId}] ${detail} (elapsed ${(snap.elapsedMs / 1000).toFixed(0)}s, tools=${snap.toolCalls}).\nUse agent_tail (mode="tools") to inspect, pass a larger stallWarn if a long test/build is expected, or agent_queue (action="cancel") to abort if hung.${rest}`,
               );
             }
           }
@@ -782,10 +966,16 @@ export const TOOLS = [
       const head =
         `${args.agent} [${snap.jobId}] — ${snap.running ? 'RUNNING' : 'FINISHED'} ` +
         `(elapsed ${(snap.elapsedMs / 1000).toFixed(1)}s${snap.running ? `, silent ${(snap.idleMs / 1000).toFixed(0)}s, phase=${snap.phase}` : ''}, ` +
-        `tools=${snap.toolCalls ?? 0}${snap.openTools ? ` [${snap.openTools} open]` : ''}, chars=${snap.chars}, thinking=${snap.thinkingChars})`;
+        `tools=${snap.toolCalls ?? 0}${snap.openTools ? ` [${snap.openTools} open for ${((snap.openToolMs ?? 0) / 1000).toFixed(0)}s]` : ''}, chars=${snap.chars}, thinking=${snap.thinkingChars})`;
 
+      const now = Date.now();
       const traceRows = (snap.recentTools ?? []).map((t, idx) => {
-        const dur = t.endedAt && t.startedAt ? ` (${((t.endedAt - t.startedAt) / 1000).toFixed(1)}s)` : '';
+        const dur =
+          t.endedAt && t.startedAt
+            ? ` (${((t.endedAt - t.startedAt) / 1000).toFixed(1)}s)`
+            : snap.running && t.startedAt
+              ? ` (running ${Math.max(0, (now - t.startedAt) / 1000).toFixed(0)}s)`
+              : '';
         return `  ${idx + 1}. [${t.status ?? 'started'}] ${t.title || t.kind || t.id}${dur}${t.input ? ` — ${t.input}` : ''}`;
       });
       const traceBlock = `Recent tools (${traceRows.length} shown of ${snap.toolCalls ?? 0}):\n${traceRows.join('\n') || '  (no tool calls yet)'}`;
@@ -860,11 +1050,27 @@ export const TOOLS = [
   },
 ];
 
-const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
+const LITE_TOOL_NAMES = new Set([
+  'agent_catalog',
+  'agent_delegate',
+  'agent_fanout',
+  'agent_overview',
+  'agent_wait_any',
+  'agent_tail',
+  'agent_queue',
+]);
+
+export function activeTools(cfg = CLI_CFG) {
+  // Child executor spawned by agentd with default single-hop limit: expose zero tools so child CLIs spend zero
+  // prompt tokens on MCP schemas and cannot recursively delegate or deadlock the pool.
+  if (cfg.callerAgent && cfg.maxDepth <= 1) return [];
+  if (cfg.mode === 'lite') return TOOLS.filter((t) => LITE_TOOL_NAMES.has(t.name));
+  return TOOLS;
+}
 
 // -- JSON-RPC 2.0 Dispatcher & Dual-Framing Stdio Loop ------------------------
 
-export async function handleRpcMessage(msg) {
+export async function handleRpcMessage(msg, cfg = CLI_CFG) {
   if (!msg || typeof msg !== 'object') return null;
   // Notifications (no id) get no response
   if (msg.id === undefined || msg.id === null) return null;
@@ -885,19 +1091,36 @@ export async function handleRpcMessage(msg) {
       return { jsonrpc: '2.0', id: msg.id, result: {} };
     }
     if (msg.method === 'tools/list') {
+      const visible = activeTools(cfg);
       return {
         jsonrpc: '2.0',
         id: msg.id,
         result: {
-          tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+          tools: visible.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
         },
       };
     }
     if (msg.method === 'tools/call') {
+      if (cfg.callerAgent && cfg.maxDepth <= 1) {
+        return {
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: `Nested cross-CLI delegation is disabled inside executor "${cfg.callerAgent}" (maxDepth=${cfg.maxDepth}). Complete the task directly or configure --max-depth 2 on harness-bus.`,
+              },
+            ],
+          },
+        };
+      }
       const name = msg.params?.name;
-      const tool = TOOL_MAP.get(name);
+      const visible = activeTools(cfg);
+      const tool = visible.find((t) => t.name === name);
       if (!tool) {
-        return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `unknown tool "${name}"` } };
+        return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `unknown or unexposed tool "${name}" (mode=${cfg.mode})` } };
       }
       try {
         const res = await tool.handler(msg.params?.arguments ?? {});

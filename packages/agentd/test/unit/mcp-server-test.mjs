@@ -5,11 +5,12 @@
 
 import '../lib/isolate.mjs';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
+import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../../mcp/install.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const tmp = mkdtempSync(join(tmpdir(), 'agentd-mcp-srv-'));
@@ -60,9 +61,9 @@ try {
 check('built-in dispatcher is still denied provider.save', saveBlocked);
 
 // Spawn MCP server over stdio
-function startMcp(extraArgs = []) {
+function startMcp(extraArgs = [], extraEnv = {}) {
   const child = spawn(process.execPath, [join(ROOT, 'mcp', 'server.mjs'), ...extraArgs], {
-    env,
+    env: { ...env, ...extraEnv },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -126,11 +127,21 @@ const mcp = startMcp();
 try {
   // 1. Handshake (line framing) & Content-Length framing compatibility
   const initRes = await mcp.rpc('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'test', version: '1.0' } }, 'line');
-  check('initialize answers in matching line framing', initRes.framing === 'line' && initRes.msg.result?.serverInfo?.name === 'speclock-agentd');
+  check('initialize answers in matching line framing', initRes.framing === 'line' && initRes.msg.result?.serverInfo?.name === 'harness-bus');
 
   const listHeader = await mcp.rpc('tools/list', {}, 'header');
   const toolNames = (listHeader.msg.result?.tools ?? []).map((t) => t.name);
-  check('Content-Length framing works and tools/list exposes all 18 orchestration tools', listHeader.framing === 'header' && toolNames.length === 18 && toolNames.includes('agent_overview') && toolNames.includes('agent_wait_any') && toolNames.includes('agent_run'), toolNames.join(','));
+  check(
+    'Content-Length framing works and tools/list exposes all 20 orchestration tools (including agent_delegate & agent_fanout)',
+    listHeader.framing === 'header' &&
+      toolNames.length === 20 &&
+      toolNames.includes('agent_delegate') &&
+      toolNames.includes('agent_fanout') &&
+      toolNames.includes('agent_overview') &&
+      toolNames.includes('agent_wait_any') &&
+      toolNames.includes('agent_run'),
+    toolNames.join(','),
+  );
 
   // 2. Catalog inspection & zero secret leakage
   const cat = await mcp.rpc('tools/call', { name: 'agent_catalog', arguments: {} });
@@ -209,6 +220,148 @@ try {
   } finally {
     locked.child.stdin.end();
   }
+
+  // 4. Lite mode (--mode lite): exposes only the 7 cross-CLI delegation & observability tools
+  const lite = startMcp(['--mode', 'lite']);
+  try {
+    const liteList = await lite.rpc('tools/list', {});
+    const liteTools = (liteList.msg.result?.tools ?? []).map((t) => t.name);
+    check(
+      '--mode lite exposes the exact 7 compact cross-CLI tools',
+      liteTools.length === 7 && liteTools.includes('agent_delegate') && liteTools.includes('agent_fanout') && !liteTools.includes('agent_project_create'),
+      liteTools.join(','),
+    );
+    const unexposed = await lite.rpc('tools/call', { name: 'agent_project_create', arguments: { id: 'x', root: workDir } });
+    check('--mode lite rejects calling unexposed low-level admin tools', Boolean(unexposed.msg.error));
+
+    // Zero-ceremony workspace auto-provisioning & global provider auto-binding via agent_delegate + agent_fanout
+    const adhocDir = join(tmp, 'adhoc-app');
+    mkdirSync(adhocDir, { recursive: true });
+    // Point AGENTD_CLIS_FILE to missing manifest so spawned dummy runs fail fast on cancel without launching real CLIs
+    const delAsync = await lite.rpc('tools/call', {
+      name: 'agent_delegate',
+      arguments: { cli: 'codex', cwd: adhocDir, model: 'model-alpha', prompt: 'quick check', wait: false },
+    });
+    const delText = delAsync.msg.result?.content?.[0]?.text ?? '';
+    check(
+      'agent_delegate auto-creates ws-* project for arbitrary cwd, auto-binds global provider for model, and provisions auto seat',
+      !delAsync.msg.result?.isError && /ws-adhoc-app-[a-f0-9]+~auto-codex/.test(delText),
+      delText,
+    );
+
+    const fanAsync = await lite.rpc('tools/call', {
+      name: 'agent_fanout',
+      arguments: {
+        cwd: adhocDir,
+        prompt: 'parallel review',
+        wait: false,
+        targets: [
+          { label: 'Codex Reviewer', cli: 'codex', model: 'model-alpha' },
+          { label: 'DSH Reviewer', cli: 'dsh', model: 'model-beta' },
+        ],
+      },
+    });
+    const fanText = fanAsync.msg.result?.content?.[0]?.text ?? '';
+    check(
+      'agent_fanout reuses the auto-created workspace and provisions distinct parallel seats across CLIs',
+      !fanAsync.msg.result?.isError && /Dispatched 2\/2 parallel CLI task/.test(fanText) && fanText.includes('Codex Reviewer') && fanText.includes('DSH Reviewer'),
+      fanText,
+    );
+
+    // Stop the auto-created workspace cleanly so dummy jobs don't linger
+    const projsAfter = await mcp.rpc('tools/call', { name: 'agent_projects', arguments: {} });
+    const wsMatch = /\b(ws-adhoc-app-[a-f0-9]+)\b/.exec(projsAfter.msg.result?.content?.[0]?.text ?? '');
+    if (wsMatch) {
+      await mcp.rpc('tools/call', { name: 'agent_project_stop', arguments: { project: wsMatch[1], force: true } });
+    }
+  } finally {
+    lite.child.stdin.end();
+  }
+
+  // 5. Anti-recursion & cycle guard for spawned child executors
+  const childBlocked = startMcp([], { HARNESS_BUS_MANAGED_AGENT: 'xiaonuo-bench~runner-codex' });
+  try {
+    const childList = await childBlocked.rpc('tools/list', {});
+    check(
+      'child executor with default maxDepth=1 sees 0 MCP tools (zero token overhead, zero recursion)',
+      (childList.msg.result?.tools ?? []).length === 0,
+    );
+    const childCall = await childBlocked.rpc('tools/call', {
+      name: 'agent_delegate',
+      arguments: { cli: 'dsh', prompt: 'recurse' },
+    });
+    check(
+      'child executor with default maxDepth=1 is refused if it attempts tools/call directly',
+      childCall.msg.result?.isError === true && /Nested cross-CLI delegation is disabled/.test(childCall.msg.result?.content?.[0]?.text ?? ''),
+    );
+  } finally {
+    childBlocked.child.stdin.end();
+  }
+
+  const childDepth2 = startMcp(['--max-depth', '2'], { HARNESS_BUS_MANAGED_AGENT: 'xiaonuo-bench~runner-codex' });
+  try {
+    const d2List = await childDepth2.rpc('tools/list', {});
+    check('child executor with --max-depth 2 defaults to lite toolset (7 tools)', (d2List.msg.result?.tools ?? []).length === 7);
+    const selfLoop = await childDepth2.rpc('tools/call', {
+      name: 'agent_delegate',
+      arguments: { agent: 'xiaonuo-bench~runner-codex', prompt: 'call myself', wait: false },
+    });
+    check(
+      'daemon refuses circular self/ancestor delegation even when --max-depth 2 is enabled',
+      selfLoop.msg.result?.isError === true && /circular cross-CLI delegation refused/.test(selfLoop.msg.result?.content?.[0]?.text ?? ''),
+      selfLoop.msg.result?.content?.[0]?.text,
+    );
+  } finally {
+    childDepth2.child.stdin.end();
+  }
+
+  // 6. One-command global MCP installer across all 6 CLI config formats (isolated fake homeDir)
+  const fakeHome = join(tmp, 'fake-home');
+  mkdirSync(join(fakeHome, '.gemini', 'config'), { recursive: true });
+  mkdirSync(join(fakeHome, '.claude'), { recursive: true });
+  mkdirSync(join(fakeHome, '.codex'), { recursive: true });
+  mkdirSync(join(fakeHome, '.kimi-code'), { recursive: true });
+  mkdirSync(join(fakeHome, '.config', 'opencode'), { recursive: true });
+  mkdirSync(join(fakeHome, '.pi', 'agent'), { recursive: true });
+  writeFileSync(
+    join(fakeHome, '.claude.json'),
+    JSON.stringify({ theme: 'dark', mcpServers: { existing: { command: 'echo' }, 'speclock-agentd': { command: 'old' } } }),
+    'utf8',
+  );
+  writeFileSync(
+    join(fakeHome, '.codex', 'config.toml'),
+    'model = "gpt-5"\n\n[mcp_servers.node_repl]\ncommand = "node"\n\n[mcp_servers.speclock-agentd]\ncommand = "old"\n',
+    'utf8',
+  );
+
+  const installedRows = installGlobalMcp({ homeDir: fakeHome, nodePath: '/usr/bin/node', serverPath: '/srv/mcp.mjs', mode: 'lite', maxDepth: 1 });
+  check('installGlobalMcp mounts harness-bus into all 6 detected CLIs', installedRows.length === 6 && installedRows.every((r) => r.installed), JSON.stringify(installedRows));
+  const claudeAfter = JSON.parse(readFileSync(join(fakeHome, '.claude.json'), 'utf8'));
+  const codexAfter = readFileSync(join(fakeHome, '.codex', 'config.toml'), 'utf8');
+  const opencodeAfter = JSON.parse(readFileSync(join(fakeHome, '.config', 'opencode', 'opencode.json'), 'utf8'));
+  const kimiAfter = JSON.parse(readFileSync(join(fakeHome, '.kimi-code', 'mcp.json'), 'utf8'));
+  const piAfter = JSON.parse(readFileSync(join(fakeHome, '.pi', 'agent', 'mcp.json'), 'utf8'));
+  check(
+    'installGlobalMcp preserves existing user settings & other MCP servers while migrating legacy speclock-agentd to harness-bus',
+    claudeAfter.theme === 'dark' &&
+      Boolean(claudeAfter.mcpServers.existing) &&
+      !claudeAfter.mcpServers['speclock-agentd'] &&
+      claudeAfter.mcpServers['harness-bus']?.type === 'stdio' &&
+      codexAfter.includes('[mcp_servers.node_repl]') &&
+      !codexAfter.includes('speclock-agentd') &&
+      codexAfter.includes('[mcp_servers.harness-bus]') &&
+      opencodeAfter.mcp?.['harness-bus']?.type === 'local' &&
+      kimiAfter.mcpServers?.['harness-bus']?.transport === 'stdio' &&
+      piAfter.mcpServers?.['harness-bus']?.exposure === 'direct',
+  );
+  const statusRows = statusGlobalMcp({ homeDir: fakeHome });
+  check('statusGlobalMcp reports all 6 CLIs mounted', statusRows.every((r) => r.installed));
+  uninstallGlobalMcp({ homeDir: fakeHome });
+  const codexUninstalled = readFileSync(join(fakeHome, '.codex', 'config.toml'), 'utf8');
+  check(
+    'uninstallGlobalMcp cleanly removes harness-bus while keeping user TOML & JSON entries intact',
+    statusGlobalMcp({ homeDir: fakeHome }).every((r) => !r.installed) && codexUninstalled.includes('[mcp_servers.node_repl]') && !codexUninstalled.includes('harness-bus'),
+  );
 } finally {
   mcp.child.stdin.end();
   // Shut down the isolated daemon cleanly

@@ -62,7 +62,12 @@ export class AcpClient {
     this._shuttingDown = false;
     this._lastDriverUsageAt = 0;
 
-    this.transport = new AcpTransport({ name, onNotification: (m) => this._onNotification(m), onClose: (e) => this._onClose(e) });
+    this.transport = new AcpTransport({
+      name,
+      onNotification: (m) => this._onNotification(m),
+      onClose: (e) => this._onClose(e),
+      onPermission: (p) => this.tracker.onPermission(p),
+    });
 
     this.initPromise = null;
 
@@ -167,6 +172,9 @@ export class AcpClient {
       // pi: its adapter's start directory, and the MCP servers it loads (it has no such parameter in a session request)
       ...(driver.spawnEnv?.({ cwd: this.spec.defaultCwd, mcpServers: mcpServersOf(this.spec) }) ?? {}),
       ...inj.env,
+      // Identify this process as an agentd-managed executor so a globally mounted Harness Bus MCP server can enforce
+      // delegation depth and cycle guards (hiding delegation tools completely when maxDepth === 1).
+      HARNESS_BUS_MANAGED_AGENT: this.name,
     };
     // Another endpoint and key for this executor, when it was given one (a function, so a change applies at the next start).
     const choice = typeof this.spec.provider === 'function' ? this.spec.provider() : this.spec.provider;
@@ -509,12 +517,12 @@ export class AcpClient {
    * Start a prompt and return `{ jobId, done }` immediately, so the caller can
    * report the job id before the run finishes (async / streaming mode).
    */
-  startPrompt(text, { timeoutMs = IDLE_RUN_MS, cwd, reset, sessionId, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs = IDLE_RUN_MS, cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,
       display ?? text,
-      () => this._runPrompt(jobId, text, { timeoutMs, cwd, reset, sessionId, meta, display }),
+      () => this._runPrompt(jobId, text, { timeoutMs, cwd, reset, sessionId, callDepth, callChain, meta, display }),
       // Cancelled while it waited: it never reaches the CLI.
       () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true }),
       // which conversation it names (it attaches to it itself), or that it makes a new one: the line needs to know to move it up
@@ -538,7 +546,7 @@ export class AcpClient {
         'It gets no more tasks until a person has looked at it and recovered it.';
       throw refusedRun(jobId, 'unstable', message, { health: 'error', text: message });
     }
-    const run = this._beginRun(jobId);
+    const run = this._beginRun(jobId, opts);
     try {
       this.onRunStart?.({ jobId });
       await this._getReady(run, opts);
@@ -807,8 +815,13 @@ export class AcpClient {
 
   // -- runs / metrics -----------------------------------------------------
 
-  _beginRun(jobId) {
-    const run = this.runs.begin(jobId, { sessionId: this.sessionId, model: this.currentModel() });
+  _beginRun(jobId, opts = {}) {
+    const run = this.runs.begin(jobId, {
+      sessionId: this.sessionId,
+      model: this.currentModel(),
+      callDepth: opts.callDepth ?? 1,
+      callChain: opts.callChain ?? null,
+    });
     this.tracker.lastProgressAt = 0;
     return run;
   }

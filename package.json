@@ -16,6 +16,10 @@
     "daemon": "npm run daemon -w @harness-bus/agentd",
     "daemon:stop": "npm run daemon:stop -w @harness-bus/agentd",
     "mcp": "node packages/agentd/mcp/server.mjs",
+    "mcp:install": "node packages/agentd/scripts/mcp-install.mjs",
+    "mcp:install:full": "node packages/agentd/scripts/mcp-install.mjs --mode full",
+    "mcp:status": "node packages/agentd/scripts/mcp-install.mjs --status",
+    "mcp:uninstall": "node packages/agentd/scripts/mcp-install.mjs --uninstall",
     "backend": "npm start -w @harness-bus/backend",
     "web": "npm run dev -w @harness-bus/web",
     "preflight": "node packages/preflight/bin/preflight.mjs"
