@@ -1,110 +1,120 @@
-# SpecLock Scaffold
+# Harness Bus
 
-**你只管提需求。** 每个模型跑在自己家的 harness 里，由 [SpecLock Core](https://github.com/leaveWhite9088/speclock-core) 管着规格，一群执行者按规格把活干完、验完。专为**业务驱动的开发**设计：需求会变、规模会大、周期会长，你的参与始终只有三件事：提需求、批准、看结果。
+**跨客户端编码代理互调总线与多场景协同编排系统。**
 
-![架构总览](docs/architecture.png)
+把八款异构编码客户端（Claude Code、Codex、DeepSeek Harness、Kimi Code、MiniMax Code、OpenCode、Pi、Google Antigravity）统一接入同一个本地常驻守护进程池：既能作为**跨端 MCP 总线**让任意客户端在任意目录一句话直调或并发会审其他客户端，也能通过**可视化看板与多场景预设**编排软件研发、多智能体竞技场、媒体工坊与评测基准进化，并可按需接入 [SpecLock Core](https://github.com/leaveWhite9088/speclock-core) 实施锁定规格与独立测试验收门禁。
 
-## 为什么用它
+```mermaid
+flowchart TB
+  subgraph Clients["三大接入面（共享同一套常驻池与实时状态）"]
+    MCP["任意外部 CLI（Antigravity / Claude / Codex / Kimi / OpenCode / Pi）<br/>挂载 harness-bus MCP（精简 7 工具 / 完整 20 工具）"]
+    WEB["Web 实时看板（React + Vite）<br/>── /api + SSE ──► HTTP 薄网关"]
+    DISP["项目内置调度器（pi RPC + agent-router 扩展）"]
+  end
 
-**每个模型用自己家的 harness。**
-MiniMax 用 MiniMax Code，DeepSeek 用 DeepSeek Harness，Kimi 用 Kimi Code，Claude 用 Claude Code，GPT 用 Codex，Gemini 用 Antigravity，另外还有 OpenCode 和 pi。不用一个通用壳去套所有模型，每个模型都在最熟悉的环境里干活，一个项目里随便混用。要接别家的模型，填一次地址和 Key，支持第三方供应商的 harness 都能直接用。
+  MCP -->|"stdio JSON-RPC ──► client"| AGENTD
+  WEB -->|"client"| AGENTD
+  DISP -->|"client"| AGENTD
 
-**和 SpecLock 深度集成，规格是唯一依据。**
-业务按「大业务 → 小业务 → 模块」组织，每个模块有规则（R-n）、验收条件（AC-n）和接口。需求怎么变、谁来批准、哪个版本生效，都由规格库记录和把关。执行者只按锁定版本的规格干活，不猜；实现者不能验收自己的活，必须由独立的测试执行者逐条验收。工具、身份和权限由脚手架配好，执行者碰不到钥匙。
+  subgraph AGENTD["agentd 单例常驻守护进程（会话持久化 · 供应商热注入 · 预写日志对账 · 断连与死锁自愈 · 防套娃防环）"]
+    POOL["执行者连接池（AcpClient × 项目席位）"]
+  end
 
-**为超长程任务和复杂的业务变更而设计。**
-- 规格是持久的真相，不靠某次对话的记忆；一个模块一个会话，上下文不会串。
-- 上下文快满了可以自动压缩，也可以生成交接文档、换新会话接着干，旧会话保留。
-- 需求变了：先出审核单，你同意才生效；进行中的活会收到「版本已被取代」的通知，只改受影响的部分，没受影响的验收证据可以沿用。
-- 每个执行者的对话都记在本地，随时回看。
-
-**你只和调度器沟通，省下的是你的精力。**
-派活、选执行者、在执行者之间转达问题、测试不过后的返工、启停开发服务器，都由调度器处理。它给你看的是人话写的业务审核单和最终结果，而不是一堆技术细节。
-
-**执行者的对话是开放的，不对劲就能手动干预。**
-点进任何一个执行者，能看到它的工具调用和思考过程，可以直接对它说话、中断它、给排队的任务插队或撤回。调度器派活不阻塞：派出去就能接着聊，做完的结果自己回来。
-
-**角色即插即用，自带常用模板。**
-执行者的用途、目录、CLI 和规格角色都能自由配置。自带七个软件开发常用的模板：业务分析师、产品经理、前端开发工程师、后端开发工程师、数据开发工程师、测试工程师、规格审查员。改模板，用它创建的执行者下次启动就用新提示词。
-
-## 一个需求是怎么落地的
-
-![你只管提需求](docs/workflow.png)
-
-1. **你提需求**，用人话说一句。
-2. **需求执行者整理成审核单**，只写业务意图：为什么变、变成什么样、验收条件。新开一块业务时，它会先给你一张结构轮廓，你认可了才写审核单。
-3. **你批准**：调度器把审核单用人话讲给你听，你明确说「同意」才算数，它不会替你批准。
-4. **规格生效，自动产生待办**，每条待办是一个模块的一个版本。
-5. **执行者并行实现**：调度器指定负责人，其他人是参与者，各领各的部分；每条验收条件都要附证据。
-6. **测试独立验收**，逐条验证；不通过，带着测试的原话回到原来的会话返工。
-7. **结果回到你这里**，每条验收条件都有证据。
-
-## 角色
-
-规格库里有四种角色，给执行者选一个「规格角色」就接入了：
-
-| 角色 | 做什么 |
-| --- | --- |
-| 需求 | 理解业务、整理变更、维护规格；你只通过审核单和它沟通 |
-| 执行 | 按规格实现，每条验收条件附证据；不改规格、不验收 |
-| 测试 | 独立验收，是最后一道关 |
-| 扫描 | 通读规格找矛盾、含糊和没法验证的条件，只提建议 |
-
-不接入规格库也能用：执行者的规格角色选「不接入」，调度器照样派活、汇总。
-
-## 上手
-
-前置：[Node.js](https://nodejs.org)，以及你想用的 CLI（装好并登录）。
-
-```powershell
-npm install
-npm run backend      # 终端 1：网关，第一次请求时自动拉起 agentd
-npm run web          # 终端 2：看板，浏览器打开 http://127.0.0.1:5234
+  POOL --> C1["Claude Code"]
+  POOL --> C2["OpenAI Codex"]
+  POOL --> C3["DeepSeek Harness"]
+  POOL --> C4["Kimi Code"]
+  POOL --> C5["MiniMax Code"]
+  POOL --> C6["OpenCode"]
+  POOL --> C7["Pi"]
+  POOL --> C8["Antigravity"]
 ```
 
-也可以通过容器一键启动整套服务（守护进程 + 网关 + 看板，按健康检查顺序自动就绪，浏览器打开 `http://127.0.0.1:8080`）：
+---
+
+## 核心特性
+
+1. **每个模型跑在自己原生的 Harness 里，一套供应商全局复用**
+   MiniMax 用 `mcode`，DeepSeek 用 `dsh`，Kimi 用 `kimi`，Claude 用 `claude`，GPT 用 `codex`，Gemini 用 `agy`，外加多模型通用的 `opencode` 与 `pi`。配置一次第三方兼容供应商地址与密钥（密钥只写不回显），自动按模型族适配思考格式参数（如智谱 `zai`、深度求索 `deepseek`）并注入各客户端，互不污染本地原生登录态。
+2. **厚服务层跨客户端互调总线（免建项一步委托 & 多路并发）**
+   一键将 `harness-bus` 挂载到本机已安装的各款客户端后，在任意目录都能直接用 `agent_delegate` 单发/续聊任意其他客户端，或用 `agent_fanout` 同时拉起多路客户端与模型并行会审、同题竞技。服务层自动按目录纳管工作区、匹配供应商、复用或扩容空闲席位，并通过受管进程身份标记（`HARNESS_BUS_MANAGED_AGENT`）与调用链防环机制根绝递归套娃死锁。
+3. **长任务高可靠自愈与细粒度可观测**
+   内置上游流式闪断指数退避自动续跑、僵尸会话锁（“上一轮仍在进行中”）子进程重启原位重挂、双向 JSON-RPC 审批帧防碰撞放行与未闭合工具卡死保护；支持零轮询延迟的多任务事件等待（`agent_wait_any`）、项目全局总览（`agent_overview`）以及过滤长篇思考噪声的工具轨迹模式（`agent_tail`）。
+4. **四套内置场景预设 + 十八个即插即用角色模板 + 可选规格锁门禁**
+   - **软件研发（`software-dev`）**：业务分析、产品经理、前后端/数据开发、独立测试、规格审查员，可选接入 SpecLock Core 实现「需求审核单 → 用户批准 → 并行实现 → 独立验收」严密闭环。
+   - **多智能体竞技场（`multi-agent-arena`）**：多选手同题盲测与裁判横向对比。
+   - **媒体工坊（`media-studio`）**：调研、撰稿、分镜、动画与审校流水线。
+   - **评测基准进化（`benchmark-evolution`）**：基准架构师、受测选手、盲评主审官、换代清场员四角色代际演进闭环。
+
+---
+
+## 快速上手
+
+前置环境：[Node.js](https://nodejs.org)（v22+），以及本机已安装并登录的任意一款或多款编码 CLI。
+
+### 方式一：跨客户端一键全局挂载（在任意 CLI 中互调其他 CLI）
+
+```powershell
+npm install                # 建立本地 workspaces 链接（核心运行时零第三方依赖）
+npm run preflight          # 只读探测本机已安装的 CLI 与版本
+npm run mcp:install        # 一键将 harness-bus 幂等挂载到本机已检测到的全部客户端（默认精简 7 工具）
+npm run mcp:status         # 查看六端（Antigravity / Claude / Codex / Kimi / OpenCode / Pi）挂载状态
+```
+
+> 如需在所有客户端暴露包含项目/实例/会话精细编排在内的完整 20 项工具，执行 `npm run mcp:install:full`；卸载执行 `npm run mcp:uninstall`。守护进程在首次工具调用时按需后台自启，无需手工常驻终端。
+
+| 暴露模式 | 工具数 | 包含工具 | 适用场景 |
+| --- | --- | --- | --- |
+| **精简互调（`--mode lite`）** | 7 | `agent_catalog`、`agent_delegate`、`agent_fanout`、`agent_overview`、`agent_wait_any`、`agent_tail`、`agent_queue` | 日常挂载至各款 CLI 随手跨端委托、并发审查、查进度与强停，极省上下文 |
+| **完整编排（`--mode full`）** | 20 | 精简模式全部工具 + 项目创建/停机、实例增删改与原地换型、探针预检、会话新建/切换/重命名/换代清理、底层 `agent_run` | 评测总控、多阶段自动化流水线与精细工作区席位管理 |
+
+### 方式二：启动 Web 可视化看板（或容器化一键拉起）
+
+```powershell
+npm run backend            # 终端 1：HTTP + SSE 网关（http://127.0.0.1:8787），自动拉起 agentd
+npm run web                # 终端 2：Web 看板，浏览器访问 http://127.0.0.1:5234
+```
+
+也可以通过 Docker Compose 按健康探针顺序一键启动守护进程、网关与看板（浏览器访问 `http://127.0.0.1:8080`）：
 
 ```powershell
 docker compose up -d --wait
 ```
 
-不确定本机装了哪些 CLI？运行 `npm run preflight`，它只检查、不改任何东西。要用规格库，装好 `git` 和 `uv` 后运行一次：
+如需启用可选的 SpecLock Core 规格库门禁（需本机装有 `git` 与 `uv`），执行一次初始化即可由守护进程按需托管启停：
 
 ```powershell
 npm run preflight -- core --yes
 ```
 
-然后在看板里：**建项目**（选一个根目录）→ **建执行者**（选模板，或自己选 CLI、子目录、用途、规格角色）→ **对调度器说话**，不用提工具名：
+---
 
-```
-我们要加一个会员积分功能：下单按金额累计积分，积分可以抵扣下一单
-把「会员积分」的规则改一下：积分有效期从一年改成半年
-做一次规格检查
-```
+## 仓库结构与质量门禁
 
-也可以直接点进某个执行者，和它单独对话。
+仓库采用 npm workspaces 单仓五包架构，模块边界由静态分层测试硬性守卫：
 
-## 文档
-
-| 想了解 | 看这里 |
+| 包路径 | 职责说明 |
 | --- | --- |
-| 全部工具、配置项、环境变量、预检、供应商细节、运维命令 | [docs/REFERENCE.md](docs/REFERENCE.md) |
-| 代码怎么分层、每个包做什么 | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| 踩过的坑和实测数据 | [LESSONS.md](LESSONS.md) |
-| AI 工程规则与七类代码核查清单 | [AGENTS.md](AGENTS.md) |
-| AI 代码评审表、三分法结论与主干准入规程 | [docs/ai-review-rubric.md](docs/ai-review-rubric.md) |
-| 项目最终交付报告与 `reports/` 证据总索引 | [report.md](report.md) |
+| `packages/drivers` | 零依赖 CLI 驱动层（8 款 CLI 各自独立成文：启动命令、规则注入通道、自定义供应商映射、会话旁路解析） |
+| `packages/preflight` | 独立于守护进程的环境只读探测、CLI 行为探针与工具链清单生成 |
+| `packages/agentd` | 核心调度守护进程（`core/` 八组单向分层、`daemon/` 81 项操作、跨端 `mcp/` 总线服务、内置调度器 `extension/` 与 `pi-adapter/`） |
+| `packages/backend` | 本地安全拦截（`Host` / `Origin`）与 HTTP + SSE 薄网关 |
+| `packages/web` | React + TypeScript + Vite 实时多智能体协同看板 |
 
-## 开发
-
-仓库是 npm workspaces：`agentd`（调度守护进程）、`drivers`（每个 CLI 一个驱动）、`preflight`（预检）、`backend`（网关）、`web`（看板，React + Vite）。
+常用开发与门禁校验命令（本地与 GitHub Actions CI 完全同源）：
 
 ```powershell
-npm run check:security     # 安全门禁（等价于 make check-security：密钥扫描 + 依赖审计 + 越权与注入反例）
-npm run check              # 无外部模型依赖的全套门禁（等价于 make check：安全门禁 + 分层/单元/队列回归）
-npm run bench              # 隔离守护进程与网关并发压测（输出吞吐 QPS、P50/P95 延迟与错误率）
-npm test                   # 在私有守护进程上跑整套端到端回归，不碰你正在用的那个
-npm run restart-daemon     # 让守护进程用上新代码；有任务在跑就拒绝
+npm run check:security     # 安全门禁（等价于 make check-security：历史/产物/日志密钥扫描 + 依赖审计 + 越权与注入反例）
+npm run check              # 质量总门禁（等价于 make check：安全门禁 + drivers + preflight + agentd 全量 38 套单元与契约回归）
+npm run bench              # 隔离守护进程与网关 20 并发压测（输出 QPS、P50/P95 延迟与错误率）
+npm test                   # 在隔离私有守护进程上运行完整端到端回归，绝不污染本地 data/ 目录
+npm run restart-daemon     # 热重启本地守护进程（若检测到在途运行任务会自动拒绝保护现场）
 ```
 
-某个 CLI 升级后行为变了，主要改它的驱动（`packages/drivers/<cli>.mjs`）。
+## 核心工程文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 架构设计、八组核心分层、双向协议映射、自愈机制与跨客户端总线防环细节 |
+| [AGENTS.md](AGENTS.md) | 仓库级 AI 编码规则、模块单向依赖红线、七类代码核查清单与十条历史踩坑强制禁令 |
+| [reports/report.md](reports/report.md) | 课程工程治理总报告及代码评审、高风险三查、安全门禁、性能压测与运维交付支撑记录 |
