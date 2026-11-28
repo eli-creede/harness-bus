@@ -1,5 +1,5 @@
 {
-  "name": "@speclock-scaffold/backend",
+  "name": "@harness-bus/backend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -11,6 +11,6 @@
     "test:raw": "node test/api-test.mjs"
   },
   "dependencies": {
-    "@speclock-scaffold/agentd": "*"
+    "@harness-bus/agentd": "*"
   }
 }

@@ -12,7 +12,7 @@
  */
 
 /** ACP's server list in pi's own mcp.json shape (for a pi process that is not an executor: the dispatcher). */
-export { piMcpServers } from '@speclock-scaffold/drivers';
+export { piMcpServers } from '@harness-bus/drivers';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 

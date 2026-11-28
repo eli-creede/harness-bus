@@ -36,7 +36,7 @@ const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^
 /** The scaffold packages a source imports (bare specifiers). */
 function packagesOf(file) {
   const text = stripComments(readFileSync(file, 'utf8'));
-  return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](@speclock-scaffold\/[^'"]+)['"]/g)].map((m) => m[1]);
+  return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](@harness-bus\/[^'"]+)['"]/g)].map((m) => m[1]);
 }
 
 /** The files a source imports (relative specifiers only), as paths relative to the package. */
@@ -111,7 +111,7 @@ for (const g of GROUPS) {
 check('an index.mjs only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
 
 // the drivers: used by the pool (and the project code through the pool's driverOf), never the other way round
-const usesDrivers = files.filter((f) => packagesOf(f).includes('@speclock-scaffold/drivers')).map(rel);
+const usesDrivers = files.filter((f) => packagesOf(f).includes('@harness-bus/drivers')).map(rel);
 check('only the pool uses the drivers package', usesDrivers.every((f) => f.startsWith('core/pool/')), usesDrivers.filter((f) => !f.startsWith('core/pool/')).join(', '));
 function driverSources() {
   const dir = join(ROOT, '..', 'drivers');
@@ -120,7 +120,7 @@ function driverSources() {
     .map((f) => stripComments(readFileSync(f, 'utf8')))
     .join('\n');
 }
-check('the drivers package imports nothing of the scaffold', !/@speclock-scaffold|\.\.\/agentd/.test(driverSources()), 'a driver imports outside itself');
+check('the drivers package imports nothing of the scaffold', !/@harness-bus|\.\.\/agentd/.test(driverSources()), 'a driver imports outside itself');
 
 console.log(process.exitCode ? '\n=> ✗ LAYERS BROKEN' : '\n=> ✓ LAYERS OK');
 process.exit(process.exitCode ?? 0);

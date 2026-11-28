@@ -1,5 +1,5 @@
 {
-  "name": "@speclock-scaffold/drivers",
+  "name": "@harness-bus/drivers",
   "version": "1.0.0",
   "private": true,
   "type": "module",

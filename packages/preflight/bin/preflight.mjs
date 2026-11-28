@@ -19,7 +19,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { drivers, wantedBinaries, wantedPackages } from '@speclock-scaffold/drivers';
+import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import {
   CORE,
   buildManifest,

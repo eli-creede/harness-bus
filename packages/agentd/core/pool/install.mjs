@@ -18,7 +18,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { GLOBAL_DIR } from '../base/index.mjs';
-import { getDriver } from '@speclock-scaffold/drivers';
+import { getDriver } from '@harness-bus/drivers';
 
 export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.json');
 

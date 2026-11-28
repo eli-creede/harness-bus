@@ -25,7 +25,7 @@ import {
   scrub,
   syncGlobalProvider,
   testProvider,
-} from '@speclock-scaffold/drivers';
+} from '@harness-bus/drivers';
 import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
 import { currentInstall, piPaths } from './install.mjs';
 

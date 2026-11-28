@@ -3,7 +3,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../base/index.mjs';
-import { driverTypes, getDriver } from '@speclock-scaffold/drivers';
+import { driverTypes, getDriver } from '@harness-bus/drivers';
 import { currentInstall, nodeBin } from './install.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

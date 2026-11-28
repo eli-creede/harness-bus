@@ -32,8 +32,8 @@ jobs:
 
       - name: Build multi-stage Docker image tagged with commit SHA
         run: |
-          docker build --build-arg GIT_SHA=${{ github.sha }} -t speclock-scaffold:${{ github.sha }} .
-          REV=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' speclock-scaffold:${{ github.sha }})
+          docker build --build-arg GIT_SHA=${{ github.sha }} -t harness-bus:${{ github.sha }} .
+          REV=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' harness-bus:${{ github.sha }})
           echo "Image revision label: $REV"
           test "$REV" = "${{ github.sha }}"
 

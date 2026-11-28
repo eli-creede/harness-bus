@@ -34,8 +34,8 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
   const url = anthropic ? `${base}/v1/messages` : `${base}/chat/completions`;
   const extra = openCodeHeaders(endpoint, `probe:${protocol}:${model}`);
   const headers = anthropic
-    ? { 'content-type': 'application/json', 'user-agent': 'speclock-scaffold/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
-    : { 'content-type': 'application/json', 'user-agent': 'speclock-scaffold/1.0', authorization: `Bearer ${apiKey}`, ...extra };
+    ? { 'content-type': 'application/json', 'user-agent': 'harness-bus/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
+    : { 'content-type': 'application/json', 'user-agent': 'harness-bus/1.0', authorization: `Bearer ${apiKey}`, ...extra };
   try {
     const res = await fetchImpl(url, {
       method: 'POST',

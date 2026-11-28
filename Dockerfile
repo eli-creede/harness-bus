@@ -17,7 +17,7 @@ RUN npm --prefix packages/web run build
 # Stage 2: Minimal runtime image (no frontend source, no Vite/TS build toolchain, no secrets)
 FROM node:22-alpine AS runtime
 ARG GIT_SHA=dev
-LABEL org.opencontainers.image.title="speclock-scaffold" \
+LABEL org.opencontainers.image.title="harness-bus" \
       org.opencontainers.image.revision="${GIT_SHA}"
 
 ENV NODE_ENV=production \
@@ -38,11 +38,11 @@ COPY packages/backend/ packages/backend/
 COPY --from=web-builder /build/packages/web/dist/ packages/web/dist/
 
 # Wire workspace symlinks (runtime packages have zero external npm dependencies) and prepare data dir
-RUN mkdir -p /app/node_modules/@speclock-scaffold /data /run/speclock && \
-    ln -s /app/packages/drivers /app/node_modules/@speclock-scaffold/drivers && \
-    ln -s /app/packages/preflight /app/node_modules/@speclock-scaffold/preflight && \
-    ln -s /app/packages/agentd /app/node_modules/@speclock-scaffold/agentd && \
-    ln -s /app/packages/backend /app/node_modules/@speclock-scaffold/backend && \
+RUN mkdir -p /app/node_modules/@harness-bus /data /run/speclock && \
+    ln -s /app/packages/drivers /app/node_modules/@harness-bus/drivers && \
+    ln -s /app/packages/preflight /app/node_modules/@harness-bus/preflight && \
+    ln -s /app/packages/agentd /app/node_modules/@harness-bus/agentd && \
+    ln -s /app/packages/backend /app/node_modules/@harness-bus/backend && \
     chown -R node:node /app /data /run/speclock
 
 USER node

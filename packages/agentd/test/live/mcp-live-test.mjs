@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FAKE_MCP_PATH } from '@speclock-scaffold/drivers';
+import { FAKE_MCP_PATH } from '@harness-bus/drivers';
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'dsh';

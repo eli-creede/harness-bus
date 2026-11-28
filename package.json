@@ -1,5 +1,5 @@
 {
-  "name": "speclock-scaffold",
+  "name": "harness-bus",
   "version": "1.0.0",
   "private": true,
   "description": "pi agent router monorepo: agentd (scheduler daemon), backend (HTTP gateway), web (dashboard).",
@@ -7,17 +7,17 @@
     "packages/*"
   ],
   "scripts": {
-    "restart-daemon": "npm run restart-daemon -w @speclock-scaffold/agentd",
-    "test": "npm test -w @speclock-scaffold/drivers && npm test -w @speclock-scaffold/preflight && npm test -w @speclock-scaffold/agentd && npm test -w @speclock-scaffold/backend",
-    "test:ci": "npm test -w @speclock-scaffold/drivers && npm test -w @speclock-scaffold/preflight && npm run test:unit -w @speclock-scaffold/agentd",
+    "restart-daemon": "npm run restart-daemon -w @harness-bus/agentd",
+    "test": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm test -w @harness-bus/agentd && npm test -w @harness-bus/backend",
+    "test:ci": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm run test:unit -w @harness-bus/agentd",
     "check:security": "node scripts/check-security.mjs",
     "check": "npm run check:security && npm run test:ci",
     "bench": "node scripts/bench.mjs",
-    "daemon": "npm run daemon -w @speclock-scaffold/agentd",
-    "daemon:stop": "npm run daemon:stop -w @speclock-scaffold/agentd",
+    "daemon": "npm run daemon -w @harness-bus/agentd",
+    "daemon:stop": "npm run daemon:stop -w @harness-bus/agentd",
     "mcp": "node packages/agentd/mcp/server.mjs",
-    "backend": "npm start -w @speclock-scaffold/backend",
-    "web": "npm run dev -w @speclock-scaffold/web",
+    "backend": "npm start -w @harness-bus/backend",
+    "web": "npm run dev -w @harness-bus/web",
     "preflight": "node packages/preflight/bin/preflight.mjs"
   }
 }

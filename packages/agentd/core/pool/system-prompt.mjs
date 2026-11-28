@@ -13,7 +13,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { instanceIdOf, projectPath } from '../base/index.mjs';
-import { getDriver } from '@speclock-scaffold/drivers';
+import { getDriver } from '@harness-bus/drivers';
 import { log } from './config.mjs';
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._~-]/g, '_');

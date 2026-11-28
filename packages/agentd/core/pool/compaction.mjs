@@ -1,6 +1,6 @@
 /** Keeping a conversation within its window: the figure for how full it is, and compaction past a set size. */
 
-import { driverTypes, getDriver } from '@speclock-scaffold/drivers';
+import { driverTypes, getDriver } from '@harness-bus/drivers';
 import { log } from './config.mjs';
 import { entry, noteSession, saved } from './store.mjs';
 

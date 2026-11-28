@@ -1,5 +1,5 @@
 {
-  "name": "@speclock-scaffold/preflight",
+  "name": "@harness-bus/preflight",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -16,6 +16,6 @@
     "test": "node test/preflight-test.mjs"
   },
   "dependencies": {
-    "@speclock-scaffold/drivers": "*"
+    "@harness-bus/drivers": "*"
   }
 }

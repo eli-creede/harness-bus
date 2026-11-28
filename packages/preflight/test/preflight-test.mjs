@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { drivers, wantedBinaries, wantedPackages } from '@speclock-scaffold/drivers';
+import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import { detectBinaries, detectPackages, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
