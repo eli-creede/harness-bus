@@ -1,4 +1,6 @@
+import { RefreshCw } from 'lucide-react';
 import { Field } from '@/components/ui/field';
+import { IconButton } from '@/components/ui/icon-button';
 import { Select, type SelectOption } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useProviders } from '@/hooks/queries';
@@ -18,7 +20,15 @@ interface Props {
   onProvider: (id: string, model: string) => void;
   onProviderModel: (model: string) => void;
   /** The model while no provider is chosen: the CLI's own list. */
-  base: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean };
+  base: {
+    value: string;
+    options: SelectOption[];
+    onChange: (value: string) => void;
+    disabled?: boolean;
+    /** Force-reprobe the CLI's latest model list (`?refresh=1`). */
+    onRefresh?: () => void;
+    refreshing?: boolean;
+  };
   /** The reasoning level: shown when the CLI has levels to pick from (more than the default). */
   effort?: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean; /** The list was opened: where the levels are only asked for then, this starts it (and the field shows even with one option). */ onOpen?: () => void };
 }
@@ -51,7 +61,26 @@ export function RuntimeFields({ type, providerId, providerModel, onProvider, onP
         </div>
       </Field>
       <Field label="模型">
-        {chosen ? <Select value={providerModel} onChange={onProviderModel} options={modelOptions} /> : <Select value={base.value} onChange={base.onChange} disabled={base.disabled} options={base.options} />}
+        {chosen ? (
+          <Select value={providerModel} onChange={onProviderModel} options={modelOptions} />
+        ) : base.onRefresh ? (
+          <div className="flex items-center gap-1.5">
+            <Select className="min-w-0 flex-1" value={base.value} onChange={base.onChange} disabled={base.disabled || base.refreshing} options={base.options} />
+            <IconButton
+              label="重新探测模型列表"
+              disabled={base.refreshing}
+              className="shrink-0"
+              onClick={(e) => {
+                e.preventDefault();
+                base.onRefresh?.();
+              }}
+            >
+              {base.refreshing ? <Spinner /> : <RefreshCw />}
+            </IconButton>
+          </div>
+        ) : (
+          <Select value={base.value} onChange={base.onChange} disabled={base.disabled} options={base.options} />
+        )}
       </Field>
       {effort && (effort.options.length > 1 || effort.onOpen) ? (
         <Field label="推理强度">

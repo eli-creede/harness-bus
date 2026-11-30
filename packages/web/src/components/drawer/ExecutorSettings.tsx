@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { useCatalog, useExecutorSessions, useInstanceTypes, useModelEffort, useProviders, useTemplates } from '@/hooks/queries';
+import { useCatalog, useExecutorSessions, useInstanceTypes, useModelEffort, useProviders, useRefreshCatalog, useTemplates } from '@/hooks/queries';
 import { useDraft } from '@/hooks/useDraft';
 import { useForceable } from '@/hooks/useForceable';
 import { api, enc } from '@/lib/api';
@@ -36,7 +36,9 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
   const savedBase = { name: m.id, type: m.type, role: m.role ?? '', template: m.template ?? '', spec: m.spec ?? '', model: m.model ?? m.preferModel ?? '', effort: m.preferEffort ?? '', compactK: m.compactAt ? String(Math.round(m.compactAt / 1000)) : '', provider: m.provider?.id ?? '', providerModel: m.provider?.model ?? '' };
   const draft = useDraft(`draft:instance:${projectId}:${m.id}`, savedBase);
   const v = draft.values;
-  const { data: catalog } = useCatalog(v.type || m.type);
+  const activeType = v.type || m.type;
+  const { data: catalog, isFetching: modelsFetching } = useCatalog(activeType);
+  const { refresh: refreshModels, refreshing: modelsRefreshing } = useRefreshCatalog(activeType);
   let current = v.type === m.type ? (m.model ?? m.preferModel ?? '') : '';
   if (current === catalog?.default) current = '';
   const saved = { ...savedBase, model: current };
@@ -160,7 +162,16 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
           onProvider={(id, model) => draft.set({ provider: id, providerModel: model, effort: '' })}
           onProviderModel={(model) => draft.set({ providerModel: model, effort: '' })}
           effort={{ value: v.effort, onChange: (x) => draft.set({ effort: x }), disabled: lazy && modelEffort.isFetching, onOpen: lazy ? () => setProbed(probeKey) : undefined, options: effortOptions(effortSource?.options, effortSource?.current, saved.effort) }}
-          base={{ value: v.model, options, onChange: (x) => draft.set({ model: x, effort: '' }) }}
+          base={{
+            value: v.model,
+            options,
+            onChange: (x) => draft.set({ model: x, effort: '' }),
+            refreshing: modelsRefreshing || (modelsFetching && !(catalog?.models?.length)),
+            onRefresh: () => {
+              setProbed('');
+              void refreshModels();
+            },
+          }}
         />
         <Field label="压缩">
           <Input type="number" min={10} step={1} disabled={m.canCompact === false} placeholder="例如 256" value={v.compactK} onChange={(e) => draft.set({ compactK: e.target.value })} />

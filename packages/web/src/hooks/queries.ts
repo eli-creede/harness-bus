@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from '@/components/ui/toast';
 import { api, enc, pq } from '@/lib/api';
 import type { DispatcherModels, DispatcherSession, Llm, ModelCatalog, Preset, Project, ProjectsResponse, Provider, ProviderCli, Session, Template } from '@/lib/types';
 import { DISPATCHER, useUi } from '@/store';
@@ -28,16 +29,45 @@ export function useSelectedMember() {
   return { project, sel, member, isDispatcher: sel === DISPATCHER };
 }
 
-/** Model lists need a probe process, so they are cached for the page's life and a failed probe is retried later. */
+/**
+ * Model lists need a probe process, so non-empty results are cached for the page's life.
+ * If the initial query comes back empty (e.g. transient CLI probe hiccup or stale daemon cache), automatically retry once
+ * with `refresh=1`, and keep `staleTime: 0` when still empty so reopening the view refetches instead of locking in `[]`.
+ */
 export const useCatalog = (type: string | undefined) =>
   useQuery({
     queryKey: ['models', type],
-    queryFn: () => api<ModelCatalog>('GET', `/api/models?type=${enc(type ?? '')}`),
+    queryFn: async () => {
+      const res = await api<ModelCatalog>('GET', `/api/models?type=${enc(type ?? '')}`);
+      if (res.models.length > 0) return res;
+      return api<ModelCatalog>('GET', `/api/models?type=${enc(type ?? '')}&refresh=1`);
+    },
     enabled: Boolean(type),
-    staleTime: Infinity,
+    staleTime: (query) => ((query.state.data?.models?.length ?? 0) > 0 ? Infinity : 0),
     retry: 3,
     retryDelay: 30_000,
   });
+
+/** Manually force-reprobe a CLI type's model list (`?refresh=1`) and drop cached per-model effort entries for that CLI. */
+export function useRefreshCatalog(type: string | undefined) {
+  const qc = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useCallback(async () => {
+    if (!type || refreshing) return;
+    setRefreshing(true);
+    try {
+      const fresh = await api<ModelCatalog>('GET', `/api/models?type=${enc(type)}&refresh=1`);
+      qc.setQueryData(['models', type], fresh);
+      qc.removeQueries({ queryKey: ['effort', type] });
+      toast(fresh.models.length ? `已刷新模型列表（${fresh.models.length} 个）` : '未探测到可用模型');
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [qc, refreshing, type]);
+  return { refresh, refreshing };
+}
 
 export const useDispatcherModels = (project: string, enabled = true) =>
   useQuery({ queryKey: ['dispatcher-models', project], queryFn: () => api<DispatcherModels>('GET', `/api/dispatcher/models${pq(project)}`), enabled: enabled && Boolean(project) });
@@ -82,7 +112,7 @@ export const useModelEffort = (type: string | undefined, model: string, provider
     queryKey: ['effort', type, model, provider, providerModel],
     queryFn: () => api<ModelCatalog['effort']>('GET', `/api/effort?type=${enc(type ?? '')}&model=${enc(model)}${provider ? `&provider=${enc(provider)}&providerModel=${enc(providerModel)}` : ''}`),
     enabled: enabled && Boolean(type) && (Boolean(model) || Boolean(provider)),
-    staleTime: Infinity,
+    staleTime: (query) => ((query.state.data?.options?.length ?? 0) > 0 ? Infinity : 0),
     retry: 1,
   });
 

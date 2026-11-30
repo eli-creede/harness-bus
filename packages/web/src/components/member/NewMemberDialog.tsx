@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import { RuntimeFields } from '@/components/drawer/RuntimeFields';
 import { SPEC_ROLE_OPTIONS } from '@/lib/format';
-import { useCatalog, useDirs, useInstanceTypes, useModelEffort, usePresets, useProbeSessions, useProject, useTemplates } from '@/hooks/queries';
+import { useCatalog, useDirs, useInstanceTypes, useModelEffort, usePresets, useProbeSessions, useProject, useRefreshCatalog, useTemplates } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
 import { effortOptions, modelLabel, modelName, relDir, when } from '@/lib/format';
 import { useUi } from '@/store';
@@ -43,7 +43,8 @@ export function NewMemberDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const type = form.type || types[0] || '';
   const dir = relDir(form.dir, project?.root);
   const { data: dirs = [] } = useDirs(project?.id ?? '', open);
-  const { data: catalog, isPending: modelsLoading } = useCatalog(open ? type : undefined);
+  const { data: catalog, isPending: modelsLoading, isFetching: modelsFetching } = useCatalog(open ? type : undefined);
+  const { refresh: refreshModels, refreshing: modelsRefreshing } = useRefreshCatalog(open ? type : undefined);
   // The reasoning levels depend on the model: the default model's come with the model list, another model's are asked for.
   const chosenModel = form.provider ? '' : form.model;
   // A model of its own or a provider's model: asking means starting the CLI, so it happens when the list is opened, not when the page is.
@@ -140,6 +141,11 @@ export function NewMemberDialog({ open, onOpenChange }: { open: boolean; onOpenC
             base={{
               value: form.model,
               onChange: (v) => set({ model: v, effort: '' }),
+              refreshing: modelsRefreshing || (modelsFetching && !(catalog?.models?.length)),
+              onRefresh: () => {
+                setProbed('');
+                void refreshModels();
+              },
               options: [
                 { value: '', label: modelsLoading ? '读取中…' : catalog?.default ? `默认（${modelName(catalog, catalog.default)}）` : '默认' },
                 ...(catalog?.models ?? []).map((m) => ({ value: m.value, label: modelLabel(m.value, m.name) })),

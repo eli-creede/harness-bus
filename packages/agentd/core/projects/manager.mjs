@@ -387,36 +387,52 @@ export function setProjectPrompts(projectId, { preset, prompts }) {
 
 const PROBE_DIR = join(GLOBAL_DIR, 'probe');
 const modelCache = new Map();
+const modelInflight = new Map();
+let probeSeq = 0;
 
-/** Models a CLI type offers. Needs a session, so it runs in a scratch directory, once per type. */
+/** Models a CLI type offers. Needs a session, so it runs in a scratch directory; empty results are never cached. */
 export async function probeModels(type, { refresh = false } = {}) {
   if (!AGENTS[type]) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (modelCache.has(type) && !refresh) return modelCache.get(type);
-  mkdirSync(PROBE_DIR, { recursive: true });
-  const tmp = buildInstance({ id: `probe-${type}`, type, cwd: PROBE_DIR });
-  try {
-    const d = await tmp.describeModels();
-    const opt = d.configOptions.find((o) => o.id === 'model');
-    const out = {
-      type,
-      current: opt?.currentValue ?? null,
-      default: defaultModelFor(type),
-      models: (opt?.options ?? []).map((o) => ({ value: o.value, name: o.name ?? o.value })),
-      // The CLI's own reasoning level, when it has one: { id, current, options: [{ value, name }] }
-      effort: effortOf(d.configOptions),
-    };
-    modelCache.set(type, out);
-    return out;
-  } finally {
-    await tmp.shutdown().catch(() => {});
+  if (!refresh && modelInflight.has(type)) return modelInflight.get(type);
+
+  const run = (async () => {
+    mkdirSync(PROBE_DIR, { recursive: true });
+    const tmp = buildInstance({ id: `probe-${type}-${++probeSeq}`, type, cwd: PROBE_DIR });
+    try {
+      const d = await tmp.describeModels();
+      const opt = d.configOptions.find((o) => o.id === 'model');
+      const out = {
+        type,
+        current: opt?.currentValue ?? null,
+        default: defaultModelFor(type),
+        models: (opt?.options ?? []).map((o) => ({ value: o.value, name: o.name ?? o.value })),
+        // The CLI's own reasoning level, when it has one: { id, current, options: [{ value, name }] }
+        effort: effortOf(d.configOptions),
+      };
+      if (out.models.length > 0) modelCache.set(type, out);
+      return out;
+    } finally {
+      await tmp.shutdown().catch(() => {});
+    }
+  })();
+
+  if (!refresh) {
+    modelInflight.set(type, run);
+    run.finally(() => {
+      if (modelInflight.get(type) === run) modelInflight.delete(type);
+    });
   }
+  return run;
 }
 
 const effortCache = new Map();
+const effortInflight = new Map();
 
 /**
  * The reasoning levels a CLI offers for one model. Some CLIs (opencode, mcode) only show the option once a model that
  * reasons is the one in use, so the probe session is moved to that model first. Null when that model has none.
+ * Empty/null probe results are not cached permanently so transient probe hiccups can recover on the next request.
  */
 export async function probeEffort(type, model, { refresh = false, provider = null } = {}) {
   if (!AGENTS[type]) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
@@ -424,16 +440,28 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
   const choice = provider ? cleanInstanceProvider(provider, type) : null;
   const key = `${type}|${model ?? ''}|${choice ? `${choice.id}/${choice.model}` : ''}`;
   if (effortCache.has(key) && !refresh) return effortCache.get(key);
-  mkdirSync(PROBE_DIR, { recursive: true });
-  const tmp = buildInstance({ id: `probe-${type}-e`, type, cwd: PROBE_DIR, provider: choice });
-  try {
-    if (model) await tmp.setConfigOption('model', model);
-    const out = effortOf((await tmp.describeModels()).configOptions);
-    effortCache.set(key, out);
-    return out;
-  } finally {
-    await tmp.shutdown().catch(() => {});
+  if (!refresh && effortInflight.has(key)) return effortInflight.get(key);
+
+  const run = (async () => {
+    mkdirSync(PROBE_DIR, { recursive: true });
+    const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, provider: choice });
+    try {
+      if (model) await tmp.setConfigOption('model', model);
+      const out = effortOf((await tmp.describeModels()).configOptions);
+      if (out?.options?.length > 0) effortCache.set(key, out);
+      return out;
+    } finally {
+      await tmp.shutdown().catch(() => {});
+    }
+  })();
+
+  if (!refresh) {
+    effortInflight.set(key, run);
+    run.finally(() => {
+      if (effortInflight.get(key) === run) effortInflight.delete(key);
+    });
   }
+  return run;
 }
 
 /** Sessions a CLI already has in `dir` of the project, for picking one when creating an instance. */
