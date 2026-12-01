@@ -193,6 +193,10 @@ check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env
 if (prevDshPerm === undefined) delete process.env.DSH_PERMISSION_MODE;
 else process.env.DSH_PERMISSION_MODE = prevDshPerm;
 
+// codex: target model passed at spawn via CODEX_CONFIG so new/resumed sessions do not fall back to config.toml default
+check('codex: spawnEnv passes target model via CODEX_CONFIG', JSON.parse(getDriver('codex').spawnEnv({ model: 'gpt-6.2-astra' }).CODEX_CONFIG).model === 'gpt-6.2-astra');
+check('codex: spawnEnv is empty when no model is specified', Object.keys(getDriver('codex').spawnEnv({})).length === 0);
+
 // the packages and standalone binaries the preflight has to find
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));

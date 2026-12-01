@@ -16,14 +16,20 @@ export default {
   label: 'Codex',
   description: 'OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.',
 
-  packages: [{ name: PKG, version: '2.7.0' }],
-  verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on 2.7.0 (earlier 2.2.2)' },
+  packages: [{ name: PKG, version: '2.12.1' }],
+  verified: { on: '2026-12-01', note: 'rules, MCP servers, /compact and CODEX_CONFIG model injection checked on 2.12.1 (codex 0.172.0)' },
   capabilities: { compact: '/compact', rules: 'meta', mcp: 'acp', mcpStart: 'eager' },
 
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
     return { cmd: install.node, args: [`${dir}/dist/index.js`], env: {}, missing };
+  },
+
+  /** Pass the instance's target model in `CODEX_CONFIG` so new/resumed threads start on it instead of config.toml's default. */
+  spawnEnv({ model } = {}) {
+    if (!model) return {};
+    return { CODEX_CONFIG: JSON.stringify({ model }) };
   },
 
   /**

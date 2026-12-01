@@ -13,6 +13,9 @@
  *   6. models are listed flat; a new session is a new session, whatever was remembered
  *   7. the list merges what the CLI knows, what is saved, what is live and the active one; hidden ones stay out;
  *      a created instance only lists its own directory; naming and hiding
+ *   8. instance reasoning level is applied when supported
+ *   9. model enforcement never silently degrades: failed/mismatched switches retry briefly then hard-fail without
+ *      falling back to a new session or dispatching a prompt on the fallback model
  */
 
 import '../lib/isolate.mjs';
@@ -21,6 +24,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
+const { AcpClient } = await import('../../core/pool/acp/client.mjs');
+const { saved } = await import('../../core/pool/store.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== executor client: sessions and models ===\n');
@@ -186,6 +191,257 @@ try {
   await none.chooseEffort('low'); // already low: nothing to send
   await none.chooseEffort('high');
   check('changing it applies to the session it is in', calls.filter((c) => c.params?.configId === 'effort').map((c) => c.params.value).join() === 'high');
+}
+
+// 9: never silently degrade when switching to the expected model fails or does not take effect
+{
+  // 9a: session resume returns fallback model and set_config_option keeps rejecting with Invalid params -> hard fail
+  const mCalls = [];
+  let failModelRemaining = 0;
+  let silentKeepFallback = false;
+  let mCounter = 0;
+  const mRequest = async (method, params) => {
+    mCalls.push({ method, params });
+    if (method === 'session/new') return { sessionId: `M${++mCounter}`, configOptions: OPTIONS() };
+    if (method === 'session/resume') return { sessionId: params.sessionId, configOptions: OPTIONS() };
+    if (method === 'session/set_config_option') {
+      if (params.configId === 'model') {
+        if (failModelRemaining > 0) {
+          failModelRemaining -= 1;
+          throw new Error('Invalid params');
+        }
+        if (silentKeepFallback) return { configOptions: OPTIONS() };
+      }
+      const opts = OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
+      return { configOptions: opts };
+    }
+    return {};
+  };
+  const makeStrict = (name, model = 'fast', delays = [0, 0]) =>
+    new Sessions({
+      agent: { name, type: 'codex', spec: { defaultCwd: 'C:/work/m', model }, child: {}, busy: false },
+      request: mRequest,
+      init: async () => {},
+      enqueue: (fn) => fn(),
+      rulesMeta: () => ({}),
+      modelRetryDelaysMs: delays,
+    });
+
+  const s1 = makeStrict('codex-strict-resume', 'fast', [0, 0]);
+  const sid1 = await s1.ensureReady();
+  check('strict setup: initial session applied target model', sid1 === 'M1' && s1.currentModel() === 'fast');
+
+  // Simulate process restart + Codex online model list timeout (all 3 attempts fail with Invalid params)
+  s1.forgetProcess();
+  mCalls.length = 0;
+  failModelRemaining = 10;
+  let resumeErr = null;
+  try {
+    await s1.ensureReady();
+  } catch (err) {
+    resumeErr = err;
+  }
+  const modelAttempts = mCalls.filter((c) => c.method === 'session/set_config_option' && c.params.configId === 'model').length;
+  check(
+    'resume model switch failure throws explicit MODEL_SWITCH_FAILED instead of silently continuing',
+    resumeErr?.code === 'MODEL_SWITCH_FAILED' &&
+      /fast/.test(resumeErr.message) &&
+      /cli-default/.test(resumeErr.message) &&
+      /Invalid params/.test(resumeErr.message),
+    resumeErr?.message ?? 'no error',
+  );
+  check('retries the configured number of times before failing', modelAttempts === 3, `attempts=${modelAttempts}`);
+  check('does not fall back to session/new or clear preferSession on model switch failure', !mCalls.some((c) => c.method === 'session/new') && s1.preferSession === sid1);
+
+  // Subsequent ensureReady on the same resumed session must ALSO refuse while active model is still fallback
+  mCalls.length = 0;
+  let secondErr = null;
+  try {
+    await s1.ensureReady();
+  } catch (err) {
+    secondErr = err;
+  }
+  check('a follow-up ensureReady does not bypass the check when sessionId is already attached on fallback model', secondErr?.code === 'MODEL_SWITCH_FAILED', secondErr?.message ?? 'no error');
+
+  // 9b: transient Invalid params on first 2 attempts, succeeds on 3rd attempt
+  s1.forgetProcess();
+  mCalls.length = 0;
+  failModelRemaining = 2;
+  const recoveredId = await s1.ensureReady();
+  const retryAttempts = mCalls.filter((c) => c.method === 'session/set_config_option' && c.params.configId === 'model').length;
+  check('transient Invalid params recovers cleanly within retry budget', recoveredId === sid1 && s1.currentModel() === 'fast' && retryAttempts === 3, `model=${s1.currentModel()} attempts=${retryAttempts}`);
+
+  // 9c: CLI returns OK on set_config_option without actually switching away from cli-default
+  s1.forgetProcess();
+  mCalls.length = 0;
+  failModelRemaining = 0;
+  silentKeepFallback = true;
+  let noopErr = null;
+  try {
+    await s1.ensureReady();
+  } catch (err) {
+    noopErr = err;
+  }
+  silentKeepFallback = false;
+  check(
+    'unconfirmed switch (CLI keeps fallback model without throwing) also hard-fails',
+    noopErr?.code === 'MODEL_SWITCH_FAILED' && /cli-default/.test(noopErr.message) && /fast/.test(noopErr.message),
+    noopErr?.message ?? 'no error',
+  );
+
+  // 9d: fresh session/new fails to apply instance preferModel -> hard-fails and does not record model in store
+  const sNew = makeStrict('codex-strict-new', 'fast', [0, 0]);
+  mCalls.length = 0;
+  failModelRemaining = 10;
+  let newErr = null;
+  try {
+    await sNew.ensureReady();
+  } catch (err) {
+    newErr = err;
+  }
+  failModelRemaining = 0;
+  check('new session model switch failure hard-fails instead of running on fallback', newErr?.code === 'MODEL_SWITCH_FAILED', newErr?.message ?? 'no error');
+  check('failed initial model switch is not persisted as the session model', !saved('codex-strict-new', sNew.sessionId)?.config?.model);
+
+  // 9e: end-to-end AcpClient.prompt() refuses before sending session/prompt when resumed model switch fails
+  const prevDelays = process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
+  process.env.AGENTD_MODEL_RETRY_DELAYS_MS = '0,0';
+  try {
+    const client = new AcpClient('codex-client-guard', {
+      type: 'codex',
+      defaultCwd: 'C:/work/m',
+      model: 'fast',
+      driver: {},
+      launch: () => ({ cmd: 'fake', args: [], env: {}, missing: [] }),
+    });
+    const clientCalls = [];
+    let rejectModel = false;
+    client._init = async () => {};
+    client._request = async (method, params) => {
+      clientCalls.push({ method, params });
+      if (method === 'session/new') return { sessionId: 'CG1', configOptions: OPTIONS() };
+      if (method === 'session/resume') return { sessionId: params.sessionId, configOptions: OPTIONS() };
+      if (method === 'session/set_config_option') {
+        if (params.configId === 'model' && rejectModel) throw new Error('Invalid params');
+        return { configOptions: OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
+      }
+      if (method === 'session/prompt') return { stopReason: 'end_turn' };
+      return {};
+    };
+    await client.ensureReady();
+    client.sessions.forgetProcess();
+    clientCalls.length = 0;
+    rejectModel = true;
+    let promptErr = null;
+    try {
+      await client.prompt('do not run on fallback');
+    } catch (err) {
+      promptErr = err;
+    }
+    check(
+      'AcpClient.prompt aborts with MODEL_SWITCH_FAILED and never sends session/prompt',
+      promptErr?.code === 'MODEL_SWITCH_FAILED' && !clientCalls.some((c) => c.method === 'session/prompt'),
+      promptErr?.message ?? 'no error',
+    );
+  } finally {
+    if (prevDelays === undefined) delete process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
+    else process.env.AGENTD_MODEL_RETRY_DELAYS_MS = prevDelays;
+  }
+
+  // 9f: codex-acp static model-catalog snapshot simulation:
+  // set_config_option ONLY allows models present in the latest session/resume snapshot; retrying triggers session/resume
+  // which refreshes the catalog and allows switching to 'fast'
+  {
+    const snapCalls = [];
+    let resumeCount = 0;
+    let availableSnapshot = ['cli-default', 'fast'];
+    let current = 'cli-default';
+    const snapOpts = () => [
+      { id: 'model', currentValue: current, options: availableSnapshot.map((v) => ({ value: v, name: v })) },
+    ];
+    const snapReq = async (method, params) => {
+      snapCalls.push({ method, params });
+      if (method === 'session/new') {
+        current = 'cli-default';
+        availableSnapshot = ['cli-default', 'fast'];
+        return { sessionId: 'SNAP1', configOptions: snapOpts() };
+      }
+      if (method === 'session/resume') {
+        resumeCount += 1;
+        current = 'cli-default';
+        // First resume simulates online model-list timeout (fallback list only); second resume recovers full list
+        availableSnapshot = resumeCount === 1 ? ['cli-default'] : ['cli-default', 'fast'];
+        return { sessionId: params.sessionId, configOptions: snapOpts() };
+      }
+      if (method === 'session/set_config_option') {
+        if (params.configId === 'model') {
+          if (!availableSnapshot.includes(params.value)) throw new Error('Invalid params');
+          current = params.value;
+        }
+        return { configOptions: snapOpts() };
+      }
+      return {};
+    };
+    const sSnap = new Sessions({
+      agent: { name: 'codex-static-snapshot', type: 'codex', spec: { defaultCwd: 'C:/work/m', model: 'fast' }, child: {}, busy: false },
+      request: snapReq,
+      init: async () => {},
+      enqueue: (fn) => fn(),
+      rulesMeta: () => ({}),
+      modelRetryDelaysMs: [0, 0],
+    });
+    await sSnap.ensureReady();
+    sSnap.forgetProcess();
+    snapCalls.length = 0;
+    resumeCount = 0;
+    await sSnap.ensureReady();
+    check(
+      'retry re-issues session/resume to refresh static model snapshots (codex-acp) and recovers target model',
+      sSnap.currentModel() === 'fast' && resumeCount === 2 && snapCalls.filter((c) => c.method === 'session/resume').length === 2,
+      `model=${sSnap.currentModel()} resumes=${resumeCount}`,
+    );
+  }
+
+  // 9g: when refreshed session/resume already returns active target model (e.g. via CODEX_CONFIG), retry finishes immediately
+  {
+    let resumeCount = 0;
+    let setCalls = 0;
+    const req = async (method, params) => {
+      if (method === 'session/new') return { sessionId: 'CC1', configOptions: OPTIONS() };
+      if (method === 'session/resume') {
+        resumeCount += 1;
+        if (resumeCount === 1) return { sessionId: params.sessionId, configOptions: OPTIONS() };
+        return {
+          sessionId: params.sessionId,
+          configOptions: OPTIONS().map((o) => (o.id === 'model' ? { ...o, currentValue: 'fast' } : o)),
+        };
+      }
+      if (method === 'session/set_config_option') {
+        setCalls += 1;
+        if (params.configId === 'model' && resumeCount === 1) throw new Error('Invalid params');
+        return { configOptions: OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
+      }
+      return {};
+    };
+    const sCC = new Sessions({
+      agent: { name: 'codex-refresh-direct', type: 'codex', spec: { defaultCwd: 'C:/work/m', model: 'fast' }, child: {}, busy: false },
+      request: req,
+      init: async () => {},
+      enqueue: (fn) => fn(),
+      rulesMeta: () => ({}),
+      modelRetryDelaysMs: [0, 0],
+    });
+    await sCC.ensureReady();
+    sCC.forgetProcess();
+    resumeCount = 0;
+    setCalls = 0;
+    await sCC.ensureReady();
+    check(
+      'when refreshed session/resume already reports the expected model, no extra set_config_option is needed',
+      sCC.currentModel() === 'fast' && resumeCount === 2 && setCalls === 1,
+      `model=${sCC.currentModel()} resumes=${resumeCount} sets=${setCalls}`,
+    );
+  }
 }
 
 console.log(process.exitCode ? '\n=> ✗ SESSIONS BROKEN' : '\n=> ✓ SESSIONS OK');

@@ -169,8 +169,8 @@ export class AcpClient {
       ...l.env,
       ...(this.spec.env ?? {}),
       ...(this.spec.envFn?.() ?? {}),
-      // pi: its adapter's start directory, and the MCP servers it loads (it has no such parameter in a session request)
-      ...(driver.spawnEnv?.({ cwd: this.spec.defaultCwd, mcpServers: mcpServersOf(this.spec) }) ?? {}),
+      // driver-specific startup env (pi: adapter base cwd & MCP servers; codex: target model via CODEX_CONFIG)
+      ...(driver.spawnEnv?.({ cwd: this.spec.defaultCwd, mcpServers: mcpServersOf(this.spec), model: this.preferModel }) ?? {}),
       ...inj.env,
       // Identify this process as an agentd-managed executor so a globally mounted Harness Bus MCP server can enforce
       // delegation depth and cycle guards (hiding delegation tools completely when maxDepth === 1).
@@ -568,8 +568,8 @@ export class AcpClient {
     }
     await this.ensureReady(cwd);
     if (this.modelDirty) {
-      this.modelDirty = false;
       await this.sessions.applyPreferredModel();
+      this.modelDirty = false;
     }
     this.tracker.streamedText = '';
     this.tracker.lastKind = null;
@@ -595,8 +595,8 @@ export class AcpClient {
     await this._init();
     await this.sessions.attach(sessionId, cwd || this.cwd || this.spec.defaultCwd);
     if (this.modelDirty) {
-      this.modelDirty = false;
       await this.sessions.applyPreferredModel();
+      this.modelDirty = false;
     }
   }
 

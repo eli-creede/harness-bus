@@ -11,6 +11,22 @@ import { effortOf, isEffortOption } from '../effort.mjs';
 import { defaultModelFor } from '../registry.mjs';
 import { entry, noteSession, saveStore, saved, savedAll } from '../store.mjs';
 
+/** Backoff delays (ms) before retrying a failed or unconfirmed `model` switch (handles transient CLI model-catalog startup lag). */
+const DEFAULT_MODEL_RETRY_DELAYS_MS = [500, 1500, 3000];
+
+function resolveModelRetryDelays(override) {
+  if (Array.isArray(override)) return override.map((n) => Math.max(0, Number(n) || 0));
+  const raw = process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
+  if (raw !== undefined) {
+    if (!raw.trim()) return [];
+    return raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+  }
+  return DEFAULT_MODEL_RETRY_DELAYS_MS;
+}
+
 export class Sessions {
   /**
    * @param {{
@@ -19,14 +35,16 @@ export class Sessions {
    *   init: () => Promise<any>,                                                    // the process is up
    *   enqueue: <T>(fn: () => Promise<T>) => Promise<T>,                            // in line with the prompts
    *   rulesMeta: () => object,                                                     // `_meta` for session requests
+   *   modelRetryDelaysMs?: number[],                                               // optional retry backoff overrides (for tests)
    * }} deps
    */
-  constructor({ agent, request, init, enqueue, rulesMeta }) {
+  constructor({ agent, request, init, enqueue, rulesMeta, modelRetryDelaysMs }) {
     this.agent = agent;
     this.request = request;
     this.init = init;
     this.enqueue = enqueue;
     this.rulesMeta = rulesMeta;
+    this.modelRetryDelaysMs = resolveModelRetryDelays(modelRetryDelaysMs);
     this.mcpServers = () => acpMcpServers(agent.spec);
     const spec = agent.spec;
     /** The session it is on, or null before the first use and after the process went away. */
@@ -62,7 +80,10 @@ export class Sessions {
   /** Record the config options returned by session/new, resume or set_config_option. */
   captureConfig(result) {
     const opts = result?.configOptions;
-    if (Array.isArray(opts)) this.configOptions = opts;
+    if (Array.isArray(opts)) {
+      this.configOptions = opts;
+      if (this.sessionId) this.sessionConfig.set(this.sessionId, opts);
+    }
   }
 
   /** Current model id, if the agent exposes one. */
@@ -70,11 +91,102 @@ export class Sessions {
     return this.configOptions?.find((o) => o.id === 'model')?.currentValue ?? null;
   }
 
-  async reapplyStoredConfig() {
+  _modelSwitchError(want, detail) {
+    const actual = this.currentModel() ?? '(unknown)';
+    const err = new Error(
+      `[${this.agent.name}] failed to switch model to "${want}" (active model is "${actual}")${detail ? `: ${detail}` : ''}`,
+    );
+    err.code = 'MODEL_SWITCH_FAILED';
+    err.expectedModel = want;
+    err.actualModel = this.currentModel();
+    return err;
+  }
+
+  /**
+   * Re-issue `session/resume` on the current session so adapters that snapshot their model catalog per resume
+   * (such as codex-acp when an online model-list fetch timed out) re-fetch available models before retrying a switch.
+   */
+  async _refreshSession() {
+    if (!this.sessionId) return;
+    try {
+      const res = await this.request('session/resume', {
+        sessionId: this.sessionId,
+        cwd: this.cwd,
+        mcpServers: this.mcpServers(),
+        ...this.rulesMeta(),
+      });
+      this.models = res?.models ?? this.models;
+      this.captureConfig(res);
+    } catch (err) {
+      log(`[${this.agent.name}] could not refresh session ${this.sessionId} before model retry: ${err.message}`);
+    }
+  }
+
+  /**
+   * Switch the active session to `want` with bounded backoff retries, verifying the CLI actually activated `want`.
+   * On retries, refreshes the session first so stale model catalogs can reload. Never swallows failures: if the CLI
+   * keeps rejecting or remains on another model, throws `MODEL_SWITCH_FAILED`.
+   */
+  async _setModelWithRetry(want, { reason = 'apply', force = false, refreshOnRetry = true } = {}) {
+    if (!want || !this.sessionId) return false;
+    const opt = this.configOptions?.find((o) => o.id === 'model');
+    if (!force) {
+      if (!opt) return false; // CLI does not expose an ACP model option
+      if (opt.currentValue === want) return false;
+    }
+
+    const delays = this.modelRetryDelaysMs;
+    const totalAttempts = 1 + delays.length;
+    let lastErr = null;
+
+    for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+      if (attempt > 0) {
+        const waitMs = delays[attempt - 1];
+        log(
+          `[${this.agent.name}] retrying ${reason} model=${want} (${attempt + 1}/${totalAttempts}) after ${waitMs}ms: ` +
+            `${lastErr?.message ?? `active model is "${this.currentModel() ?? '(unknown)'}"`}`,
+        );
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        if (refreshOnRetry) {
+          await this._refreshSession();
+          const refreshedOpt = this.configOptions?.find((o) => o.id === 'model');
+          if (!force && refreshedOpt && refreshedOpt.currentValue === want) return true;
+        }
+      }
+      try {
+        const r = await this.request('session/set_config_option', {
+          sessionId: this.sessionId,
+          configId: 'model',
+          value: want,
+        });
+        this.captureConfig(r);
+        const afterOpt = this.configOptions?.find((o) => o.id === 'model');
+        if (!afterOpt || afterOpt.currentValue === want) return true;
+        lastErr = new Error(`CLI kept active model "${afterOpt.currentValue ?? '(unknown)'}" instead of "${want}"`);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    const fatal = this._modelSwitchError(want, lastErr?.message);
+    log(fatal.message);
+    throw fatal;
+  }
+
+  async reapplyStoredConfig({ skipModel = false } = {}) {
     const stored = saved(this.agent.name, this.sessionId)?.config;
     if (!stored) return [];
     const applied = [];
     for (const [configId, value] of Object.entries(stored)) {
+      if (configId === 'model') {
+        if (skipModel) continue;
+        const changed = await this._setModelWithRetry(value, { reason: 're-apply' });
+        if (changed) {
+          applied.push({ configId, value });
+          log(`[${this.agent.name}] re-applied model=${value}`);
+        }
+        continue;
+      }
       const opt = this.configOptions?.find((o) => o.id === configId);
       if (!opt || opt.currentValue === value) continue;
       try {
@@ -104,27 +216,22 @@ export class Sessions {
     }
   }
 
-  /** Give a session the instance's model unless it already has a choice of its own. */
+  /** Enforce the session's remembered model, or apply the instance's preferred model if the session has none yet. */
   async applyPreferredModel() {
-    const want = this.preferModel;
+    if (!this.sessionId) return;
+    const storedModel = saved(this.agent.name, this.sessionId)?.config?.model ?? null;
+    const want = storedModel || this.preferModel;
     const opt = this.configOptions?.find((o) => o.id === 'model');
-    if (!want || !opt || opt.currentValue === want || !this.sessionId) return;
-    if (saved(this.agent.name, this.sessionId)?.config?.model) return;
-    try {
-      const r = await this.request('session/set_config_option', {
-        sessionId: this.sessionId,
-        configId: 'model',
-        value: want,
-      });
-      this.captureConfig(r);
+    if (!want || !opt || opt.currentValue === want) return;
+    const changed = await this._setModelWithRetry(want, { reason: storedModel ? 're-apply' : 'apply' });
+    if (!changed) return;
+    if (!storedModel) {
       const meta = entry(this.agent.name, this.sessionId);
       meta.config = { ...(meta.config ?? {}), model: want };
       if (!meta.cwd) meta.cwd = this.cwd;
       saveStore(this.agent.name);
-      log(`[${this.agent.name}] applied instance model ${want}`);
-    } catch (err) {
-      log(`[${this.agent.name}] could not apply instance model ${want}: ${err.message}`);
     }
+    log(`[${this.agent.name}] applied ${storedModel ? 'session' : 'instance'} model ${want}`);
   }
 
   /** Give a session the instance's reasoning level, unless it has a choice of its own or the CLI has no such level. */
@@ -175,17 +282,21 @@ export class Sessions {
   }
 
   /** Init + ensure an active session for `cwd`. */
-  async ensureReady(cwd) {
+  async ensureReady(cwd, { skipModel = false } = {}) {
     await this.init();
     const wantCwd = cwd || this.agent.spec.defaultCwd || this.cwd;
-    if (this.sessionId && wantCwd === this.cwd) return this.sessionId;
+    if (this.sessionId && wantCwd === this.cwd) {
+      if (!skipModel) await this.applyPreferredModel();
+      return this.sessionId;
+    }
 
     // First use after a (re)start: go back to the chosen / last active session.
     if (!this.sessionId && this.preferSession) {
       try {
-        await this.attach(this.preferSession, wantCwd);
+        await this.attach(this.preferSession, wantCwd, { skipModel });
         return this.sessionId;
       } catch (err) {
+        if (err?.code === 'MODEL_SWITCH_FAILED') throw err;
         log(`[${this.agent.name}] could not resume ${this.preferSession}: ${err.message}; starting a new session`);
         this.preferSession = null;
       }
@@ -199,34 +310,34 @@ export class Sessions {
     this.cwd = wantCwd;
     if (this.sessionId) this.live.add(this.sessionId);
     this.captureConfig(sess);
-    this.sessionConfig.set(this.sessionId, this.configOptions);
     noteSession(this.agent.name, this.sessionId, { cwd: wantCwd, updatedAt: new Date().toISOString() });
     log(`[${this.agent.name}] new session ${this.sessionId} in ${Date.now() - t0}ms`);
-    await this.applyPreferredModel();
+    if (!skipModel) await this.applyPreferredModel();
     await this.applyPreferredEffort();
     this.noteActive();
     return this.sessionId;
   }
 
-  async attach(sessionId, cwd) {
-    const res = await this.attachRaw(sessionId, cwd);
-    await this.applyPreferredModel();
+  async attach(sessionId, cwd, { skipModel = false } = {}) {
+    const res = await this.attachRaw(sessionId, cwd, { skipModel });
+    if (!skipModel) await this.applyPreferredModel();
     await this.applyPreferredEffort();
     this.noteActive();
     return res;
   }
 
-  async attachRaw(sessionId, cwd) {
+  async attachRaw(sessionId, cwd, { skipModel = false } = {}) {
     const wantCwd = cwd || saved(this.agent.name, sessionId)?.cwd || this.cwd;
 
     if (this.live.has(sessionId)) {
       this.sessionId = sessionId;
       this.cwd = wantCwd;
       if (this.sessionConfig.has(sessionId)) this.configOptions = this.sessionConfig.get(sessionId);
-      const reApplied = await this.reapplyStoredConfig();
+      const reApplied = await this.reapplyStoredConfig({ skipModel });
       return { sessionId, cwd: wantCwd, resumed: false, live: true, reApplied };
     }
 
+    let resumed = true;
     try {
       // A CLI starts a session's MCP servers only if this very request names them, resume included.
       const res = await this.request('session/resume', { sessionId, cwd: wantCwd, mcpServers: this.mcpServers(), ...this.rulesMeta() });
@@ -235,36 +346,38 @@ export class Sessions {
       this.models = res?.models ?? this.models;
       this.live.add(this.sessionId);
       this.captureConfig(res);
-      this.sessionConfig.set(this.sessionId, this.configOptions);
       noteSession(this.agent.name, this.sessionId, { cwd: wantCwd, updatedAt: new Date().toISOString() });
-      const reApplied = await this.reapplyStoredConfig();
-      return { sessionId: this.sessionId, cwd: wantCwd, resumed: true, live: true, reApplied };
     } catch (err) {
       // Some agents report an already-active session instead of resuming it.
-      if (/already active/i.test(err.message)) {
-        this.sessionId = sessionId;
-        this.cwd = wantCwd;
-        this.live.add(sessionId);
-        const reApplied = await this.reapplyStoredConfig();
-        return { sessionId, cwd: wantCwd, resumed: false, live: true, reApplied };
-      }
-      throw err;
+      if (!/already active/i.test(err.message)) throw err;
+      resumed = false;
+      this.sessionId = sessionId;
+      this.cwd = wantCwd;
+      this.live.add(sessionId);
+      if (this.sessionConfig.has(sessionId)) this.configOptions = this.sessionConfig.get(sessionId);
     }
+    const reApplied = await this.reapplyStoredConfig({ skipModel });
+    return { sessionId: this.sessionId, cwd: wantCwd, resumed, live: true, reApplied };
   }
 
   /** Set a config option (model, effort, permission) for a session and remember it. */
   async setConfigOption(configId, value, sessionId) {
     return this.enqueue(async () => {
       await this.init();
-      if (sessionId && sessionId !== this.sessionId) await this.attach(sessionId);
-      else if (!this.sessionId) await this.ensureReady();
+      const skipModel = configId === 'model';
+      if (sessionId && sessionId !== this.sessionId) await this.attach(sessionId, undefined, { skipModel });
+      else if (!this.sessionId) await this.ensureReady(undefined, { skipModel });
 
-      const r = await this.request('session/set_config_option', {
-        sessionId: this.sessionId,
-        configId,
-        value,
-      });
-      this.captureConfig(r);
+      if (configId === 'model') {
+        await this._setModelWithRetry(value, { reason: 'set', force: true });
+      } else {
+        const r = await this.request('session/set_config_option', {
+          sessionId: this.sessionId,
+          configId,
+          value,
+        });
+        this.captureConfig(r);
+      }
 
       const meta = entry(this.agent.name, this.sessionId);
       meta.config = { ...(meta.config ?? {}), [configId]: value };
