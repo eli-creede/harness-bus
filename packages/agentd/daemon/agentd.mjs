@@ -1,5 +1,4 @@
-import { join } from 'node:path';
-import { CONFIG, DATA_DIR } from '../core/base/index.mjs';
+import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL } from '../core/base/index.mjs';
 import { pool, seedContexts } from '../core/pool/index.mjs';
 import * as projects from '../core/projects/index.mjs';
 import { pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
@@ -12,11 +11,7 @@ import { buildOps } from './ops/index.mjs';
 import { interruptReports, resumeReports } from './reports.mjs';
 import { startServer } from './server.mjs';
 
-const PIPE_NAME = process.env.AGENTD_PIPE || '\\\\.\\pipe\\pi-agentd';
-const PORT = process.env.AGENTD_PORT ? Number(process.env.AGENTD_PORT) : null;
-const ENDPOINT_FILE = join(DATA_DIR, 'agentd.endpoint.json');
 const IDLE_MS = Number(process.env.AGENTD_IDLE_MIN || 30) * 60_000;
-const PROTOCOL = 3;
 const IDLE_INSTANCE_MS = Number(process.env.AGENTD_INSTANCE_IDLE_MIN || CONFIG?.limits?.idleMinutes || 15) * 60_000;
 
 const log = (...a) => process.stderr.write(`[agentd] ${a.join(' ')}\n`);

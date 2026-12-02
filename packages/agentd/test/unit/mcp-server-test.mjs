@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
-import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../../mcp/install.mjs';
+import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../../mcp/index.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const tmp = mkdtempSync(join(tmpdir(), 'agentd-mcp-srv-'));

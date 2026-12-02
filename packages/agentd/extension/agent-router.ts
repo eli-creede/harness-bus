@@ -1,12 +1,25 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerCommands } from "./router/commands.ts";
-import { PROJECT, closeDaemon } from "./router/daemon.ts";
-import { registerRoster } from "./router/roster.ts";
-import { runTool } from "./router/tools/run.ts";
-import { proposeHandoffTool } from "./router/tools/handoff.ts";
-import { cancelTool, jumpTool, queueTool } from "./router/tools/queue.ts";
-import { catalogTool, createInstanceTool, instancesTool } from "./router/tools/instances.ts";
-import { deleteSessionTool, modelsTool, newSessionTool, renameSessionTool, sessionsTool, setModelTool, statusTool, useSessionTool } from "./router/tools/sessions.ts";
+import { registerCommands } from "./commands.ts";
+import { PROJECT, closeDaemon } from "./daemon.ts";
+import { registerRoster } from "./roster.ts";
+import {
+	cancelTool,
+	catalogTool,
+	createInstanceTool,
+	deleteSessionTool,
+	instancesTool,
+	jumpTool,
+	modelsTool,
+	newSessionTool,
+	proposeHandoffTool,
+	queueTool,
+	renameSessionTool,
+	runTool,
+	sessionsTool,
+	setModelTool,
+	statusTool,
+	useSessionTool,
+} from "./tools/index.ts";
 
 export default function agentRouter(pi: ExtensionAPI) {
 	if (!PROJECT) return;

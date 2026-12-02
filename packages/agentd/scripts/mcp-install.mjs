@@ -1,4 +1,4 @@
-import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../mcp/install.mjs';
+import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../mcp/index.mjs';
 
 const argv = process.argv.slice(2);
 let action = 'install';

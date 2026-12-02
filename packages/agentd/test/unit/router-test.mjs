@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const ext = (f) => pathToFileURL(join(ROOT, 'extension', 'router', f)).href;
+const ext = (f) => pathToFileURL(join(ROOT, 'extension', f)).href;
 process.env.AGENTD_PROJECT = 'demo';
 const { check } = await import('../lib/scheduler.mjs');
 const { failureMessage, taskTag } = await import(ext('failure.ts'));

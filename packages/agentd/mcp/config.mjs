@@ -1,6 +1,8 @@
+import { PROJECT_SEP } from '../client/index.mjs';
+
 export const SERVER_INFO = { name: 'harness-bus', version: '1.1.0' };
 export const DEFAULT_PROTOCOL = '2024-11-05';
-export const SEP = '~';
+export const SEP = PROJECT_SEP;
 
 export function parseCliArgs(argv, env = process.env) {
   let defaultProject = env.AGENTD_PROJECT || null;

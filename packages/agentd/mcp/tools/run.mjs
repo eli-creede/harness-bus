@@ -88,17 +88,32 @@ export const runTools = [
       const stallWarnMs = args.stallWarn === '0' || args.stallWarn === 0 ? 0 : parseDuration(args.stallWarn, 120_000);
 
       let targets = [];
+      const lockScope = cfg.lockProject ? { project: cfg.defaultProject } : {};
+      const tailTarget = async (t) => {
+        const snap = await c.call('tail', { ...(t.agentKey ? { agent: t.agentKey } : {}), jobId: t.jobId, ...lockScope }).catch(() => null);
+        if (snap?.agent && !t.agentKey) {
+          t.agentKey = snap.agent;
+          t.shortId = snap.agent.split(SEP)[1] ?? snap.agent;
+        }
+        return snap;
+      };
+
       if (Array.isArray(args.jobIds) && args.jobIds.length > 0) {
+        let cachedInstances = null;
         for (const rawId of args.jobIds) {
           const jid = String(rawId ?? '').trim();
           if (!jid) continue;
-          const dashIdx = jid.lastIndexOf('-', jid.lastIndexOf('-') - 1);
-          const agentKey = dashIdx > 0 ? jid.slice(0, dashIdx) : null;
-          if (!agentKey) throw new Error(`invalid jobId "${jid}"`);
-          if (cfg.lockProject && !agentKey.startsWith(`${cfg.defaultProject}${SEP}`)) {
+          const snap = await c.call('tail', { jobId: jid, ...lockScope });
+          let agentKey = snap?.agent ?? null;
+          if (!agentKey) {
+            cachedInstances ??= (await c.call('instances', lockScope)).instances ?? [];
+            const queuedOwner = cachedInstances.find((inst) => (inst.waitingJobs ?? []).some((w) => w.jobId === jid));
+            if (queuedOwner) agentKey = queuedOwner.key ?? queuedOwner.id;
+          }
+          if (agentKey && cfg.lockProject && !agentKey.startsWith(`${cfg.defaultProject}${SEP}`)) {
             throw new Error(`jobId "${jid}" is outside locked project "${cfg.defaultProject}"`);
           }
-          targets.push({ jobId: jid, agentKey, shortId: agentKey.split(SEP)[1] ?? agentKey });
+          targets.push({ jobId: jid, agentKey, shortId: agentKey ? (agentKey.split(SEP)[1] ?? agentKey) : jid });
         }
       } else {
         const project = await resolveProject(args.project, cfg);
@@ -121,7 +136,7 @@ export const runTools = [
         const lines = [];
         for (const t of targets) {
           if (t.jobId === excludeJobId) continue;
-          const snap = await c.call('tail', { agent: t.agentKey, jobId: t.jobId }).catch(() => null);
+          const snap = await tailTarget(t);
           if (!snap) {
             lines.push(`- ${t.shortId} [${t.jobId}]: queued / not started yet`);
           } else if (snap.running) {
@@ -150,7 +165,7 @@ export const runTools = [
 
       try {
         for (const t of targets) {
-          const snap = await c.call('tail', { agent: t.agentKey, jobId: t.jobId }).catch(() => null);
+          const snap = await tailTarget(t);
           if (snap && !snap.running) return await renderFinished(t, snap);
         }
 
@@ -164,7 +179,7 @@ export const runTools = [
           }
           if (doneEv) {
             const hit = targets.find((t) => t.jobId === doneEv.jobId) ?? targets[0];
-            const snap = await c.call('tail', { agent: hit.agentKey, jobId: hit.jobId }).catch(() => null);
+            const snap = await tailTarget(hit);
             if (snap) return await renderFinished(hit, snap);
             const rest = await summarizeRemaining(hit.jobId);
             return okText(
@@ -172,7 +187,7 @@ export const runTools = [
             );
           }
           for (const t of targets) {
-            const snap = await c.call('tail', { agent: t.agentKey, jobId: t.jobId }).catch(() => null);
+            const snap = await tailTarget(t);
             if (!snap) continue;
             if (!snap.running) return await renderFinished(t, snap);
             if (stallWarnMs > 0 && snap.idleMs >= stallWarnMs) {

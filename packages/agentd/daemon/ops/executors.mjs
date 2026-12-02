@@ -3,7 +3,7 @@ import { getAgent, listInstances, pool } from '../../core/pool/index.mjs';
 import { formatRoster, rosterBlock } from '../../core/prompts/index.mjs';
 import { fitReply, readTranscript, withInterrupted } from '../../core/records/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
-import { resetSessionHealth, wireAgent } from '../dispatchers.mjs';
+import { resetSessionHealth } from '../dispatchers.mjs';
 import { allocEvent, publish } from '../events.mjs';
 import { viewRows } from '../guard.mjs';
 
@@ -11,11 +11,12 @@ const inUse = (a) => a.inUse;
 
 function tailWithReply(a, jobId) {
   const snap = a.tail(jobId);
-  if (!snap || snap.running || snap.reply) return snap;
+  if (!snap) return null;
+  if (snap.running || snap.reply) return { ...snap, agent: a.name };
   const reply = fitReply(snap.jobId, snap.text ?? '');
   const rec = a.jobs.get(snap.jobId);
   if (rec) rec.reply = reply;
-  return { ...snap, reply };
+  return { ...snap, agent: a.name, reply };
 }
 
 export function executorOps(ctx) {
@@ -48,38 +49,6 @@ export function executorOps(ctx) {
         roster: rosterBlock(rows),
         rosterLines: formatRoster(rows),
         types: Object.keys(AGENTS),
-      };
-    },
-
-    'instance.create': ({ id, type, cwd, dir, role, model, effort, template, provider, project }) => {
-      if (!project) throw new Error('a project is required: executors belong to a project (project.addInstance)');
-      const normalizedProvider =
-        typeof provider === 'string' && provider.trim()
-          ? { id: provider.trim(), model: model ?? '' }
-          : provider && typeof provider === 'object'
-            ? provider
-            : undefined;
-      const r = projects.addInstance(project, {
-        id,
-        type,
-        dir: dir ?? cwd ?? '.',
-        role,
-        model: normalizedProvider ? undefined : model,
-        effort,
-        template,
-        provider: normalizedProvider,
-      });
-      wireAgent(pool.get(r.key));
-      return {
-        id: r.id,
-        type: r.type,
-        cwd: r.cwd,
-        key: r.key,
-        role: r.role,
-        model: r.model ?? null,
-        effort: r.effort ?? null,
-        template: r.template ?? null,
-        provider: r.provider ?? null,
       };
     },
 
@@ -137,9 +106,16 @@ export function executorOps(ctx) {
       return a.setConfigOption(configId || 'model', value, sessionId);
     },
 
-    tail: ({ agent, jobId }) => tailWithReply(getAgent(agent), jobId),
-
-    wait: ({ agent, jobId }) => tailWithReply(getAgent(agent), jobId),
+    tail: ({ agent, jobId, project }) => {
+      if (agent) return tailWithReply(getAgent(agent), jobId);
+      if (!jobId) throw new Error('agent or jobId is required');
+      const owner = [...pool.values()].find(
+        (a) => a.run?.jobId === jobId || a.jobs.has(jobId) || a.waitingJobs().some((w) => w.jobId === jobId),
+      );
+      if (!owner) return null;
+      if (project && owner.project !== project) throw new Error(`job "${jobId}" is outside project "${project}"`);
+      return tailWithReply(owner, jobId);
+    },
 
     cancel: ({ agent, jobId }) => getAgent(agent).cancel(jobId),
 

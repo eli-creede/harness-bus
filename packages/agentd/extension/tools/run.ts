@@ -1,9 +1,10 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
+import { waitForJob } from "../../client/index.mjs";
 import { daemon } from "../daemon.ts";
+import { failureMessage, taskTag } from "../failure.ts";
 import { attentionLines, fullMetrics, metricsLine, parseDuration } from "../format.ts";
 import { agentParam } from "../params.ts";
-import { failureMessage, taskTag } from "../failure.ts";
 
 export const runTool = defineTool({
 	name: "agent_run",
@@ -56,81 +57,52 @@ export const runTool = defineTool({
 			subscribe: true,
 		});
 		const tag = taskTag(started);
-		const failure = (message: string, source?: string) => new Error(failureMessage(message, source, tag));
-
-		const off = c.on("progress", (ev: any) => {
-			if (ev.jobId !== started.jobId) return;
-			onUpdate?.({
-				content: [
-					{
-						type: "text",
-						text:
-							`${agent}: ${ev.chars} chars` +
-							(ev.thinkingChars ? ` (+${ev.thinkingChars} thinking)` : "") +
-							` · ${(ev.elapsedMs / 1000).toFixed(1)}s`,
-					},
-				],
-				details: { streaming: true, ...ev },
-			});
+		const result = await waitForJob({
+			client: c,
+			agentKey: agent,
+			jobId: started.jobId,
+			signal,
+			onProgress: (ev: any) => {
+				onUpdate?.({
+					content: [
+						{
+							type: "text",
+							text:
+								`${agent}: ${ev.chars} chars` +
+								(ev.thinkingChars ? ` (+${ev.thinkingChars} thinking)` : "") +
+								` · ${(ev.elapsedMs / 1000).toFixed(1)}s`,
+						},
+					],
+					details: { streaming: true, ...ev },
+				});
+			},
+			errorTag: tag,
+			ceilingLabel: "agent_run",
+			abortMessage: `stopped: ${agent} was asked to cancel this task`,
+			formatError: (message: string, metrics?: any) => new Error(failureMessage(message, metrics?.failureSource, tag)),
 		});
 
-		const onAbort = () => {
-			c.call("cancel", { agent, jobId: started.jobId }).catch(() => {});
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-
-		try {
-			let result: any;
-			// Wait for the job.done event, but look at the job itself every 15 s: an event lost on the way
-			// must not leave the dispatcher waiting for a run that finished long ago.
-			const deadline = Date.now() + 3 * 60 * 60_000;
-			while (!result) {
-				let ev: any = null;
-				if (signal?.aborted) throw new Error(`stopped: ${agent} was asked to cancel this task`);
-				try {
-					ev = await Promise.race([
-						c.waitFor("job.done", (e: any) => e.jobId === started.jobId, 15_000),
-						new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true })),
-					]);
-				} catch {
-					if (signal?.aborted) throw new Error(`stopped: ${agent} was asked to cancel this task`);
-					const snap = await c.call("tail", { agent, jobId: started.jobId }).catch(() => null);
-					if (snap && !snap.running) {
-						if (snap.metrics?.error) throw failure(snap.metrics.error, snap.metrics.failureSource);
-						result = { text: snap.text, reply: snap.reply, sessionId: snap.sessionId, stopReason: "end_turn", metrics: snap.metrics };
-					} else if (Date.now() > deadline) throw failure("agent_run is still waiting after 3 hours", "agentd");
-					continue;
-				}
-				if (ev.error) throw failure(ev.error, ev.metrics?.failureSource);
-				result = ev.result;
-			}
-
-			const m = result.metrics;
-			const reply = result.reply ?? { text: String(result.text ?? ""), file: null, omitted: 0 };
-			return {
-				content: [
-					{
-						type: "text",
-						text: `${reply.text || "(no text output)"}\n\n---\n${fullMetrics(m)}\n${tag}`,
-					},
-				],
-				details: {
-					agent,
-					taskId: started.taskId,
-					attempt: started.attempt,
-					maxAttempts: started.maxAttempts,
-					sessionId: result.sessionId,
-					stopReason: result.stopReason,
-					replyFile: reply.file,
-					replyOmitted: reply.omitted,
-					...m,
+		const m = result.metrics;
+		const reply = result.reply ?? { text: String(result.text ?? ""), file: null, omitted: 0 };
+		return {
+			content: [
+				{
+					type: "text",
+					text: `${reply.text || "(no text output)"}\n\n---\n${fullMetrics(m)}\n${tag}`,
 				},
-			};
-		} finally {
-			off();
-			signal?.removeEventListener("abort", onAbort);
-			await c.call("unsubscribe", { jobId: started.jobId }).catch(() => {});
-		}
+			],
+			details: {
+				agent,
+				taskId: started.taskId,
+				attempt: started.attempt,
+				maxAttempts: started.maxAttempts,
+				sessionId: result.sessionId,
+				stopReason: result.stopReason,
+				replyFile: reply.file,
+				replyOmitted: reply.omitted,
+				...m,
+			},
+		};
 	},
 
 	renderCall(args, theme) {

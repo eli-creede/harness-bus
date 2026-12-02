@@ -47,16 +47,27 @@ const DEPS = {
   'core/dispatcher': ['core/base', 'core/pi', 'core/prompts', 'core/env', 'core/providers', 'core/pool'],
   'core/projects': ['core/base', 'core/prompts', 'core/records', 'core/env', 'core/providers', 'core/pool'],
 };
-const GROUPS = [...Object.keys(DEPS), 'core/pool/support', 'core/pool/acp', 'pi-adapter'];
+const GROUPS = [
+  ...Object.keys(DEPS),
+  'core/pool/support',
+  'core/pool/acp',
+  'pi-adapter',
+  'client',
+  'mcp',
+  'mcp/tools',
+  'extension',
+  'extension/tools',
+];
+const EXTRA_ENTRIES = new Set(['mcp/server.mjs', 'extension/agent-router.ts']);
 const DRIVERS_ALLOWED = ['core/env/', 'core/providers/', 'core/pool/'];
 const DAEMON_FS_ALLOWED = new Set(['daemon/server.mjs', 'daemon/lifecycle.mjs']);
 
 const groupOf = (f) => [...GROUPS].sort((a, b) => b.length - a.length).find((g) => f.startsWith(`${g}/`)) ?? null;
 const topGroupOf = (f) => Object.keys(DEPS).find((g) => f.startsWith(`${g}/`)) ?? null;
-const entryOf = (g) => `${g}/index.mjs`;
+const entryOf = (g) => (g.startsWith('extension') ? `${g}/index.ts` : `${g}/index.mjs`);
 
 const missing = GROUPS.map(entryOf).filter((f) => !graph.has(f));
-check('every group has its index.mjs', missing.length === 0, missing.join(', '));
+check('every group has its index barrel', missing.length === 0, missing.join(', '));
 const loose = [...graph.keys()].filter((f) => /^core\/[^/]+\.mjs$/.test(f));
 check('nothing sits loose at the top of core/', loose.length === 0, loose.join(', '));
 
@@ -66,9 +77,9 @@ const violations = (rule, test) => {
   return check(rule, bad.length === 0, bad.join('; '));
 };
 
-violations('outside a group, only its index.mjs is imported', (from, to) => {
+violations('outside a group, only its barrel index is imported', (from, to) => {
   const g = groupOf(to);
-  return Boolean(g && !from.startsWith(`${g}/`) && to !== entryOf(g));
+  return Boolean(g && !from.startsWith(`${g}/`) && to !== entryOf(g) && !EXTRA_ENTRIES.has(to));
 });
 
 violations('a group only reaches the groups listed for it', (from, to) => {
@@ -91,6 +102,15 @@ violations('core/pool/acp does not reach top-level pool', (from, to) =>
 violations('pi-adapter only reaches core/pi', (from, to) =>
   from.startsWith('pi-adapter/') && !to.startsWith('pi-adapter/') && to !== 'core/pi/index.mjs',
 );
+violations('client only reaches core/base outside itself', (from, to) =>
+  from.startsWith('client/') && !to.startsWith('client/') && to !== 'core/base/index.mjs',
+);
+violations('mcp only reaches client/index.mjs outside itself', (from, to) =>
+  from.startsWith('mcp/') && !to.startsWith('mcp/') && to !== 'client/index.mjs',
+);
+violations('extension only reaches client/index.mjs outside itself', (from, to) =>
+  from.startsWith('extension/') && !to.startsWith('extension/') && to !== 'client/index.mjs',
+);
 
 violations('core imports nothing from the daemon, the client, the extension or the adapter', (from, to) => from.startsWith('core/') && !to.startsWith('core/'));
 violations('mcp and extension import nothing from core', (from, to) => (from.startsWith('mcp/') || from.startsWith('extension/')) && to.startsWith('core/'));
@@ -112,7 +132,7 @@ for (const g of GROUPS) {
   for (const s of statements) if (!/^export\s+(\*|\{[^}]*\})\s+from\s+['"]\.\/[^'"]+['"]$/.test(s)) entryProblems.push(`${file}: ${s.slice(0, 60)}`);
   for (const to of graph.get(file)) if (!to.startsWith(`${g}/`)) entryProblems.push(`${file} -> ${to}`);
 }
-check('an index.mjs only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
+check('an index barrel only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
 
 const usesDrivers = files.filter((f) => packagesOf(f).includes('@harness-bus/drivers')).map(rel);
 check(

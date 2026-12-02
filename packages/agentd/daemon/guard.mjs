@@ -2,7 +2,7 @@ import * as projects from '../core/projects/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
 
 export const AGENT_ARG_OPS = new Set([
-  'start', 'status', 'sessions', 'use', 'new', 'rename', 'deleteSession', 'models', 'setModel', 'run', 'tail', 'wait', 'cancel', 'queue', 'queue.clear', 'promote', 'transcript', 'instance.probe',
+  'start', 'status', 'sessions', 'use', 'new', 'rename', 'deleteSession', 'models', 'setModel', 'run', 'tail', 'cancel', 'queue', 'queue.clear', 'promote', 'transcript', 'instance.probe',
 ]);
 
 // Fail-closed allowlist for `caller: "dispatcher"`: any newly added daemon op is denied unless explicitly allowed here.
@@ -23,7 +23,6 @@ export const DISPATCHER_ALLOWED = new Set([
   'setModel',
   'run',
   'tail',
-  'wait',
   'cancel',
   'queue',
   'promote',
@@ -60,7 +59,10 @@ export function scopeArgs(op, args) {
     throw new Error(msg);
   }
   const agent = args.agent;
-  if (!agent) throw new Error('agent is required inside a project');
+  if (!agent) {
+    if (op === 'tail' && args.jobId) return args;
+    throw new Error('agent is required inside a project');
+  }
   if (String(agent).includes(projects.SEP)) {
     const msg = `agent "${agent}" is outside project "${project}"`;
     appendAudit({ actor: args?.caller ?? 'user', project, op, target: String(agent), status: 'denied', detail: msg });

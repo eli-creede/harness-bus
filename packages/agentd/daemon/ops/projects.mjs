@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { MAX_PROCESSES, aliveCount, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
 import { projectPath } from '../../core/base/index.mjs';
 import { savedContext } from '../../core/dispatcher/index.mjs';
@@ -40,6 +39,64 @@ async function reloadIdleProjectAgents(project) {
   for (const a of projects.instancesOf(project)) {
     if (a.child && !a.busy && !(a.inflight > 0)) await a.shutdown().catch(() => {});
   }
+}
+
+function normalizeProviderArg(provider, model) {
+  if (typeof provider === 'string' && provider.trim()) {
+    return { provider: { id: provider.trim(), model: model ?? '' }, model: undefined };
+  }
+  if (provider && typeof provider === 'object') {
+    return { provider, model: undefined };
+  }
+  return { provider: undefined, model };
+}
+
+async function createProjectInstance({
+  project,
+  id,
+  type,
+  dir,
+  cwd,
+  role,
+  model,
+  effort,
+  sessionId,
+  compactAt,
+  template,
+  mcpServers,
+  provider,
+  spec,
+}) {
+  if (!project) throw new Error('a project is required: executors belong to a project (project.addInstance)');
+  const norm = normalizeProviderArg(provider, model);
+  const picked = specs.roleOf(spec !== undefined ? spec : template ? getTemplate(template)?.spec : null);
+  let r = projects.addInstance(project, {
+    id,
+    type,
+    dir: dir ?? cwd ?? '.',
+    role,
+    model: norm.model,
+    effort,
+    sessionId,
+    compactAt,
+    template,
+    mcpServers,
+    provider: norm.provider,
+  });
+  if (picked) {
+    let issued = null;
+    try {
+      issued = await specs.issueExecutorKey({ project, projectName: projects.projectName(project), executor: id, role: picked });
+      r = { ...r, ...(await projects.updateInstance(project, id, { spec: issued })) };
+      await refreshDispatcher(project);
+    } catch (err) {
+      if (issued) await specs.revokeKey(issued.keyId).catch(() => {});
+      await projects.removeInstance(project, id, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+  wireAgent(pool.get(r.key));
+  return r;
 }
 
 export function projectOps(ctx) {
@@ -98,24 +155,10 @@ export function projectOps(ctx) {
       return res;
     },
 
-    'project.addInstance': async ({ project, id, type, dir, role, model, effort, sessionId, compactAt, template, mcpServers, provider, spec }) => {
-      const picked = specs.roleOf(spec !== undefined ? spec : template ? getTemplate(template)?.spec : null);
-      let r = projects.addInstance(project, { id, type, dir, role, model, effort, sessionId, compactAt, template, mcpServers, provider });
-      if (picked) {
-        let issued = null;
-        try {
-          issued = await specs.issueExecutorKey({ project, projectName: projects.projectName(project), executor: id, role: picked });
-          r = await projects.updateInstance(project, id, { spec: issued });
-          await refreshDispatcher(project);
-        } catch (err) {
-          if (issued) await specs.revokeKey(issued.keyId).catch(() => {});
-          await projects.removeInstance(project, id, { force: true }).catch(() => {});
-          throw err;
-        }
-      }
-      wireAgent(pool.get(r.key));
-      return r;
-    },
+    'project.addInstance': (args) => createProjectInstance(args),
+
+    'instance.create': ({ project, id, type, cwd, dir, role, model, effort, template, provider }) =>
+      createProjectInstance({ project, id, type, cwd, dir, role, model, effort, template, provider }),
 
     'project.effort': ({ type, model, refresh, provider }) => probeEffort(type, model, { refresh: refresh === true, provider: provider ?? null }),
 

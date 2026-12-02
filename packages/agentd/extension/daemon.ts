@@ -1,4 +1,4 @@
-import { connect } from "../../client/index.mjs";
+import { connect, createConnector } from "../client/index.mjs";
 
 export type Daemon = Awaited<ReturnType<typeof connect>>;
 
@@ -18,27 +18,14 @@ export function scoped(c: Daemon): Daemon {
 	}) as Daemon;
 }
 
-let daemonPromise: Promise<Daemon> | null = null;
+const connector = createConnector({ wrap: scoped });
 
-export async function daemon(): Promise<Daemon> {
-	if (!daemonPromise) {
-		daemonPromise = connect().then(scoped).catch((err) => {
-			daemonPromise = null;
-			throw err;
-		});
-	}
-	return daemonPromise;
+export function daemon(): Promise<Daemon> {
+	return connector.get();
 }
 
-export async function closeDaemon(): Promise<void> {
-	const p = daemonPromise;
-	daemonPromise = null;
-	if (!p) return;
-	try {
-		const c = await p;
-		c.close();
-	} catch {
-	}
+export function closeDaemon(): Promise<void> {
+	return connector.close();
 }
 
 export async function agentNames(c: Daemon): Promise<string[]> {
