@@ -19,8 +19,15 @@ import {
   saveProject,
 } from './store.mjs';
 
-for (const p of loadProjectsFromDisk()) {
-  for (const inst of p.instances) registerInstance(p, inst);
+let initialized = false;
+
+export function initProjects() {
+  if (initialized) return allProjects();
+  initialized = true;
+  for (const p of loadProjectsFromDisk()) {
+    for (const inst of p.instances) registerInstance(p, inst);
+  }
+  return allProjects();
 }
 
 export function listDirs(projectId) {

@@ -1,5 +1,22 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const realPath = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+export function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  const a = realPath(process.argv[1]);
+  const b = realPath(fileURLToPath(metaUrl));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 function readPosixProcesses() {
   if (existsSync('/proc')) {

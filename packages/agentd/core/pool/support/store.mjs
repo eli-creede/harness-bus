@@ -42,6 +42,13 @@ function writeProject(project) {
   }
 }
 
+let exitHooked = false;
+function ensureExitHook() {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', flushStore);
+}
+
 export function flushStore() {
   clearTimeout(timer);
   timer = null;
@@ -50,12 +57,13 @@ export function flushStore() {
     writeProject(project);
   }
 }
-process.on('exit', flushStore);
 
 export function saveStore(name = null) {
   if (name && ephemeralAgents.has(name)) return;
   for (const project of name ? [projectIdOf(name)] : [...stores.keys()]) dirty.add(project);
-  if (timer || !dirty.size) return;
+  if (!dirty.size) return;
+  ensureExitHook();
+  if (timer) return;
   timer = setTimeout(flushStore, SAVE_DELAY_MS);
   timer.unref?.();
 }

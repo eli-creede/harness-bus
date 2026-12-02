@@ -27,7 +27,15 @@ function write(file, text) {
   }
 }
 
+let exitHooked = false;
+function ensureExitHook() {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', () => flushLogs());
+}
+
 export function appendLog(file, text) {
+  ensureExitHook();
   pending.set(file, (pending.get(file) ?? '') + text);
   if (timer) return;
   timer = setTimeout(() => {
@@ -36,5 +44,3 @@ export function appendLog(file, text) {
   }, FLUSH_MS);
   timer.unref?.();
 }
-
-process.on('exit', () => flushLogs());

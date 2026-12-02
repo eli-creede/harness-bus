@@ -149,5 +149,32 @@ function driverSources() {
 }
 check('the drivers package imports nothing of the scaffold', !/@harness-bus|\.\.\/agentd/.test(driverSources()), 'a driver imports outside itself');
 
+function resolveNode(spec) {
+  if (graph.has(spec)) return spec;
+  if (spec.endsWith('.js') && graph.has(`${spec.slice(0, -3)}.ts`)) return `${spec.slice(0, -3)}.ts`;
+  if (graph.has(`${spec}.ts`)) return `${spec}.ts`;
+  if (graph.has(`${spec}.mjs`)) return `${spec}.mjs`;
+  return null;
+}
+
+const cycles = [];
+const state = new Map();
+const stack = [];
+function dfs(node) {
+  state.set(node, 1);
+  stack.push(node);
+  for (const raw of graph.get(node) ?? []) {
+    const next = resolveNode(raw);
+    if (!next) continue;
+    const st = state.get(next) ?? 0;
+    if (st === 1) cycles.push([...stack.slice(stack.indexOf(next)), next].join(' -> '));
+    else if (st === 0) dfs(next);
+  }
+  stack.pop();
+  state.set(node, 2);
+}
+for (const node of graph.keys()) if ((state.get(node) ?? 0) === 0) dfs(node);
+check('the agentd import graph has zero static cycles', cycles.length === 0, cycles.join('; '));
+
 console.log(process.exitCode ? '\n=> ✗ LAYERS BROKEN' : '\n=> ✓ LAYERS OK');
 process.exit(process.exitCode ?? 0);

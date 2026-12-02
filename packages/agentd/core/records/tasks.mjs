@@ -14,16 +14,26 @@ export const maxAttempts = () => Number(CONFIG?.limits?.maxAttempts) || 3;
 
 let tasks = {};
 const byJob = new Map();
+let loaded = false;
 
-for (const project of projectIdsOnDisk()) {
-  try {
-    const mine = JSON.parse(readFileSync(fileOf(project), 'utf8')) ?? {};
-    for (const t of Object.values(mine)) {
-      tasks[t.id] = t;
-      for (const a of t.attempts) byJob.set(a.jobId, t.id);
+export function initTasks() {
+  tasks = {};
+  byJob.clear();
+  for (const project of projectIdsOnDisk()) {
+    try {
+      const mine = JSON.parse(readFileSync(fileOf(project), 'utf8')) ?? {};
+      for (const t of Object.values(mine)) {
+        tasks[t.id] = t;
+        for (const a of t.attempts) byJob.set(a.jobId, t.id);
+      }
+    } catch {
     }
-  } catch {
   }
+  loaded = true;
+}
+
+function ensureLoaded() {
+  if (!loaded) initTasks();
 }
 
 function save(project) {
@@ -43,6 +53,7 @@ function save(project) {
 }
 
 export function forgetProject(project) {
+  ensureLoaded();
   for (const id of Object.keys(tasks)) {
     if (projectIdOf(tasks[id].agent) !== project) continue;
     for (const a of tasks[id].attempts) byJob.delete(a.jobId);
@@ -55,6 +66,7 @@ const failedCount = (t) => t.attempts.filter((a) => FAILED.has(a.outcome)).lengt
 const lastOf = (t) => t.attempts.at(-1);
 
 export function planRun({ agent, prompt, retryOf = null, counted = true }) {
+  ensureLoaded();
   const hash = hashOf(prompt);
   const limit = maxAttempts();
   let task = null;
@@ -93,6 +105,7 @@ export function planRun({ agent, prompt, retryOf = null, counted = true }) {
 }
 
 export function recordRun(plan, jobId) {
+  ensureLoaded();
   const task = (tasks[plan.taskId] ??= { id: plan.taskId, agent: plan.agent, hash: plan.hash, closed: false, createdAt: Date.now(), attempts: [] });
   task.attempts.push({ jobId, agent: plan.agent, outcome: null, at: Date.now() });
   byJob.set(jobId, plan.taskId);
@@ -100,6 +113,7 @@ export function recordRun(plan, jobId) {
 }
 
 export function endRun(jobId, outcome) {
+  ensureLoaded();
   const task = tasks[byJob.get(jobId)];
   const attempt = task?.attempts.find((a) => a.jobId === jobId);
   if (!attempt) return;
@@ -109,4 +123,7 @@ export function endRun(jobId, outcome) {
   save(projectIdOf(task.agent));
 }
 
-export const taskOf = (jobId) => tasks[byJob.get(jobId)] ?? null;
+export const taskOf = (jobId) => {
+  ensureLoaded();
+  return tasks[byJob.get(jobId)] ?? null;
+};

@@ -22,7 +22,6 @@ export function wireAgent(agent) {
     publish(allocEvent('agent.exit', { ...info }));
   };
 }
-for (const agent of pool.values()) wireAgent(agent);
 
 export const dispatchers = new Map();
 
@@ -62,7 +61,10 @@ export function getDispatcher(project) {
   return d;
 }
 
-wireReports(getDispatcher);
+export function initDispatchers() {
+  wireReports(getDispatcher);
+  for (const agent of pool.values()) wireAgent(agent);
+}
 
 export const anyDispatcherBusy = () => [...dispatchers.values()].some((d) => d.busy);
 

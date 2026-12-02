@@ -2,13 +2,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driverTypes, getDriver } from '@harness-bus/drivers';
 import { CONFIG } from '../base/index.mjs';
-import { currentInstall, nodeBin } from './install.mjs';
+import { currentInstall } from './install.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 export const PI_ADAPTER_PATH = join(ROOT, 'pi-adapter', 'acp-adapter.mjs');
-
-export const NODE_BIN = nodeBin();
 
 function specFor(driver) {
   const launch = () => driver.launch(currentInstall(), { piAdapterPath: PI_ADAPTER_PATH });

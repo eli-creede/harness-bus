@@ -32,11 +32,21 @@ export const journalEnd = (jobId) => {
 };
 
 const interrupted = {};
-for (const project of projectIdsOnDisk()) {
-  try {
-    Object.assign(interrupted, JSON.parse(readFileSync(interruptedFileOf(project), 'utf8')) ?? {});
-  } catch {
+let loaded = false;
+
+export function initJournal() {
+  for (const key of Object.keys(interrupted)) delete interrupted[key];
+  for (const project of projectIdsOnDisk()) {
+    try {
+      Object.assign(interrupted, JSON.parse(readFileSync(interruptedFileOf(project), 'utf8')) ?? {});
+    } catch {
+    }
   }
+  loaded = true;
+}
+
+function ensureLoaded() {
+  if (!loaded) initJournal();
 }
 
 function saveInterrupted(project) {
@@ -48,20 +58,26 @@ function saveInterrupted(project) {
   }
 }
 
-export const interruptedOf = (agent) => interrupted[agent] ?? null;
+export const interruptedOf = (agent) => {
+  ensureLoaded();
+  return interrupted[agent] ?? null;
+};
 
 export function clearInterrupted(agent) {
+  ensureLoaded();
   if (!interrupted[agent]) return;
   delete interrupted[agent];
   saveInterrupted(projectIdOf(agent));
 }
 
 export function forgetProject(project) {
+  ensureLoaded();
   for (const agent of Object.keys(interrupted)) if (projectIdOf(agent) === project) delete interrupted[agent];
   for (const [jobId, p] of projectOfJob) if (p === project) projectOfJob.delete(jobId);
 }
 
 export function reconcileJournal() {
+  ensureLoaded();
   const lost = [];
   for (const project of projectIdsOnDisk()) {
     const open = new Map();

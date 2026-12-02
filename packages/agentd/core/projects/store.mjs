@@ -45,6 +45,7 @@ export function loadProjectsFromDisk() {
       if (!existsSync(fileOf(id))) continue;
       const p = JSON.parse(readFileSync(fileOf(id), 'utf8'));
       if (!p?.id || p.id !== id || !p.root) continue;
+      if (projects.some((x) => x.id === p.id)) continue;
       p.instances = (p.instances ?? []).filter((i) => i?.id && AGENTS[i.type]);
       projects.push(p);
       loaded.push(p);

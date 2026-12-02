@@ -5,15 +5,28 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CONFIG_FILE = process.env.AGENTD_CONFIG || join(ROOT, 'agentd.config.json');
 
-function load() {
+let cachedConfig = null;
+
+export function loadConfig() {
   try {
-    if (existsSync(CONFIG_FILE)) return JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) ?? {};
+    cachedConfig = existsSync(CONFIG_FILE) ? (JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) ?? {}) : {};
   } catch (err) {
     process.stderr.write(`[agentd] agentd.config.json unreadable, ignoring: ${err.message}\n`);
+    cachedConfig = {};
   }
-  return {};
+  return cachedConfig;
 }
 
-export const CONFIG = load();
+const currentConfig = () => cachedConfig ?? loadConfig();
+
+export const CONFIG = new Proxy(
+  {},
+  {
+    get: (_, prop) => Reflect.get(currentConfig(), prop),
+    has: (_, prop) => Reflect.has(currentConfig(), prop),
+    ownKeys: () => Reflect.ownKeys(currentConfig()),
+    getOwnPropertyDescriptor: (_, prop) => Reflect.getOwnPropertyDescriptor(currentConfig(), prop),
+  },
+);
 
 export const TOOL_CALL_AS_TEXT = /<｜DSML｜|<\/?function(?:=|_calls)|<parameter=|<\/parameter>|<\|tool_call/;
