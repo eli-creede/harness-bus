@@ -1,18 +1,16 @@
-import './run-logs.mjs';
 import { join } from 'node:path';
 import { CONFIG, DATA_DIR } from '../core/base/index.mjs';
 import { pool, seedContexts } from '../core/pool/index.mjs';
 import * as projects from '../core/projects/index.mjs';
+import { pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as specs from '../core/specs/index.mjs';
 import { dispatchers } from './dispatchers.mjs';
 import { allocEvent, publish } from './events.mjs';
 import { scopeArgs } from './guard.mjs';
 import { startLifecycle } from './lifecycle.mjs';
 import { buildOps } from './ops/index.mjs';
-import { readReceipts } from './receipts.mjs';
-import { startServer } from './server.mjs';
-import { recordInterruptedJobs } from './startup.mjs';
 import { interruptReports, resumeReports } from './reports.mjs';
+import { startServer } from './server.mjs';
 
 const PIPE_NAME = process.env.AGENTD_PIPE || '\\\\.\\pipe\\pi-agentd';
 const PORT = process.env.AGENTD_PORT ? Number(process.env.AGENTD_PORT) : null;
@@ -23,6 +21,9 @@ const IDLE_INSTANCE_MS = Number(process.env.AGENTD_INSTANCE_IDLE_MIN || CONFIG?.
 
 const log = (...a) => process.stderr.write(`[agentd] ${a.join(' ')}\n`);
 const startedAt = new Date().toISOString();
+
+const pruned = pruneAllRunLogs();
+if (pruned) log(`removed ${pruned} run logs older than 14 days`);
 
 // Tasks the last daemon never finished: record them now, announce them once the socket is up.
 const lostJobs = recordInterruptedJobs();

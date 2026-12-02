@@ -1,9 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import { connect } from '../client/index.mjs';
-import { fitReply } from '../core/records/index.mjs';
 import { CLI_CFG, SEP } from './config.mjs';
-
-export { fitReply };
 
 let clientPromise = null;
 
@@ -144,6 +141,7 @@ export async function waitForJob({ client, agentKey, jobId, errorTag = `job ${jo
           if (snap.metrics?.error) throw buildFailure(snap.metrics.error, snap.metrics);
           result = {
             text: snap.text ?? '',
+            reply: snap.reply ?? null,
             sessionId: snap.sessionId,
             stopReason: snap.metrics?.stopReason ?? 'end_turn',
             metrics: snap.metrics,
@@ -153,10 +151,10 @@ export async function waitForJob({ client, agentKey, jobId, errorTag = `job ${jo
         }
       }
     }
-    const fitted = fitReply(jobId, result.text ?? '');
+    const text = result.reply?.text ?? result.text ?? '';
     return {
       ...result,
-      text: fitted.text || '(no text output)',
+      text: text || '(no text output)',
     };
   } finally {
     await client.call('unsubscribe', { jobId }).catch(() => {});

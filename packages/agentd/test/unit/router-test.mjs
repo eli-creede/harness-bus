@@ -9,9 +9,9 @@ process.env.AGENTD_PROJECT = 'demo';
 const { check } = await import('../lib/scheduler.mjs');
 const { failureMessage, taskTag } = await import(ext('failure.ts'));
 const { attentionLines, flatten, fullMetrics, metricsLine, parseDuration } = await import(ext('format.ts'));
-const { rosterLines } = await import(ext('roster.ts'));
+const { buildRosterMessage } = await import(ext('roster.ts'));
 const { scoped, PROJECT } = await import(ext('daemon.ts'));
-const { rosterPrompt } = await import('../../core/prompts/rules.mjs');
+const { dispatcherRules, formatRoster, rosterBlock, rosterPrompt } = await import('../../core/prompts/index.mjs');
 
 console.log('\n=== dispatcher extension (pure parts) ===\n');
 
@@ -32,24 +32,27 @@ check('health lines are marked by how bad they are', attentionLines({ attention:
 check('the full text says when the agent does not report tokens', /not exposed by this agent over ACP/.test(fullMetrics({ durationMs: 1, chars: 0, chunks: 0 })));
 check('option groups are flattened', flatten([{ value: 'a' }, { options: [{ value: 'b' }, { value: 'c' }] }]).map((o) => o.value).join() === 'a,b,c');
 
-const rows = rosterLines([
-  { id: 'web', type: 'opencode', busy: true, cwd: 'D:/p/web', role: 'frontend' },
+const rows = formatRoster([
+  { id: 'web', type: 'opencode', busy: true, cwd: 'D:/p/web', role: 'frontend', provider: { id: 'gw', model: 'm1' }, template: 'fe' },
   { id: 'api', type: 'dsh', alive: true, cwd: null },
   { id: 'old', type: 'pi', unstable: true },
   { id: 'cut', type: 'pi', interrupted: { startedAt: '10:00', prompt: 'build the thing' } },
 ]).split('\n');
-check('each executor has its state, directory and role', rows[0] === '- web [opencode] busy, dir D:/p/web, role: frontend' && rows[1] === '- api [dsh] running, dir (base)', rows.slice(0, 2).join(' | '));
+check('each executor has its state, model, template, directory and role', rows[0] === '- web [opencode] busy, llm gw/m1, template fe, dir D:/p/web, role: frontend' && rows[1] === '- api [dsh] alive, dir (base)', rows.slice(0, 2).join(' | '));
 check('an unstable one is marked, and not to be sent work', rows.some((r) => /UNSTABLE/.test(r) && /Do not send it work/.test(r)));
 check('one that was cut off says what it was doing', rows.some((r) => /INTERRUPTED: its last task \(10:00, "build the thing"\)/.test(r)));
-const withSpec = rosterLines([{ id: 'pm', type: 'pi', alive: true, role: 'requirements', spec: 'requirements' }, { id: 'qa', type: 'pi', spec: 'tester' }]).split('\n');
+const withSpec = formatRoster([{ id: 'pm', type: 'pi', alive: true, role: 'requirements', spec: 'requirements' }, { id: 'qa', type: 'pi', spec: 'tester' }]).split('\n');
 check('an executor with a role in the spec library says what it may do there', /spec library: requirements \(writes change requests/.test(withSpec[0]) && /spec library: tester \(independently verifies/.test(withSpec[1]), withSpec.join(' | '));
-const named = rosterLines([{ id: 'fe', type: 'pi', alive: true, sessionNames: [{ label: '登录', active: true }, { label: '订单', active: false }] }, { id: 'old', type: 'pi', sessionLabel: '搜索' }]).split('\n');
-check('every named conversation is listed, the current one marked', named[0] === '- fe [pi] running, dir (base), conversations: "登录" (current), "订单"', named[0]);
+const named = formatRoster([{ id: 'fe', type: 'pi', alive: true, sessionNames: [{ label: '登录', active: true }, { label: '订单', active: false }] }, { id: 'old', type: 'pi', sessionLabel: '搜索' }]).split('\n');
+check('every named conversation is listed, the current one marked', named[0] === '- fe [pi] alive, dir (base), conversations: "登录" (current), "订单"', named[0]);
 check('without the list it still says the current conversation', /conversation "搜索"/.test(named[1]), named[1]);
 check('one without a spec role says nothing about it', !/spec library/.test(rows.join('\n')));
 const prompt = rosterPrompt(rows.join('\n'));
-check('the prompt around the roster comes from contexts/roster.md', prompt.startsWith('## Executors of this project') && prompt.includes('- web [opencode] busy') && /You are the dispatcher/.test(prompt) && !prompt.includes('{{roster}}'));
-check('and tells it not to retry on its own', /do not retry or give it to another executor on your own/.test(prompt));
+check('the prompt around the roster comes from contexts/roster.md without repeating static discipline', prompt.startsWith('## Executors of this project') && prompt.includes('- web [opencode] busy') && !prompt.includes('{{roster}}') && !/You are the dispatcher/.test(prompt));
+check('rosterBlock returns empty string for empty list and formatted block otherwise', rosterBlock([]) === '' && rosterBlock([{ id: 'api', type: 'dsh', alive: true }]).includes('- api [dsh] alive'));
+const msg = buildRosterMessage(prompt);
+check('roster injection uses a hidden turn-local custom message rather than mutating systemPrompt', msg.customType === 'harness-bus-roster' && msg.display === false && msg.content === prompt);
+check('static dispatcher rules carry retry limit and non-self-retry discipline', /不要自己重试/.test(dispatcherRules()) && /最多总共派发 3 次/.test(dispatcherRules()));
 
 const calls = [];
 const fake = { call: (op, args, opts) => (calls.push({ op, args, opts }), 'ok'), close: () => 'closed', other: 7 };

@@ -1,13 +1,22 @@
 import { AGENTS } from '../../core/env/index.mjs';
 import { getAgent, listInstances, pool } from '../../core/pool/index.mjs';
-import { readTranscript } from '../../core/records/index.mjs';
+import { formatRoster, rosterBlock } from '../../core/prompts/index.mjs';
+import { fitReply, readTranscript, withInterrupted } from '../../core/records/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
 import { resetSessionHealth, wireAgent } from '../dispatchers.mjs';
 import { allocEvent, publish } from '../events.mjs';
 import { viewRows } from '../guard.mjs';
-import { withInterrupted } from '../startup.mjs';
 
 const inUse = (a) => a.inUse;
+
+function tailWithReply(a, jobId) {
+  const snap = a.tail(jobId);
+  if (!snap || snap.running || snap.reply) return snap;
+  const reply = fitReply(snap.jobId, snap.text ?? '');
+  const rec = a.jobs.get(snap.jobId);
+  if (rec) rec.reply = reply;
+  return { ...snap, reply };
+}
 
 export function executorOps(ctx) {
   return {
@@ -28,10 +37,19 @@ export function executorOps(ctx) {
       })), project, short),
     }),
 
-    instances: ({ project, short } = {}) => ({
-      instances: viewRows(withInterrupted(listInstances()).map((r) => ({ ...r, spec: r.project ? (projects.specOf(r.project, r.shortId)?.role ?? null) : null })), project, short),
-      types: Object.keys(AGENTS),
-    }),
+    instances: ({ project, short } = {}) => {
+      const rows = viewRows(
+        withInterrupted(listInstances()).map((r) => ({ ...r, spec: r.project ? (projects.specOf(r.project, r.shortId)?.role ?? null) : null })),
+        project,
+        short,
+      );
+      return {
+        instances: rows,
+        roster: rosterBlock(rows),
+        rosterLines: formatRoster(rows),
+        types: Object.keys(AGENTS),
+      };
+    },
 
     'instance.create': ({ id, type, cwd, dir, role, model, effort, template, provider, project }) => {
       if (!project) throw new Error('a project is required: executors belong to a project (project.addInstance)');
@@ -84,50 +102,7 @@ export function executorOps(ctx) {
       return a.status();
     },
 
-    'instance.probe': async ({ agent, timeoutMs = 45_000 }) => {
-      const a = getAgent(agent);
-      if (a.inUse) throw new Error(`${a.name} is busy; wait for it to finish before probing`);
-      const prevSession = a.sessionId ?? a.preferSession ?? null;
-      const savedOnSession = a.onSession;
-      a.onSession = null;
-      const t0 = Date.now();
-      let probeSid = null;
-      try {
-        probeSid = await a.newSession();
-        const res = await a.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
-        return {
-          ok: true,
-          agent: a.name,
-          type: a.type,
-          ms: Date.now() - t0,
-          model: res.metrics?.modelName ?? res.metrics?.model ?? a.currentModel(),
-          reply: String(res.text ?? '').trim().slice(0, 80),
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          agent: a.name,
-          type: a.type,
-          ms: Date.now() - t0,
-          model: a.currentModel(),
-          error: err?.message ?? String(err),
-        };
-      } finally {
-        a.onSession = savedOnSession;
-        if (prevSession && prevSession !== probeSid) {
-          await a.useSession(prevSession).catch(() => {});
-        } else if (!prevSession) {
-          a.sessionId = null;
-          a.preferSession = null;
-        }
-        if (probeSid && probeSid !== a.sessionId) {
-          try {
-            a.deleteSession(probeSid);
-          } catch {
-          }
-        }
-      }
-    },
+    'instance.probe': ({ agent, timeoutMs = 45_000 }) => getAgent(agent).probe({ timeoutMs }),
 
     use: async ({ agent, sessionId, cwd }) => {
       const a = getAgent(agent);
@@ -162,9 +137,9 @@ export function executorOps(ctx) {
       return a.setConfigOption(configId || 'model', value, sessionId);
     },
 
-    tail: ({ agent, jobId }) => getAgent(agent).tail(jobId),
+    tail: ({ agent, jobId }) => tailWithReply(getAgent(agent), jobId),
 
-    wait: ({ agent, jobId }) => getAgent(agent).tail(jobId),
+    wait: ({ agent, jobId }) => tailWithReply(getAgent(agent), jobId),
 
     cancel: ({ agent, jobId }) => getAgent(agent).cancel(jobId),
 

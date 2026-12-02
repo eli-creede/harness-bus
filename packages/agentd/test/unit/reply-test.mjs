@@ -3,10 +3,18 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 
 const { projectDir, PROJECTS_DIR } = await import('../../core/base/index.mjs');
-const { fitReply } = await import('../../core/records/reply.mjs');
+const { REPLY_LIMIT, fitReply } = await import('../../core/records/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== reply size ===\n');
+
+check('default reply limit is 3000 chars', REPLY_LIMIT === 3000, String(REPLY_LIMIT));
+const defaultShort = 'x'.repeat(2500);
+const defA = fitReply('shop~e-job-def-a', defaultShort);
+check('a reply under the 3000-char default passes through', defA.text === defaultShort && defA.file === null && defA.omitted === 0);
+const defaultLong = `HEAD-${'n'.repeat(4000)}-TAIL`;
+const defB = fitReply('shop~e-job-def-b', defaultLong);
+check('a reply over the 3000-char default is trimmed and saved', defB.omitted > 1000 && Boolean(defB.file) && defB.text.startsWith('HEAD-') && defB.text.endsWith('-TAIL'));
 
 const short = 'x'.repeat(5000);
 const RESULTS = join(projectDir('shop'), 'results');

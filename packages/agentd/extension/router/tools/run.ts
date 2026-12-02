@@ -1,6 +1,5 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { fitReply } from "../../../core/records/reply.mjs";
 import { daemon } from "../daemon.ts";
 import { attentionLines, fullMetrics, metricsLine, parseDuration } from "../format.ts";
 import { agentParam } from "../params.ts";
@@ -98,7 +97,7 @@ export const runTool = defineTool({
 					const snap = await c.call("tail", { agent, jobId: started.jobId }).catch(() => null);
 					if (snap && !snap.running) {
 						if (snap.metrics?.error) throw failure(snap.metrics.error, snap.metrics.failureSource);
-						result = { text: snap.text, sessionId: snap.sessionId, stopReason: "end_turn", metrics: snap.metrics };
+						result = { text: snap.text, reply: snap.reply, sessionId: snap.sessionId, stopReason: "end_turn", metrics: snap.metrics };
 					} else if (Date.now() > deadline) throw failure("agent_run is still waiting after 3 hours", "agentd");
 					continue;
 				}
@@ -107,7 +106,7 @@ export const runTool = defineTool({
 			}
 
 			const m = result.metrics;
-			const reply = fitReply(started.jobId, result.text);
+			const reply = result.reply ?? { text: String(result.text ?? ""), file: null, omitted: 0 };
 			return {
 				content: [
 					{

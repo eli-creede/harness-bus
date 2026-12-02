@@ -54,20 +54,18 @@ export const instanceTools = [
     },
     async handler(args, cfg = CLI_CFG) {
       const project = await resolveProject(args.project, cfg);
-      const { instances, types } = await callDaemon('instances', { project, short: true });
+      const { instances, rosterLines, types } = await callDaemon('instances', { project, short: true });
       if (!instances.length) return okText(`Project "${project}" has no executors yet.\nAvailable CLI types: ${types.join(', ')}`);
-      const rows = instances.map((i) => {
-        const llm = i.provider ? `${i.provider.id}/${i.provider.model}` : i.model || 'default';
-        const sessions = (i.sessionNames ?? []).map((s) => `"${s.label}"${s.active ? '*' : ''}`).join(', ');
-        const ctx = i.context?.percent != null ? `, ctx=${i.context.percent}%` : '';
-        const comp = i.compactions ? `, compactions=${i.compactions}` : '';
-        const wait = i.waiting ? `, waiting=${i.waiting}` : '';
-        return (
-          `- ${i.id} [${i.type}] ${i.busy ? 'busy' : i.alive ? 'alive' : 'idle'}${wait}  llm=${llm}${i.template ? `  tpl=${i.template}` : ''}${ctx}${comp}\n` +
-          `  cwd=${i.cwd ?? '.'}${sessions ? `  sessions=[${sessions}]` : i.sessionLabel ? `  session="${i.sessionLabel}"` : ''}${i.role ? `\n  role: ${i.role}` : ''}`
-        );
-      });
-      return okText(`Executors in project "${project}":\n${rows.join('\n')}`);
+      const body =
+        typeof rosterLines === 'string' && rosterLines
+          ? rosterLines
+          : instances
+              .map((i) => {
+                const llm = i.provider ? `${i.provider.id}/${i.provider.model}` : i.model || 'default';
+                return `- ${i.id} [${i.type}] ${i.busy ? 'busy' : i.alive ? 'alive' : 'idle'}  llm=${llm}  cwd=${i.cwd ?? '.'}`;
+              })
+              .join('\n');
+      return okText(`Executors in project "${project}":\n${body}`);
     },
   },
   {

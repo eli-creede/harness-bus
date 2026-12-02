@@ -6,9 +6,7 @@ import { join, relative, sep } from 'node:path';
 const base = await import('../../core/base/index.mjs');
 const records = await import('../../core/records/index.mjs');
 const manager = await import('../../core/projects/index.mjs');
-const { appendReceipt, readReceipts } = await import('../../daemon/receipts.mjs');
-const { pruneRunLogs, pruneAllRunLogs } = await import('../../daemon/run-logs.mjs');
-const { fitReply } = await import('../../core/records/reply.mjs');
+const { appendReceipt, readReceipts, pruneRunLogs, pruneAllRunLogs, fitReply } = records;
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== data layout ===\n');

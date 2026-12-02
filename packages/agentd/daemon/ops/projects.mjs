@@ -14,8 +14,8 @@ import {
   savePreset,
   saveTemplate,
 } from '../../core/prompts/index.mjs';
+import { withInterrupted } from '../../core/records/index.mjs';
 import { dispatchers, wireAgent } from '../dispatchers.mjs';
-import { withInterrupted } from '../startup.mjs';
 
 async function stopProjectProcesses(project, force) {
   const d = dispatchers.get(project);

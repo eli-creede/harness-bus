@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, projectDir, projectIdOf, projectIdsOnDisk } from '../core/base/index.mjs';
+import { GLOBAL_DIR, projectDir, projectIdOf, projectIdsOnDisk } from '../base/index.mjs';
 
 const fileOf = (project) => join(projectDir(project), 'receipts.jsonl');
 const auditFile = () => join(GLOBAL_DIR, 'audit.jsonl');
@@ -131,4 +131,8 @@ export function readAudits(limit = 50, project = null) {
   } catch {
     return [];
   }
+}
+
+export function forgetReceipts(project) {
+  receiptCache.delete(project);
 }

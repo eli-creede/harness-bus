@@ -1,6 +1,10 @@
 import { readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { projectDir, projectIdsOnDisk } from '../core/base/index.mjs';
+import { projectDir, projectIdsOnDisk } from '../base/index.mjs';
+import { forgetProject as forgetJournal } from './journal.mjs';
+import { forgetReceipts } from './receipts.mjs';
+import { forgetReports } from './reports.mjs';
+import { forgetProject as forgetTasks } from './tasks.mjs';
 
 export const RUN_LOG_KEEP_MS = 14 * 24 * 3600 * 1000;
 
@@ -30,5 +34,9 @@ export function pruneAllRunLogs(keepMs = RUN_LOG_KEEP_MS, now = Date.now()) {
   return projectIdsOnDisk().reduce((sum, id) => sum + pruneRunLogs(join(projectDir(id), 'runs'), keepMs, now), 0);
 }
 
-const pruned = pruneAllRunLogs();
-if (pruned) process.stderr.write(`[agentd] removed ${pruned} run logs older than 14 days\n`);
+export function forgetProject(project) {
+  forgetJournal(project);
+  forgetTasks(project);
+  forgetReceipts(project);
+  forgetReports(project);
+}

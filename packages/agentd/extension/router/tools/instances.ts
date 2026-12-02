@@ -40,13 +40,18 @@ export const instancesTool = defineTool({
 	parameters: Type.Object({}),
 	async execute() {
 		const c = await daemon();
-		const { instances, types } = await c.call("instances");
-		const rows = instances.map((i: any) => {
-			const llm = i.provider ? `provider=${i.provider.id}/${i.provider.model}` : i.model ? `model=${i.model}` : "default model";
-			return `${i.id}  [${i.type}]  ${i.alive ? "alive" : "stopped"}${i.busy ? ", busy" : ""}  (${llm}${i.template ? `, template=${i.template}` : ""})\n  cwd ${i.cwd ?? "-"}${i.role ? `\n  role: ${i.role}` : ""}`;
-		});
+		const { instances, rosterLines, types } = await c.call("instances");
+		const body =
+			typeof rosterLines === "string" && rosterLines
+				? rosterLines
+				: instances
+						.map((i: any) => {
+							const llm = i.provider ? `provider=${i.provider.id}/${i.provider.model}` : i.model ? `model=${i.model}` : "default model";
+							return `${i.id}  [${i.type}]  ${i.alive ? "alive" : "stopped"}${i.busy ? ", busy" : ""}  (${llm}${i.template ? `, template=${i.template}` : ""})\n  cwd ${i.cwd ?? "-"}${i.role ? `\n  role: ${i.role}` : ""}`;
+						})
+						.join("\n");
 		return {
-			content: [{ type: "text", text: `${rows.join("\n") || "(no executors)"}\n\ntypes you can create: ${types.join(", ")}` }],
+			content: [{ type: "text", text: `${body || "(no executors)"}\n\ntypes you can create: ${types.join(", ")}` }],
 			details: { instances, types },
 		};
 	},

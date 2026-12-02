@@ -1,7 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { atomicWriteJson, projectDir, projectIdsOnDisk } from '../core/base/index.mjs';
-import { fitReply } from '../core/records/index.mjs';
+import {
+  addPendingReport,
+  fitReply,
+  pendingReportsOf,
+  projectsWithReadyReports,
+  reloadPendingReports,
+  removePendingReports,
+  updatePendingReport,
+} from '../core/records/index.mjs';
 import * as specs from '../core/specs/index.mjs';
 
 const log = (...a) => process.stderr.write(`[reports] ${a.join(' ')}\n`);
@@ -9,37 +14,13 @@ const log = (...a) => process.stderr.write(`[reports] ${a.join(' ')}\n`);
 export const REPORT_TAG = '【执行者回报】';
 const GATHER_MS = 1500;
 
-const fileOf = (project) => join(projectDir(project), 'reports.json');
-
-const store = new Map();
-
-function entriesOf(project) {
-  if (!store.has(project)) {
-    let list = [];
-    try {
-      list = JSON.parse(readFileSync(fileOf(project), 'utf8'))?.pending ?? [];
-    } catch {
-    }
-    store.set(project, list);
-  }
-  return store.get(project);
-}
-
-function save(project) {
-  try {
-    atomicWriteJson(fileOf(project), { schema: 1, pending: entriesOf(project) });
-  } catch (err) {
-    log('could not save the pending reports:', err.message);
-  }
-}
-
 let dispatcherOf = null;
 export const wireReports = (fn) => {
   dispatcherOf = fn;
 };
 
 export function expectReport({ project, jobId, agent, prompt, taskId = null, attempt = null, maxAttempts = null }) {
-  entriesOf(project).push({
+  addPendingReport(project, {
     jobId,
     agent,
     prompt: typeof prompt === 'string' ? prompt.slice(0, 400) : '',
@@ -49,7 +30,6 @@ export function expectReport({ project, jobId, agent, prompt, taskId = null, att
     startedAt: Date.now(),
     state: 'running',
   });
-  save(project);
   void labelWork(project, jobId, prompt);
 }
 
@@ -59,43 +39,52 @@ async function labelWork(project, jobId, prompt) {
   const names = [...text.matchAll(/模块\s*[「“"]([^」”"]+)[」”"]/g)].map((m) => `「${m[1].trim()}」`).filter((v, i, a) => a.indexOf(v) === i);
   if (!ids.length && !names.length) return;
   const found = ids.length ? await specs.workLabels(project, ids).catch(() => []) : [];
-  const e = entriesOf(project).find((x) => x.jobId === jobId);
-  if (!e) return;
-  e.work = found.length ? found.map((w) => `「${w.title}」@${w.version}`).join('、') : names.join('、') || null;
-  save(project);
+  const work = found.length ? found.map((w) => `「${w.title}」@${w.version}`).join('、') : names.join('、') || null;
+  updatePendingReport(project, jobId, { work });
 }
 
 export function noteNotice({ project, agent, title = null, text }) {
-  entriesOf(project).push({ jobId: `notice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, agent, state: 'notice', work: title, text, endedAt: Date.now() });
-  save(project);
+  addPendingReport(project, {
+    jobId: `notice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    agent,
+    state: 'notice',
+    work: title,
+    text,
+    endedAt: Date.now(),
+  });
   schedule(project, GATHER_MS);
 }
 
-export const pendingReports = (project) => entriesOf(project).map(({ jobId, agent, state }) => ({ jobId, agent, state }));
+export const pendingReports = (project) => pendingReportsOf(project).map(({ jobId, agent, state }) => ({ jobId, agent, state }));
 
 export function settleReport({ project, jobId, outcome, text = '', error = null, source = null, tookMs = null, sessionId = null }) {
-  const e = entriesOf(project).find((x) => x.jobId === jobId);
-  if (!e || e.state !== 'running') return false;
-  Object.assign(e, { state: outcome, text: String(text ?? ''), error, source, tookMs, sessionId, endedAt: Date.now() });
-  save(project);
+  const ok = updatePendingReport(project, jobId, (e) => {
+    if (e.state !== 'running') return false;
+    return { state: outcome, text: String(text ?? ''), error, source, tookMs, sessionId, endedAt: Date.now() };
+  });
+  if (!ok) return false;
   schedule(project, outcome === 'cancelled' ? 0 : GATHER_MS);
   return true;
 }
 
 export function interruptReports(lostJobs) {
-  const touched = new Set();
   for (const j of lostJobs) {
     const project = j.project ?? String(j.agent).split('~')[0];
-    const e = entriesOf(project).find((x) => x.jobId === j.jobId);
-    if (!e || e.state !== 'running') continue;
-    Object.assign(e, { state: 'interrupted', error: 'the daemon stopped while this task was running; the executor may have done part of it', source: 'agentd', endedAt: Date.now() });
-    touched.add(project);
+    updatePendingReport(project, j.jobId, (e) => {
+      if (e.state !== 'running') return false;
+      return {
+        state: 'interrupted',
+        error: 'the daemon stopped while this task was running; the executor may have done part of it',
+        source: 'agentd',
+        endedAt: Date.now(),
+      };
+    });
   }
-  for (const p of touched) save(p);
 }
 
 export function resumeReports() {
-  for (const project of projectIdsOnDisk()) if (entriesOf(project).some((e) => e.state !== 'running')) schedule(project, 0);
+  reloadPendingReports();
+  for (const project of projectsWithReadyReports()) schedule(project, 0);
 }
 
 const timers = new Map();
@@ -131,7 +120,7 @@ export function reportMessage(list) {
 }
 
 async function flush(project) {
-  const list = entriesOf(project).filter((e) => e.state !== 'running');
+  const list = pendingReportsOf(project).filter((e) => e.state !== 'running');
   if (!list.length || !list.some((e) => e.state !== 'cancelled')) return;
   let d;
   try {
@@ -148,11 +137,9 @@ async function flush(project) {
     schedule(project, 60_000);
     return;
   }
-  const sent = new Set(list.map((e) => e.jobId));
-  store.set(project, entriesOf(project).filter((e) => !sent.has(e.jobId)));
-  save(project);
+  removePendingReports(project, list.map((e) => e.jobId));
 }
 
 export const dispatcherSettled = (project) => {
-  if (entriesOf(project).some((e) => e.state !== 'running')) schedule(project, 300);
+  if (pendingReportsOf(project).some((e) => e.state !== 'running')) schedule(project, 300);
 };

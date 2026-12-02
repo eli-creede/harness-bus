@@ -1,10 +1,8 @@
 import { getAgent } from '../../core/pool/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
-import { clearInterrupted, journalEnd, journalStart } from '../../core/records/index.mjs';
-import { endRun, planRun, recordRun } from '../../core/records/index.mjs';
+import { appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
 import { noteRunOutcome } from '../dispatchers.mjs';
 import { allocEvent, publish, subscribe } from '../events.mjs';
-import { appendReceipt } from '../receipts.mjs';
 import { expectReport, settleReport } from '../reports.mjs';
 
 export function runOps(ctx) {
@@ -103,18 +101,25 @@ export function runOps(ctx) {
       const finish = (result, error) => {
         journalEnd(started.jobId);
         endRun(started.jobId, error ? (error.metrics?.outcome ?? 'failed') : (result?.metrics?.outcome ?? 'done'));
+        let payloadResult = result;
+        if (!error && result) {
+          const reply = fitReply(started.jobId, result.text ?? '');
+          const rec = a.jobs.get(started.jobId);
+          if (rec) rec.reply = reply;
+          payloadResult = { ...result, reply };
+        }
         const ev = allocEvent('job.done', {
           jobId: started.jobId,
           ...task,
           agent: a.name,
           ...(error
             ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
-            : { result }),
+            : { result: payloadResult }),
         });
         if (!error?.neverStarted) {
           ev.receipt = appendReceipt(
             a.name,
-            error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : result,
+            error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
             prompt,
             ev.id,
             task,
@@ -152,7 +157,7 @@ ${result?.text ?? ''}`
       try {
         const r = await started.done;
         const ev = finish(r);
-        return { ...r, jobId: started.jobId, ...task, receipt: ev.receipt };
+        return { ...(ev.result ?? r), jobId: started.jobId, ...task, receipt: ev.receipt };
       } catch (e) {
         finish(null, e);
         throw e;

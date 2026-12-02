@@ -69,7 +69,7 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
 
 {
   const { runMetrics, saved } = await import('../../core/pool/support/index.mjs');
-  const { appendReceipt } = await import('../../daemon/receipts.mjs');
+  const { appendReceipt } = await import('../../core/records/index.mjs');
   const { createHandoffs } = await import('../../core/projects/handoff.mjs');
   let autoCompactInfo = null;
   let r2 = { ...newRun(), sessionId: 'S-compact', tools: new Map(), anonToolCalls: 0 };

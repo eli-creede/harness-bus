@@ -1,5 +1,5 @@
 import * as projects from '../core/projects/index.mjs';
-import { appendAudit } from './receipts.mjs';
+import { appendAudit } from '../core/records/index.mjs';
 
 export const AGENT_ARG_OPS = new Set([
   'start', 'status', 'sessions', 'use', 'new', 'rename', 'deleteSession', 'models', 'setModel', 'run', 'tail', 'wait', 'cancel', 'queue', 'queue.clear', 'promote', 'transcript', 'instance.probe',

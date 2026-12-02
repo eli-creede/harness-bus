@@ -1,7 +1,6 @@
 import { CLI_CFG, SEP } from '../config.mjs';
 import {
   callDaemon,
-  fitReply,
   formatMetrics,
   getDaemon,
   okText,
@@ -142,9 +141,9 @@ export const runTools = [
 
       const renderFinished = async (t, snap) => {
         const failed = Boolean(snap.metrics?.error);
-        const fitted = fitReply(t.jobId, snap.text ?? '');
+        const text = snap.reply?.text ?? snap.text ?? '';
         const head = `EVENT: ${failed ? 'FAILED' : 'COMPLETED'} — ${t.shortId} [${t.jobId}] (${(snap.elapsedMs / 1000).toFixed(1)}s, tools=${snap.toolCalls})`;
-        const body = failed ? `Error: ${snap.metrics.error}` : fitted.text || '(no text output)';
+        const body = failed ? `Error: ${snap.metrics.error}` : text || '(no text output)';
         const rest = await summarizeRemaining(t.jobId);
         return okText(`${head}\n\n${body}\n\n---\n${formatMetrics(snap.metrics)}${rest}`);
       };
@@ -169,7 +168,7 @@ export const runTools = [
             if (snap) return await renderFinished(hit, snap);
             const rest = await summarizeRemaining(hit.jobId);
             return okText(
-              `EVENT: ${doneEv.error ? 'FAILED' : 'COMPLETED'} — ${hit.shortId} [${hit.jobId}]\n\n${doneEv.error ?? doneEv.result?.text ?? '(done)'}${rest}`,
+              `EVENT: ${doneEv.error ? 'FAILED' : 'COMPLETED'} — ${hit.shortId} [${hit.jobId}]\n\n${doneEv.error ?? doneEv.result?.reply?.text ?? doneEv.result?.text ?? '(done)'}${rest}`,
             );
           }
           for (const t of targets) {
@@ -240,8 +239,8 @@ export const runTools = [
         return okText(`${head}\n\n${traceBlock}${errLine}\n\n---\n${formatMetrics(snap.metrics)}`);
       }
 
-      const answerText = (snap.running ? snap.pendingText : snap.text) || '';
-      const answerBlock = answerText.trim() ? `\n\nAssistant output:\n${answerText.slice(-3000)}` : '\n\nAssistant output: (none yet)';
+      const answerText = snap.running ? (snap.pendingText || '').slice(-3000) : (snap.reply?.text ?? (snap.text || '').slice(-3000));
+      const answerBlock = answerText.trim() ? `\n\nAssistant output:\n${answerText}` : '\n\nAssistant output: (none yet)';
       const thoughtBlock =
         mode === 'full' && snap.pendingThought?.trim() ? `\n\nRecent thinking tail:\n${snap.pendingThought.slice(-1500)}` : '';
       return okText(`${head}\n\n${traceBlock}${thoughtBlock}${answerBlock}\n\n---\n${formatMetrics(snap.metrics)}`);

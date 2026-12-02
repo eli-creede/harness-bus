@@ -121,7 +121,7 @@ export class RunLog {
       chars: run.text.length,
       chunks: run.chunks,
       thinkingChars: run.thoughtChars,
-      ...(run.endedAt ? { text: run.text } : {}),
+      ...(run.endedAt ? { text: run.text, ...(run.reply ? { reply: run.reply } : {}) } : {}),
       pendingText: run.text.slice(run.flushed),
       pendingThought: run.thought.slice(run.flushedThought).slice(-3000),
       sessionId: run.sessionId,

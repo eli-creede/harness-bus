@@ -438,6 +438,50 @@ export class AcpClient {
     return id ? (saved(this.name, id)?.label ?? null) : null;
   }
 
+  async probe({ timeoutMs = 45_000 } = {}) {
+    if (this.inUse) throw new Error(`${this.name} is busy; wait for it to finish before probing`);
+    const prevSession = this.sessionId ?? this.preferSession ?? null;
+    const savedOnSession = this.onSession;
+    this.onSession = null;
+    const t0 = Date.now();
+    let probeSid = null;
+    try {
+      probeSid = await this.newSession();
+      const res = await this.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
+      return {
+        ok: true,
+        agent: this.name,
+        type: this.type,
+        ms: Date.now() - t0,
+        model: res.metrics?.modelName ?? res.metrics?.model ?? this.currentModel(),
+        reply: String(res.text ?? '').trim().slice(0, 80),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        agent: this.name,
+        type: this.type,
+        ms: Date.now() - t0,
+        model: this.currentModel(),
+        error: err?.message ?? String(err),
+      };
+    } finally {
+      this.onSession = savedOnSession;
+      if (prevSession && prevSession !== probeSid) {
+        await this.useSession(prevSession).catch(() => {});
+      } else if (!prevSession) {
+        this.sessionId = null;
+        this.preferSession = null;
+      }
+      if (probeSid && probeSid !== this.sessionId) {
+        try {
+          this.deleteSession(probeSid);
+        } catch {
+        }
+      }
+    }
+  }
+
   shutdown(opts) {
     return shutdownProcess(this, opts);
   }

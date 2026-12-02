@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const { createProject } = await import('../../core/projects/index.mjs');
 const { addPiProvider } = await import('../../core/pi/index.mjs');
-const { appendReceipt, readAudits } = await import('../../daemon/receipts.mjs');
+const { appendReceipt, readAudits } = await import('../../core/records/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');
 const { check } = await import('../lib/scheduler.mjs');

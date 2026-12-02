@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { projectPath } from '../base/index.mjs';
 
 const resultsDirOf = (jobId) => projectPath(jobId, 'results');
-export const REPLY_LIMIT = Number(process.env.AGENTD_REPLY_CHARS) || 6000;
+export const REPLY_LIMIT = Number(process.env.AGENTD_REPLY_CHARS) || 3000;
 const KEEP_FILES = 200;
 
 function prune(dir) {
