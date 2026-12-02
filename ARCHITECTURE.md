@@ -2,130 +2,152 @@
 
 ## 一、总体拓扑
 
-一个本地常驻守护进程（`agentd`）统一持有全部编码代理子进程连接、会话状态与运行日志，向上同时服务**三大接入面**，向下通过统一协议驱动**八款原生编码 CLI**。
+一个本地常驻守护进程（`agentd`）独占数据目录读写权，统一持有全部编码代理子进程连接、会话状态与运行记录，向上同时服务**三大接入面**，向下通过统一协议驱动**八款原生编码 CLI**。
 
 ```
 ┌──────────────────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────────────┐
 │ 任意外部 CLI（六端全局挂载）   │  │ Web 实时看板（React + Vite）  │  │ 项目内置调度器（pi RPC）       │
 │ mcp/server.mjs（stdio MCP）  │  │   ── /api + SSE ──► backend  │  │ extension: agent-router.ts   │
-│ · 精简模式 7 高阶互调工具     │  │   （Host/Origin 安全薄网关）  │  │ · 项目内席位/会话/异步回报    │
+│ · 精简模式 7 高阶互调工具     │  │   （Host/Origin 安全薄网关）  │  │ · 拍平扩展 + 护前缀缓存名单    │
 │ · 完整模式 20 精细编排工具    │  │                              │  │                              │
 └──────────────┬───────────────┘  └──────────────┬───────────────┘  └──────────────┬───────────────┘
                │                                 │                                 │
                └─────────────────────────────────┼─────────────────────────────────┘
-                                                 │ 命名管道 / Unix Socket（@harness-bus/agentd/client）
+                                                 │ 共享客户端工具箱（packages/agentd/client/index.mjs）
                                                  ▼
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ agentd（单例常驻守护进程，按需后台自启，空闲回收，有在途任务拒绝停机）                               │
+│ agentd（单例常驻守护进程，显式 boot() 装配，按需后台自启，空闲回收，有在途任务拒绝停机）           │
 │                                                                                                  │
-│  · core/projects   项目与执行者席位注册表（目录防逃逸、原地切换 CLI 类型、交接文档流转）              │
-│  · core/pool       AcpClient 常驻进程池（串行队列、活跃会话集、供应商热注入、断连与死锁自愈）         │
-│  · core/prompts    4 套内置场景预设 + 18 个角色模板 + 规格角色规则拼装                             │
-│  · core/records    转录 JSONL、预写日志（journal.mjs）、任务重试计数、长回复头尾裁剪               │
-│  · core/specs      可选对接外部 SpecLock Core（项目与四角色令牌签发、吊销与生命周期托管）           │
-│  · daemon/         83 个受控操作、权限护栏与审计日志、跨端调用深度与防环检查、事件环与 Prometheus 指标 │
+│  · core/base & env & providers  路径/配置/进程树、本机工具清单与驱动规格、全局供应商与脱敏        │
+│  · core/records                 全仓唯一数据落盘大本营（转录/流水/任务/回执/指标/回报/3000字裁剪） │
+│  · core/pool                    三级单向常驻进程池（support -> acp -> 顶层池管与连通探针）        │
+│  · core/prompts & specs         4 套场景预设 + 18 个角色模板、可选 SpecLock Core 托管             │
+│  · core/dispatcher & projects   内置调度器生命周期、项目注册表、防逃逸与并发席位调度              │
+│  · daemon/                      82 项薄操作路由、权限护栏、事件广播、后台回报投递（零业务落盘）    │
 └────┬───────────┬───────────┬───────────┬───────────┬───────────┬───────────┬───────────┬─────────┘
      │ ACP       │ ACP       │ ACP       │ ACP       │ ACP       │ ACP→RPC   │ ACP       │ ACP
      ▼           ▼           ▼           ▼           ▼           ▼           ▼           ▼
    mcode        dsh       opencode    claude       codex        pi         kimi        agy
 ```
 
-### 为什么采用单例常驻守护进程
-编码代理进程的生命周期不应绑死在某一个终端窗口或一次 MCP 调用上：没有常驻守护进程时，打开多个客户端窗口会重复拉起多套重型子进程、会话指针彼此隔离且并发写盘互相覆盖；收敛至单例 `agentd` 后，无论是从 Claude Code 经 MCP 调 Codex 审代码，还是在 Web 看板盯盘评测，看到的都是同一份实时进程池、会话标签与工具调用流。
+### 为什么采用单例常驻守护进程与单一写入者
+编码代理进程的生命周期不应绑死在单个终端或一次 MCP 调用上；同时若多个外围入口同时直连核心层或写盘，极易出现状态漂移、缓存失效与文件竞争。收敛至单例 `agentd` 后，所有数据落盘均由 `core/records` 独占完成，外围入口（`mcp/`、`extension/`、`backend/`）统一经 `client/index.mjs` 通信，确保全端看到的都是同一份实时进程池、会话标签与工具调用流。
 
 ---
 
-## 二、单仓五包与模块分层
+## 二、单仓五包与五层十组单向架构
 
 ### 1. 五个 Workspace 子包
 
 | 包名 | 路径与唯一入口 | 职责边界 |
 | --- | --- | --- |
-| `@harness-bus/drivers` | `packages/drivers/index.mjs` | **零内部/外部依赖驱动层**：每款 CLI 一个独立模块（`mcode`、`dsh`、`opencode`、`claude`、`codex`、`pi`、`kimi`、`agy`），声明已验证版本、启动命令、规则注入通道、第三方供应商配置生成（含模型族思考格式推导）、磁盘会话与旁路用量读取。执行者池仅查询驱动声明的能力与钩子，不写 CLI 分支判断 |
-| `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs`、`src/index.mjs` | **离线探测与行为探针**：在守护进程外运行，只读检查本机已安装的 Node 包与独立二进制版本并产出 `data/global/clis.json` 清单；仅当显式传入 `--yes` 时下载安装工具链或 SpecLock Core |
-| `@harness-bus/agentd` | 守护进程 `daemon/agentd.mjs`；客户端 `client/index.mjs`；MCP 总线 `mcp/server.mjs`；调度扩展 `extension/agent-router.ts` | **核心调度与跨端总线**：包含 `core/` 八组核心领域模块、`daemon/` 服务组装与操作表、`mcp/` 模块化协议适配与六端全局挂载器、`pi-adapter/` ACP↔RPC 转换器及隔离回归测试套件 |
+| `@harness-bus/drivers` | `packages/drivers/index.mjs` | **零依赖驱动层**：八款 CLI 一工具一文件（`mcode`、`dsh`、`opencode`、`claude`、`codex`、`pi`、`kimi`、`agy`），声明启动命令、规则注入、供应商配置生成与旁路用量读取，并承接跨平台可执行文件自动探测；`pi` 适配器路径由上层注入，零跨包路径硬编码 |
+| `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs`、`src/index.mjs` | **离线探测与行为探针**：与守护进程共用 `~/.harness-bus` 数据目录定位与 `@harness-bus/drivers` 探测逻辑，只读检查本机 Node 包与独立二进制版本并产出 `global/clis.json`；仅显式传入 `--yes` 时下载安装工具链或 SpecLock Core |
+| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`mcp/server.mjs`、`extension/agent-router.ts`、`pi-adapter/index.mjs` | **核心调度与跨端总线**：包含五层十组 `core/`、零业务落盘的 `daemon/`、五文件共享 `client/` 工具箱、零 `core/` 依赖的 `mcp/` 与拍平后的 `extension/`，以及 `pi-adapter/` |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | **HTTP + SSE 薄网关**：仅监听本地回环地址，执行 `Host` / `Origin` 安全校验并将 REST 路由一对一映射为 `agentd` 客户端调用，原样转发 SSE 实时事件流，自身不保存业务状态 |
 | `@harness-bus/web` | `packages/web/src/main.tsx` | **可视化协同看板**：React + TypeScript + Vite 单页应用，支持项目与预设管理、执行者原地换型与探针预检、实时工具与思考流查看、排队插队/清空与人工接管 |
 
-### 2. `packages/agentd` 内部目录与单向依赖图
+### 2. `packages/agentd` 目录结构与五层十组单向依赖图
 
 ```
 packages/agentd/
-├─ core/          核心领域逻辑，分八组，每组有且仅有 index.mjs 一个重导出入口
-├─ daemon/        守护进程外壳：socket 服务、83 项操作（ops/ 七文件）、guard 权限与审计、事件环、回报投递、崩溃对账
-├─ client/        守护进程连接客户端（自动按需拉起守护进程、事件订阅与断线游标续传）
-├─ mcp/           跨客户端标准输入输出 MCP 总线（薄入口 server.mjs、config.mjs、context.mjs、stdio.mjs、tools/ 五领域工具模块、install.mjs）
-├─ extension/     项目内置调度器 pi 加载的 agent-router 扩展（席位目录查询、创建、派发、会话与交接工具）
-├─ pi-adapter/    将无原生 ACP 的 pi（--mode rpc）包装为标准 ACP 子进程（acp-adapter.mjs + mcp-bridge.ts）
+├─ core/          五层十组核心领域层，每个子目录有且仅有 index.mjs 唯一出口
+├─ daemon/        守护进程外壳：显式 boot() 装配、socket 服务、82 项薄操作（ops/ 七文件）、guard 权限护栏、事件环、回报聚合推送（零业务落盘）
+├─ client/        五文件共享客户端工具箱（index.mjs / protocol.mjs / connection.mjs / wait.mjs / format.mjs）
+├─ mcp/           跨客户端 stdio MCP 总线（仅依赖 client/index.mjs；含 index.mjs、server.mjs、config.mjs、context.mjs、stdio.mjs、install.mjs、tools/）
+├─ extension/     拍平后的内置调度器扩展（仅依赖 client/index.mjs；含 agent-router.ts、index.ts、daemon.ts、roster.ts、commands.ts、failure.ts、format.ts、params.ts、tools/）
+├─ pi-adapter/    将 pi（--mode rpc）包装为标准 ACP 子进程（index.mjs + acp-adapter.mjs + mcp-bridge.ts，仅依赖 core/pi/index.mjs）
 ├─ contexts/      内置提示词资产：4 套场景预设（presets/）、18 个角色模板（templates/）、规格角色与交接提示词
-├─ scripts/       restart-daemon.mjs（安全热重启）、run-isolated.mjs（隔离测试运行器）、run-unit.mjs（全量单测自动运行器）、mcp-install.mjs（六端一键挂载）
-└─ test/          40 套 unit/ 单元与契约门禁（自动全量发现执行）+ live/ 私有守护进程端到端集成测试
+├─ scripts/       restart-daemon.mjs、run-isolated.mjs、run-unit.mjs、mcp-install.mjs
+└─ test/          42 套 unit/ 单元与静态门禁（全自动发现执行）+ live/ 隔离端到端回归测试
 ```
 
-`core/` 八组严格保持单向有向无环依赖（由 `test/unit/layers-test.mjs` 静态扫描源码 `import` 强制守卫）：
+全仓严格执行**子目录单入口（Barrel Index）+ 零静态循环 + 五层十组单向依赖**（由 `test/unit/layers-test.mjs`、`ops-test.mjs`、`boot-purity-test.mjs` 自动静态与运行时守卫）：
 
 ```
-core/base      ◄── records, prompts, pi, specs
-core/base + core/records                     ◄── pool（含内部子组 pool/acp）
-core/base + core/pi + core/prompts + pool    ◄── dispatcher
-core/base + core/prompts + pool + records    ◄── projects
+第 0 层：core/base（零内部依赖）  +  packages/drivers（零内部依赖）
+第 1 层：core/records（-> base）
+         core/prompts（-> base）
+         core/pi（-> base）
+         core/specs（-> base）
+         core/env（-> base + drivers）
+第 2 层：core/providers（-> base, env + drivers）
+第 3 层：core/pool（-> base, records, env, providers + drivers）
+         └── 内部严格三级单向：support/ -> acp/ -> 顶层池管（registry / instances / probe）
+第 4 层：core/dispatcher（-> base, pi, prompts, env, providers, pool）
+         core/projects（-> base, prompts, records, env, providers, pool）
+外围层： daemon/（-> core/* 唯一出口，零业务落盘）
+         client/（-> core/base 协议常量）
+         mcp/ & extension/（-> 仅允许 client/index.mjs，严禁导入任何 core/ 模块）
+         pi-adapter/（-> 仅允许 core/pi/index.mjs）
 ```
 
 | 核心组 | 职责摘要 |
 | --- | --- |
-| `core/base` | 零内部依赖基础设施：数据目录解析（支持 `AGENTD_DATA_DIR` 隔离重定向）、统一原子落盘原语（`fs.mjs`，带进程号防并发与私有权限收紧）、`agentd.config.json` 读取、跨平台整棵子进程树销毁（`killTree`）、文本工具调用标记正则 |
-| `core/records` | 会话转录追加与游标分页读取（`transcripts.mjs`）、任务身份与最多 3 次重试计数（`tasks.mjs`）、在途任务预写日志（`journal.mjs`）、超长回复头尾裁剪与落盘（`reply.mjs`） |
-| `core/prompts` | 四套场景预设（`software-dev`、`multi-agent-arena`、`media-studio`、`benchmark-evolution`）与十八个执行者模板的解析、覆写与规则拼装 |
-| `core/pi` | 与 `pi --mode rpc` 通信的唯一实现（`PiRpc`，供项目调度器与 `pi-adapter` 共用）及 `models.json` 原子备份读写 |
-| `core/pool` | 执行者常驻池、进程总数上限与同类型并发启动互斥锁、全局自定义供应商存取与脱敏、离线模型与推理强度探测缓存（`probe.mjs`）、会话旁路元数据存储，以及 `pool/acp/`（`AcpClient`、`turn-runner.mjs`、`AcpTransport`、`Sessions`、`RunTracker`、`RunLog`、`PromptQueue`、`RulesChannel`、`StopHealth`） |
-| `core/specs` | 对接外部独立服务 SpecLock Core 的唯一适配层：服务定位与进程托管、项目与四类规格角色（`requirements` / `executor` / `tester` / `scanner`）专属密钥签发与吊销 |
-| `core/dispatcher` | 项目内置调度器 `pi` 进程的生命周期、回合队列、会话文件耗时统计与上下文自动压缩 |
-| `core/projects` | 按单向依赖拆分的项目管理域：路径防逃逸与目录扫描（`paths.mjs`）、单项目原子落盘注册表（`store.mjs`）、席位生命周期与原地换型（`instances.mjs`）、项目与调度器配置门面（`manager.mjs`）、守护进程级全局锁工作区解析与并发席位准备（`seat-resolver.mjs`）、会话交接归档（`handoff.mjs`） |
+| `core/base` | 零内部依赖基础设施：`~/.harness-bus` 数据目录解析（支持 `AGENTD_DATA_DIR` 覆盖）、统一原子落盘（`fs.mjs`）、`agentd.config.json` 懒加载配置（`loadConfig`/`CONFIG`）、跨平台整棵子进程树销毁（`killTree`）与主入口判定（`isMainModule`）、本地通信协议常量 |
+| `core/records` | 全仓唯一数据落盘、清理与统计大本营：转录分页（`transcripts.mjs`）、任务重试计数（`tasks.mjs`）、在途预写日志（`journal.mjs`）、崩溃任务对账与显式初始化（`recovery.mjs`）、回执与安全审计（`receipts.mjs`）、监控指标聚合（`metrics.mjs`）、待回报清单持久化（`reports.mjs`）、超长回复头尾裁剪与归档（`reply.mjs`，默认阈值 **3000 字**）、14 天日志清理与删项清理（`cleanup.mjs`） |
+| `core/prompts` | 四套场景预设（`software-dev`、`multi-agent-arena`、`media-studio`、`benchmark-evolution`）、十八个执行者模板、规格规则与统一执行者名单视图拼装（`roster.mjs`） |
+| `core/pi` | 与 `pi --mode rpc` 通信的唯一实现（`PiRpc`，供调度器与 `pi-adapter` 共用）及 `models.json` 原子读写 |
+| `core/specs` | 对接外部 SpecLock Core 的唯一适配层：服务托管、项目与四类规格角色令牌签发与吊销 |
+| `core/env` | 本机 CLI 安装清单读取（`install.mjs`）、驱动运行规格与超时/默认模型/思考选项工具（`config.mjs`，含 `PI_ADAPTER_PATH` 注入）、MCP 配置清洗与摘要（`mcp.mjs`） |
+| `core/providers` | 全局第三方供应商注册表、API Key 尾号脱敏、端点可达检测与按实例隔离的供应商配置生成（`store.mjs`） |
+| `core/pool` | 三级单向进程池：`support/`（会话元数据惰性刷盘、上下文指标、压缩、系统提示词、工具文本摘要）→ `acp/`（`AcpClient`、`process`、`transport`、`turn-runner`、`sessions`、`runs`、`log-writer`、`run-tracker`、`prompt-queue`、`rules-channel`、`health`，通过回调注入并发配额与同类型启动锁，不反向依赖全局池）→ 顶层池管（`registry`、`instances`、`probe`） |
+| `core/dispatcher` | 项目内置调度器 `pi` 进程生命周期、回合队列、会话文件耗时统计与上下文自动压缩 |
+| `core/projects` | 路径防逃逸与目录扫描（`paths.mjs`）、项目原子注册表（`store.mjs`）、席位生命周期与原地换型（`instances.mjs`）、显式初始化门面（`manager.mjs`）、全局锁工作区解析与并发席位扩容（`seat-resolver.mjs`）、会话交接归档（`handoff.mjs`） |
+
+### 3. 零导入期副作用与显式启动流水线（`daemon/agentd.mjs`）
+
+所有核心与外围模块在 `import` 阶段严格遵守**零隐式读盘、零填池、零进程退出钩子**（`store.mjs` 与 `log-writer.mjs` 的 `exit` 刷盘钩子均在首次脏写/写日志时惰性注册一次；`journal.mjs` 与 `tasks.mjs` 支持按需懒加载与显式初始化）。守护进程仅在作为主入口运行时执行 `boot()`，按确定顺序完成全量装配：
+
+1. 加载配置（`loadConfig()`）并清理超过 14 天的运行日志（`pruneAllRunLogs()`）；
+2. 初始化记录层（`initRecords()`：载入 `journal`、`tasks` 与待回报状态）；
+3. 注入跨组回调（`projects.setSpecMcpResolver(...)`）；
+4. 从磁盘水合项目与执行者席位入池（`projects.initProjects()`）；
+5. 对账上次异常退出留下的未闭合任务并标记中断回报（`recordInterruptedJobs()` + `interruptReports()`）；
+6. 接线后台回报与池内全部执行者事件回调（`initDispatchers()`）；
+7. 构建 82 项操作表、启动本地通信监听与空闲回收定时器（`startServer()` + `startLifecycle()`），并在退出时停止托管 SpecLock 服务。
 
 ---
 
-## 三、跨客户端 MCP 总线设计（`packages/agentd/mcp/`）
+## 三、跨端协议、前缀缓存与 MCP 总线
 
-1. **双帧兼容与模块化协议层（`server.mjs` + `stdio.mjs` + `context.mjs` + `tools/`）**
-   标准输入输出同时兼容换行分隔 JSON-RPC 2.0（MCP 2024-11-05 / 2025-03-26）与 `Content-Length` 头分帧，按来包格式原样应答；多个工具调用在单轮内并发执行，互不串行阻塞。20 个对外工具按领域拆分在 `mcp/tools/`（`projects`、`instances`、`sessions`、`delegate`、`run`）下，共享 `context.mjs` 的守护进程连接与阻塞等待器，`server.mjs` 仅保留薄启动入口以兼容既有外部挂载路径。
-2. **守护进程级免建项委托与多路并发（`core/projects/seat-resolver.mjs` + `mcp/tools/delegate.mjs`）**
-   - `agent_delegate`：接收目标 `cli`、可选 `cwd`（默认取调用方当前工作目录）、可选 `model` / `provider` / `effort` / `template` 与 `prompt`。核心编排通过 `project.provisionSeat` 下沉在单例 `agentd` 的全局互斥锁与短周期占位表内原子完成（跨多个外部客户端并发委托亦不撞车）：① 匹配既有项目根目录或子目录，若无则自动创建 `ws-<目录名>-<短哈希>` 工作区项目；② 若仅指定 `model` 未指定 `provider`，自动反查支持该 CLI 且包含该模型的全局供应商；③ 优先复用同目录空闲席位，若席位正忙或已占位则自动扩容创建兄弟席位（如 `auto-codex-2`），确保同轮及跨端并发调用真正并行；④ 默认开启干净新会话（`session: "new"`），亦支持 `"reuse"` 或指定历史会话续聊。
-   - `agent_fanout`：单次调用向 1～8 个目标 CLI/模型并行派发共享提示词或分项子任务，利用 `Promise.allSettled` 隔离单点故障并汇总对比耗时、工具步数与输出正文。
-3. **精简 / 完整双模式与零开销防套娃护栏**
-   - `--mode lite` 仅暴露 7 个高频互调与可观测工具（`agent_catalog`、`agent_delegate`、`agent_fanout`、`agent_overview`、`agent_wait_any`、`agent_tail`、`agent_queue`）；`--mode full` 暴露全部 20 项编排工具。
-   - `AcpClient` 启动任何执行者子进程时自动注入环境变量 `HARNESS_BUS_MANAGED_AGENT=<project>~<id>`。默认单跳上限（`maxDepth = 1`）下，受管子进程内拉起的 `harness-bus` MCP 在 `tools/list` 直接返回空数组 `[]`（零上下文消耗、彻底杜绝子代理套娃）；当显式配置 `--max-depth 2` 开启受控多跳时，`daemon/ops/run.mjs` 强制校验 `callDepth < maxDepth` 与 `callChain` 祖先链，任何回调自身或上游祖先实例的环形请求立即拒绝。
-4. **六端一键幂等挂载（`install.mjs`）**
-   针对 Antigravity（`~/.gemini/config/mcp_config.json`）、Claude Code（`~/.claude.json`）、Codex（`~/.codex/config.toml`）、Kimi Code（`~/.kimi-code/mcp.json`）、OpenCode（`~/.config/opencode/opencode.json`）与 Pi（`~/.pi/agent/mcp.json`）各自的原生结构执行临时文件原子写盘，保留用户原有配置与其他 MCP 服务，并支持自动清理历史旧服务名与一键卸载。
+1. **共享客户端工具箱（`packages/agentd/client/`）**
+   将通信端点解析（`protocol.mjs`）、断线自愈连接与按需拉起守护进程（`connection.mjs`）、统一事件+轮询任务等待器（`wait.mjs`，支持取消信号与进度回调）以及时长/指标格式化（`format.mjs`）收口到 `client/index.mjs`，供 `mcp/`、`extension/` 与 `backend/` 复用；超长回复截断统一在守护进程侧经 `fitReply` 完成并返回裁剪正文、原文路径与省略字数，外围进程完全不碰数据目录。
+2. **内置调度器前缀缓存保护（`extension/roster.ts`）**
+   静态调度规则固定留在顶层系统提示词中永不变动；动态执行者名单由守护进程 `instances` 操作统一产出（内置调度器与外部 MCP 共用同一数据源），`extension/roster.ts` 在每轮发送前以隐藏消息插在本轮用户输入之前，既保证名单实时准确又彻底保住模型侧系统提示词前缀缓存。
+3. **跨客户端 MCP 总线（`packages/agentd/mcp/`）**
+   - 双帧兼容（换行分隔 JSON-RPC 2.0 与 `Content-Length` 头分帧），单轮多工具并发执行；`--mode lite` 暴露 7 个高频工具，`--mode full` 暴露全部 20 个编排工具。
+   - `agent_delegate` / `agent_fanout` 经守护进程全局锁 `project.provisionSeat` 原子完成工作区匹配、供应商反查与忙席位自动扩容，跨端并发调用互不撞车。
+   - 受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth = 1` 下 `tools/list` 返回空数组 `[]` 防套娃，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
+   - `install.mjs` 支持 Antigravity、Claude Code、Codex、Kimi Code、OpenCode 与 Pi 六端一键幂等挂载与卸载。
+4. **全自动全链路契约校验（`test/unit/ops-test.mjs`）**
+   零手工维护契约对照表：直接静态扫描 `packages/web/src` 全部 `/api` 与 `EventSource` 请求碰撞 `packages/backend/src/server.mjs` 路由表，并扫描 `backend/`、`extension/`、`mcp/` 全部守护进程调用与 `guard.mjs` 权限白名单碰撞 `daemon/ops/` 实际操作表。
 
 ---
 
 ## 四、双向协议、高可靠自愈与可观测机制
 
-### 1. 双向 JSON-RPC 分流与无头权限策略（`transport.mjs` + `drivers/`）
-- **方法优先分流**：ACP 标准输入输出是双向对等通道——守护进程向子进程发请求（`initialize`、`session/prompt`，编号 `1, 2, 3, 4...`），子进程在运行中也会向守护进程发入站请求（`session/request_permission`，编号 `0, 1, 2, 3, 4...`）。`AcpTransport._onLine` 严格先分流所有携带 `msg.method` 的入站请求与通知，再匹配不含 `method` 的挂起响应，避免双向编号重合时将入站审批误判为 `session/prompt` 响应而吞包挂死。
-- **权限选项优选与无头沙盒对齐**：收到 `session/request_permission` 时优先匹配 `allow_always` / `allow_once` / `allow` 选项放行并刷新活跃信号；针对 `dsh` 在 Windows 下默认启用低完整性 AppContainer 导致命名管道与 Python `tempfile` 死锁的问题，驱动默认注入 `DSH_PERMISSION_MODE=danger-full-access`；针对 `codex` 默认工作区沙盒与 Guardian Review 自动审查阻断无头浏览器缓存目录的问题，驱动默认注入 `INITIAL_AGENT_MODE=agent-full-access`、在 `CODEX_CONFIG` 中关闭沙盒与审批审查，并将宿主机 `PLAYWRIGHT_BROWSERS_PATH` 同步注入子进程环境与 `shell_environment_policy` 白名单（宿主显式覆写环境变量时仍尊重宿主配置），与 `agy`、`kimi` 等无头执行器对齐，工作区边界统一由守护进程 `resolveInside` 把关。
-
-### 2. 四层异常自愈与超时保护（`turn-runner.mjs` + `client.mjs` + `config.mjs`）
-1. **僵尸会话锁自愈**：部分 CLI（如 Kimi）在异常中断后内部回合锁未释放，后续提问持续报错 `another turn is already in progress`。`AcpClient._promptTurn` 在三次退避重试仍遇忙锁冲突时，自动终止当前子进程、重新拉起并携带原工作目录 `session/resume` 挂载同一 `sessionId` 继续执行，避免原会话报废。
-2. **上游流闪断指数退避续跑**：识别连接重置（`ECONNRESET`、`terminated`、`fetch failed`）、`502/503/504` 网关异常、过载及流中途子进程意外退出，自动按 `2s`、`5s` 退避重连并向原会话发送续接提示，最多自动续跑 2 次。
-3. **半途停摆自动追问（Nudge）**：当模型停在纯思考或工具返回后未输出结论，或将工具调用误写为普通文本标记（`<｜DSML｜`、`<function=…>`）时，自动在同一会话内最多追问 2 次督促收尾。
-4. **软硬双阶段超时与熔断**：常规无工具静默超限（默认 4 分钟）、未闭合工具无动静超限（`STUCK_TOOL_MS`，默认 5 分钟）或单轮总时长超限（2 小时）时，先发 `session/cancel` 给 15 秒宽限期，逾期未退则调用 `killTree` 强杀整棵进程树；30 分钟内强杀满 3 次自动熔断标记为 `unstable`，直至人工恢复。
-
-### 3. 实时阶段追踪、事件等待与预写日志对账
-- **细粒度运行态快照**：`RunTracker` 与 `RunLog.tail` 实时记录距上次信号毫秒数（`idleMs`）、当前阶段（`tool` / `thought` / `text` / `starting`）、未闭合工具数与已挂起毫秒数（`openToolMs` / `openToolSummary`）及最近 40 条有界工具调用轨迹（`toolTrace`）。`agent_tail` 支持 `tools`（仅看工具轨迹与错误，过滤数千字思考噪声）、`summary` 与 `full` 三种模式；`agent_wait_any` 基于实时事件订阅在任一任务结束、报错或超过静默预警阈值（`stallWarn`）时零延迟返回。
-- **崩溃对账（不静默重跑）**：每次运行开始写 `journal.jsonl` 的 `start`，结束写 `end`；守护进程异常重启时对未闭合记录单次补写 `interrupted` 回执并通知对应会话，绝不后台静默重跑可能带有文件副作用的半成品编码任务。
+1. **双向 JSON-RPC 方法优先分流与无头沙盒对齐（`transport.mjs` + `drivers/`）**
+   `AcpTransport._onLine` 严格先分流含 `msg.method` 的入站请求/通知，再匹配不含 `method` 的挂起响应，避免双向编号碰撞。收到权限审批优先放行；无头驱动对齐完全访问并避开沙盒阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`），工作区边界统一由 `resolveInside` 把关。
+2. **四层异常自愈与超时保护（`turn-runner.mjs` + `client.mjs` + `env/config.mjs`）**
+   - 僵尸会话锁自愈（三次退避仍忙则重启子进程并带原 `cwd` 执行 `session/resume` 挂载原会话）；
+   - 上游流闪断指数退避续跑（`2s` / `5s`，最多 2 次）；
+   - 半途停摆或误输出文本工具标记（`<｜DSML｜`、`<function=…>`）时自动同会话追问（最多 2 次）；
+   - 无工具静默（4 分钟）、挂起工具（5 分钟）与总时长（2 小时）软硬双阶段超时（先 `session/cancel` 给 15 秒宽限，再 `killTree` 整树回收），30 分钟强杀满 3 次自动熔断为 `unstable`。
+3. **实时阶段追踪与崩溃对账**
+   `RunTracker` 与 `RunLog.tail` 持续追踪 `idleMs`、当前阶段、未闭合工具挂起时长与最近 40 条工具轨迹；`journal.jsonl` 异常重启时仅补写一次 `interrupted` 回执与会话提示，绝不后台静默重跑半成品编码任务。
 
 ---
 
 ## 五、数据目录布局
 
-所有运行期状态集中在 `packages/agentd/data/`（已被 Git 忽略，测试通过 `AGENTD_DATA_DIR` 指向临时私有目录）：
+默认使用用户主目录下的 `~/.harness-bus`（可通过 `AGENTD_DATA_DIR` 重定向，测试必须隔离指向临时目录）：
 
 ```
-data/
+~/.harness-bus/
 ├─ agentd.endpoint.json          客户端发现当前守护进程端点与 PID
 ├─ global/                       设备级共享配置（删单个项目不影响）
-│   ├─ providers.json            全局第三方供应商配置（落盘含密钥，接口查询仅回显尾号掩码 keyHint）
+│   ├─ providers.json            全局第三方供应商配置（接口查询仅回显尾号掩码 keyHint）
 │   ├─ presets.json              用户自定义或覆写的场景预设
 │   ├─ clis.json                 preflight 生成的本机 CLI 路径与版本清单
 │   ├─ audit.jsonl               guard.mjs 拦截越权调用的安全审计记录
@@ -138,7 +160,8 @@ data/
     ├─ tasks.json                任务身份与尝试次数记录
     ├─ receipts.jsonl            历史运行回执（带基于 size+mtimeMs 校验与写穿失效的内存缓存）
     ├─ journal.jsonl             在途任务预写日志（配合 interrupted.json 启动对账）
-    ├─ results/                  超 6000 字长回复的完整原文归档
+    ├─ reports.json              待投递至内置调度器的后台回报清单
+    ├─ results/                  超 3000 字长回复的完整原文归档（按项目滚动保留最新 200 份）
     ├─ handoffs/<执行者>/        人工确认后的会话交接文档归档
     ├─ rules/ & provider-config/ 每次启动按需重写的进程级规则与供应商临时配置
     └─ runs/                     单次运行的流式文本日志（超 14 天自动清理）

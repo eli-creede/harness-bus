@@ -2,19 +2,20 @@
 
 仓库级编码代理规则（完整架构见 `ARCHITECTURE.md`，评审核查表见 `reports/code-review.md`）。
 
-## 1. 模块分层红线（由 `layers-test.mjs` / `ops-test.mjs` 静态守卫）
+## 1. 模块分层与边界红线（由 `layers-test.mjs` / `ops-test.mjs` / `boot-purity-test.mjs` 静态与单测守卫）
 
-- **`packages/drivers`**：八款 CLI 一工具一文件，仅经 `index.mjs` 导出；零内部依赖。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
-- **`packages/agentd/core`**：分 `base`、`records`、`prompts`、`pi`、`pool`、`specs`、`dispatcher`、`projects` 八组，组外只能导入各组 `index.mjs`，严禁反向依赖 `daemon/`、`client/`、`mcp/`、`extension/`、`pi-adapter/`。
-- **`packages/agentd/daemon`**：`ops/` 下各文件互不导入，外部严禁直接导入 `daemon/`；业务规则统一收敛在 `agentd`。
-- **`packages/agentd/mcp`**：零第三方运行时依赖，仅通过 `client/index.mjs` 与守护进程通信并复用 `core/records/index.mjs` 裁剪输出。
+- **全仓子目录单入口 + 零循环**：每个功能子目录必配唯一 `index.mjs`/`index.ts` 出口，外部禁绕过出口直引内部文件；全仓导入图严禁静态循环。
+- **`packages/drivers`**：八款 CLI 一工具一文件，仅经 `index.mjs` 导出；零内部依赖，承接共享跨平台二进制探测；适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
+- **`packages/agentd/core`**：五层十组严格单向依赖——`base`；`records`、`prompts`、`pi`、`specs`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`dispatcher`、`projects`。严禁反向依赖 `daemon/`、`client/`、`mcp/`、`extension/`、`pi-adapter/`。
+- **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/` 互不导入；`mcp/` 与 `extension/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
+- **零导入期副作用**：模块导入不得隐式读盘、填池或挂进程退出钩子，统一由 `daemon/agentd.mjs` 显式 `boot()` 按序装配。
 - **`packages/preflight` / `backend` / `web`**：`preflight` 无 `--yes` 只读探测；`backend` 只做路由、安全校验与 SSE 转发，不写调度逻辑；`web` 仅走 `/api`，禁原始 HTML 注入汇点。
 
 ## 2. 编码、测试与提交纪律
 
-- **原生优先 + Code is Spec**：后端与 MCP 用原生 ESM（`.mjs`），前端与扩展用 TypeScript；非必要不加第三方运行时依赖。源码仅留极少量不可推断的核心不变量单行注释，严禁文件头长说明、分节横幅与复述代码注释。
-- **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染共享 `data/` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
-- **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`。提交采用 Conventional Commits。
+- **原生优先 + 代码即唯一真相**：后端与 MCP 用原生 ESM（`.mjs`），前端与扩展用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验前端 ↔ 后端 ↔ 守护进程全链路。
+- **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染 `~/.harness-bus` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
+- **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`。提交采用 Conventional Commits。
 
 ## 3. 十条历史踩坑铁律
 
