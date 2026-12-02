@@ -1,4 +1,4 @@
-import { CANCEL_GRACE_MS, CONFIG, IDLE_RUN_MS } from '../../env/index.mjs';
+import { CANCEL_GRACE_MS, CONFIG, idleRunMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
 import { entry, maybeCompact, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
@@ -319,7 +319,7 @@ export class AcpClient {
     this.tracker.sink = fn;
   }
 
-  startPrompt(text, { timeoutMs = IDLE_RUN_MS, cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs = idleRunMs(), cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,

@@ -1,4 +1,4 @@
-import { MAX_PROCESSES, aliveCount, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
+import { aliveCount, maxProcesses, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
 import { projectPath } from '../../core/base/index.mjs';
 import { savedContext } from '../../core/dispatcher/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
@@ -109,7 +109,7 @@ export function projectOps(ctx) {
         instances: withInterrupted(p.instances, (i) => i.key),
         dispatcher: { provider: projects.dispatcherProvider(p.id), alive: Boolean(dispatchers.get(p.id)?.child), busy: Boolean(dispatchers.get(p.id)?.busy), compactAt: projects.dispatcherCompactAt(p.id), compactions: dispatchers.get(p.id)?.compactions() ?? 0, queued: (dispatchers.get(p.id)?.queue ?? []).map((m) => m.slice(0, 300)), context: (dispatchers.get(p.id)?.child ? dispatchers.get(p.id)?.context : null) ?? savedContext(projectPath(p.id, 'dispatcher-sessions')) },
       })),
-      limits: { maxProcesses: MAX_PROCESSES, alive: aliveCount(), idleMinutes: ctx.idleInstanceMs / 60_000 },
+      limits: { maxProcesses: maxProcesses(), alive: aliveCount(), idleMinutes: ctx.idleInstanceMs / 60_000 },
     }),
 
     'project.updateDispatcher': async ({ project, compactAt, provider, preset, prompts }) => {

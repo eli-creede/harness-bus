@@ -1,13 +1,15 @@
 import '../lib/isolate.mjs';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const { PROJECTS_DIR } = await import('../../core/base/index.mjs');
+const { GLOBAL_DIR, PROJECTS_DIR } = await import('../../core/base/index.mjs');
 const { AGENTS } = await import('../../core/env/index.mjs');
 const { pool, probeModels } = await import('../../core/pool/index.mjs');
+const { getTemplate, listTemplates, removeTemplate, saveTemplate } = await import('../../core/prompts/index.mjs');
 const { saveProvider, providerForDispatcher } = await import('../../core/providers/index.mjs');
-const { addInstance, clearSeatReservation, createProject, provisionSeat, removeProject, updateInstance } = await import('../../core/projects/index.mjs');
+const { addInstance, clearSeatReservation, createProject, ensureInside, provisionSeat, removeProject, updateInstance } = await import('../../core/projects/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');
 const { check } = await import('../lib/scheduler.mjs');
@@ -97,6 +99,45 @@ try {
 
   await updateInstance('fixproj', 'coder', { role: '' });
   check('M8: clearing role updates in-memory agent.role to null', pool.get('fixproj~coder').role === null);
+
+  // P1-2: user templates persist strictly inside AGENTD_DATA_DIR without mutating built-in contexts/templates
+  const builtInDir = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'contexts', 'templates');
+  const builtInTesterFile = join(builtInDir, 'tester.md');
+  const builtInTesterBefore = readFileSync(builtInTesterFile, 'utf8');
+  saveTemplate({ id: 'p1-custom', name: 'P1 Custom', prompt: 'custom rules' });
+  const userTplDir = join(GLOBAL_DIR, 'templates');
+  check(
+    'P1-2: saving custom template writes only into AGENTD_DATA_DIR and never touches contexts/templates',
+    existsSync(join(userTplDir, 'p1-custom.md')) && !existsSync(join(builtInDir, 'p1-custom.md')) && getTemplate('p1-custom')?.prompt === 'custom rules',
+  );
+  saveTemplate({ id: 'tester', name: 'Overridden Tester', prompt: 'overridden tester rules' });
+  check(
+    'P1-2: overriding built-in template overlays in DATA_DIR while built-in file stays untouched',
+    getTemplate('tester')?.prompt === 'overridden tester rules' && readFileSync(builtInTesterFile, 'utf8') === builtInTesterBefore,
+  );
+  removeTemplate('tester');
+  check(
+    'P1-2: deleting built-in template tombstones in DATA_DIR without deleting built-in source file',
+    getTemplate('tester') === null && !listTemplates().some((t) => t.id === 'tester') && existsSync(builtInTesterFile) && readFileSync(builtInTesterFile, 'utf8') === builtInTesterBefore,
+  );
+  saveTemplate({ id: 'tester', name: 'Restored Tester', prompt: 'restored rules' });
+  check('P1-2: re-saving a deleted built-in template clears its tombstone', getTemplate('tester')?.prompt === 'restored rules' && listTemplates().some((t) => t.id === 'tester'));
+  removeTemplate('p1-custom');
+  check('P1-2: deleting custom template removes its file from DATA_DIR', !existsSync(join(userTplDir, 'p1-custom.md')) && getTemplate('p1-custom') === null);
+
+  // P1-3: ensureInside validates ancestor symlinks before mkdirSync so no directory is created outside root
+  const outsideDir = join(tmp, 'outside-target');
+  mkdirSync(outsideDir, { recursive: true });
+  const escapeLink = join(projRoot, 'escape-link');
+  symlinkSync(outsideDir, escapeLink, process.platform === 'win32' ? 'junction' : 'dir');
+  const escapedNested = join(outsideDir, 'must-not-be-created');
+  let symlinkBlocked = false;
+  try {
+    ensureInside(projRoot, 'escape-link/must-not-be-created');
+  } catch (err) {
+    symlinkBlocked = /resolves outside/.test(err.message);
+  }
+  check('P1-3: ensureInside rejects symlink escape before mkdirSync creates any directory outside root', symlinkBlocked && !existsSync(escapedNested));
 
   await removeProject('fixproj', { force: true });
   check('H4: removeProject cleans up entire project folder with zero orphans', !existsSync(join(PROJECTS_DIR, 'fixproj')) && !existsSync(leakedDispatcherDir));

@@ -41,12 +41,16 @@ writeFileSync(
 const exitBefore = process.listenerCount('exit');
 
 const base = await import('../../core/base/index.mjs');
-const records = await import('../../core/records/index.mjs');
+await import('../../core/env/index.mjs');
+await import('../../core/providers/index.mjs');
 const poolMod = await import('../../core/pool/index.mjs');
+await import('../../core/specs/index.mjs');
+const records = await import('../../core/records/index.mjs');
 const projects = await import('../../core/projects/index.mjs');
 const dispatchers = await import('../../daemon/dispatchers.mjs');
 const agentd = await import('../../daemon/agentd.mjs');
 
+check('importing core + daemon triggers zero CONFIG disk reads', base.isConfigLoaded() === false, String(base.isConfigLoaded()));
 check('importing core + daemon registers zero process exit hooks', process.listenerCount('exit') === exitBefore, `before=${exitBefore} after=${process.listenerCount('exit')}`);
 check('importing core/projects does not implicitly populate pool', poolMod.pool.size === 0, String(poolMod.pool.size));
 check('importing core/projects does not implicitly load project records', projects.listProjects().length === 0, String(projects.listProjects().length));

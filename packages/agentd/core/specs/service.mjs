@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR } from '../base/index.mjs';
+import { GLOBAL_DIR, killTree } from '../base/index.mjs';
 import { call } from './client.mjs';
-import { CORE_PORT, HOME_DIR, coreDir, readGlobal, venvPython, writeGlobal } from './config.mjs';
+import { HOME_DIR, coreDir, corePort, readGlobal, venvPython, writeGlobal } from './config.mjs';
 
 const log = (...a) => process.stderr.write(`[specs] ${a.join(' ')}\n`);
 const ENV = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
@@ -14,7 +14,7 @@ export function baseUrl() {
     if (port) return `http://127.0.0.1:${port}`;
   } catch {
   }
-  return `http://127.0.0.1:${CORE_PORT}`;
+  return `http://127.0.0.1:${corePort()}`;
 }
 
 export async function health() {
@@ -52,7 +52,7 @@ export function ensureInitialised(python) {
   if (have.adminKey && existsSync(join(HOME_DIR, 'config.toml'))) return have.adminKey;
   mkdirSync(GLOBAL_DIR, { recursive: true });
   const existing = existsSync(join(HOME_DIR, 'config.toml'));
-  const out = speclock(python, ['init', '--port', String(CORE_PORT), '--project', 'scaffold', ...(existing ? ['--new-admin', '--revoke-old'] : [])], GLOBAL_DIR);
+  const out = speclock(python, ['init', '--port', String(corePort()), '--project', 'scaffold', ...(existing ? ['--new-admin', '--revoke-old'] : [])], GLOBAL_DIR);
   const key = out.match(/human-[0-9a-f]{16,}/)?.[0];
   if (!key) throw new Error('speclock init did not print an admin key');
   writeGlobal({ ...have, adminKey: key });
@@ -92,7 +92,7 @@ export function ensureRunning() {
 
 export function stop() {
   if (child) {
-    child.kill();
+    killTree(child);
     child = null;
   }
 }

@@ -5,18 +5,18 @@ import { CONFIG, GLOBAL_DIR, atomicWriteFile, atomicWriteJson, projectPath } fro
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-const section = CONFIG.speclock ?? {};
+const section = () => CONFIG.speclock ?? {};
 
 const isCore = (dir) => existsSync(join(dir, 'pyproject.toml')) && existsSync(join(dir, 'packages', 'config'));
 export const OWN_CORE_DIR = join(GLOBAL_DIR, 'tools', 'speclock-core');
 const SIBLING_CORE_DIR = join(ROOT, '..', '..', '..', 'speclock-core');
 export function coreDir() {
-  const configured = process.env.AGENTD_SPECLOCK_DIR || section.dir;
+  const configured = process.env.AGENTD_SPECLOCK_DIR || section().dir;
   if (configured) return configured;
   return [OWN_CORE_DIR, SIBLING_CORE_DIR].find(isCore) ?? OWN_CORE_DIR;
 }
-export const CORE_PORT = Number(process.env.AGENTD_SPECLOCK_PORT || section.port || 47821);
-export const CORE_URL = `http://127.0.0.1:${CORE_PORT}`;
+export const corePort = () => Number(process.env.AGENTD_SPECLOCK_PORT || section().port || 47821);
+export const coreUrl = () => `http://127.0.0.1:${corePort()}`;
 
 export const HOME_DIR = join(GLOBAL_DIR, '.speclock');
 const GLOBAL_FILE = join(GLOBAL_DIR, 'specs.json');

@@ -1,9 +1,11 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteFile } from '../base/index.mjs';
+import { GLOBAL_DIR, atomicWriteFile, atomicWriteJson } from '../base/index.mjs';
 import { CONTEXTS, executorRules, isSpecRole, specRules, stripComments } from './rules.mjs';
 
-const DIR = process.env.AGENTD_TEMPLATES_DIR || join(CONTEXTS, 'templates');
+const BUILTIN_DIR = join(CONTEXTS, 'templates');
+const userDir = () => process.env.AGENTD_TEMPLATES_DIR || join(GLOBAL_DIR, 'templates');
+const deletedFile = () => join(userDir(), '.deleted.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const KEYS = ['name', 'role', 'dir', 'type', 'model', 'spec'];
 const ALL_KEYS = [...KEYS, 'preset'];
@@ -38,19 +40,63 @@ function render(t) {
   return `---\n${lines.join('\n')}\n---\n\n${String(t.prompt ?? '').trim()}\n`;
 }
 
-function read(id) {
+function readDeleted() {
   try {
-    return parse(id, readFileSync(join(DIR, `${id}.md`), 'utf8'));
+    const data = JSON.parse(readFileSync(deletedFile(), 'utf8'));
+    return new Set(Array.isArray(data) ? data.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDeleted(set) {
+  const file = deletedFile();
+  if (set.size === 0) {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+    }
+    return;
+  }
+  atomicWriteJson(file, [...set].sort());
+}
+
+function readFrom(dir, id) {
+  try {
+    return parse(id, readFileSync(join(dir, `${id}.md`), 'utf8'));
   } catch {
     return null;
   }
 }
 
+const hasBuiltIn = (id) => existsSync(join(BUILTIN_DIR, `${id}.md`));
+
+function read(id, deleted = readDeleted()) {
+  const user = readFrom(userDir(), id);
+  if (user) return user;
+  if (deleted.has(id)) return null;
+  return readFrom(BUILTIN_DIR, id);
+}
+
 export function listTemplates() {
-  if (!existsSync(DIR)) return [];
-  return readdirSync(DIR)
-    .filter((f) => f.endsWith('.md'))
-    .map((f) => read(f.slice(0, -3)))
+  const deleted = readDeleted();
+  const ids = new Set();
+  if (existsSync(BUILTIN_DIR)) {
+    for (const f of readdirSync(BUILTIN_DIR)) {
+      if (f.endsWith('.md')) {
+        const id = f.slice(0, -3);
+        if (!deleted.has(id)) ids.add(id);
+      }
+    }
+  }
+  const uDir = userDir();
+  if (existsSync(uDir)) {
+    for (const f of readdirSync(uDir)) {
+      if (f.endsWith('.md')) ids.add(f.slice(0, -3));
+    }
+  }
+  return [...ids]
+    .map((id) => read(id, deleted))
     .filter(Boolean)
     .sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -65,16 +111,25 @@ export function saveTemplate({ id, name, role, dir, type, model, spec, preset, p
   if (spec && !isSpecRole(spec)) throw new Error(`unknown spec role "${spec}"; use requirements, executor, tester, scanner, or leave it empty`);
   const t = { id, name: oneLine(name) || id, role: oneLine(role).slice(0, 500), dir: oneLine(dir) || '.', type: oneLine(type), model: oneLine(model).slice(0, 200), spec: oneLine(spec), preset: oneLine(preset).slice(0, 40), prompt: String(prompt ?? '') };
   if (/^(\/|[A-Za-z]:|\\)/.test(t.dir) || t.dir.split(/[\\/]/).includes('..')) throw new Error('a template directory is inside the project: "." or a relative path');
-  const file = join(DIR, `${id}.md`);
+  const file = join(userDir(), `${id}.md`);
   atomicWriteFile(file, render(t));
-  return read(id);
+  const deleted = readDeleted();
+  if (deleted.delete(id)) writeDeleted(deleted);
+  return read(id, deleted);
 }
 
 export function removeTemplate(id) {
   checkId(id);
-  const file = join(DIR, `${id}.md`);
-  if (!existsSync(file)) throw new Error(`unknown template "${id}"`);
-  rmSync(file);
+  const userFile = join(userDir(), `${id}.md`);
+  const hasUser = existsSync(userFile);
+  const builtIn = hasBuiltIn(id);
+  const deleted = readDeleted();
+  if (!hasUser && (!builtIn || deleted.has(id))) throw new Error(`unknown template "${id}"`);
+  if (hasUser) rmSync(userFile, { force: true });
+  if (builtIn) {
+    deleted.add(id);
+    writeDeleted(deleted);
+  }
   return { removed: id };
 }
 

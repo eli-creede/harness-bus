@@ -33,8 +33,8 @@ export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getD
 
 export const driverOf = getDriver;
 
-export const IDLE_RUN_MS = Number(process.env.AGENTD_IDLE_RUN_MS) || (Number(CONFIG?.limits?.idleRunMin) > 0 ? Number(CONFIG.limits.idleRunMin) * 60_000 : 240_000);
-export const STUCK_TOOL_MS = Number(process.env.AGENTD_STUCK_TOOL_MS) || (Number(CONFIG?.limits?.stuckToolMin) > 0 ? Number(CONFIG.limits.stuckToolMin) * 60_000 : 300_000);
+export const idleRunMs = () => Number(process.env.AGENTD_IDLE_RUN_MS) || (Number(CONFIG?.limits?.idleRunMin) > 0 ? Number(CONFIG.limits.idleRunMin) * 60_000 : 240_000);
+export const stuckToolMs = () => Number(process.env.AGENTD_STUCK_TOOL_MS) || (Number(CONFIG?.limits?.stuckToolMin) > 0 ? Number(CONFIG.limits.stuckToolMin) * 60_000 : 300_000);
 export const MAX_RUN_MS = Number(process.env.AGENTD_MAX_RUN_MS) || 2 * 60 * 60_000;
 export const CANCEL_GRACE_MS = Number(process.env.AGENTD_CANCEL_GRACE_MS) || 15_000;
 export const START_ATTEMPTS = 3;
@@ -43,8 +43,8 @@ export const log = (...a) => process.stderr.write(`[agent-pool] ${a.join(' ')}\n
 
 export { CONFIG };
 
-export const FORCED_STOP_LIMIT = Number(CONFIG?.limits?.forcedStopLimit) || 3;
-export const FORCED_STOP_WINDOW_MS = (Number(CONFIG?.limits?.forcedStopWindowMin) || 30) * 60_000;
+export const forcedStopLimit = () => Number(CONFIG?.limits?.forcedStopLimit) || 3;
+export const forcedStopWindowMs = () => (Number(CONFIG?.limits?.forcedStopWindowMin) || 30) * 60_000;
 
 export function defaultModelFor(type) {
   return CONFIG?.defaultModels?.[type] ?? null;

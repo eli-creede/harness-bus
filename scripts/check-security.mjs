@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -63,9 +64,13 @@ for (const f of [...new Set([...tracked, ...distFiles])]) {
 console.log(`  ${distHits === 0 ? '✓' : '✗'} 扫描工作区与前端产物 …… ${distHits === 0 ? '通过（0 命中）' : `失败（${distHits} 命中）`}`);
 if (distHits > 0) failed = true;
 
+const dataDir = process.env.AGENTD_DATA_DIR ? resolve(process.env.AGENTD_DATA_DIR) : join(homedir(), '.harness-bus');
 const logFiles = [
-  ...walkFiles(join(ROOT, 'logs')),
-  ...walkFiles(join(ROOT, 'packages', 'agentd', 'data', 'global')).filter((f) => f.endsWith('.log')),
+  ...new Set([
+    ...walkFiles(join(ROOT, 'logs')),
+    ...walkFiles(join(dataDir, 'global')).filter((f) => f.endsWith('.log')),
+    ...walkFiles(join(ROOT, 'packages', 'agentd', 'data', 'global')).filter((f) => f.endsWith('.log')),
+  ]),
 ];
 let logHits = 0;
 for (const f of logFiles) {

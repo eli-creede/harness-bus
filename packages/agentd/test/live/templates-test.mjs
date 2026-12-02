@@ -5,7 +5,6 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'agentd-tpl-'));
 process.env.AGENTD_TEMPLATES_DIR = join(tmp, 'templates');
 const T = await import('../../core/prompts/templates.mjs');
-delete process.env.AGENTD_TEMPLATES_DIR;
 const { executorRules } = await import('../../core/prompts/rules.mjs');
 const { buildInstance } = await import('../../core/pool/index.mjs');
 const { Scheduler, check } = await import('../lib/scheduler.mjs');
@@ -21,7 +20,7 @@ const fails = (fn, re, name) => {
   }
 };
 
-check('no templates to begin with', T.listTemplates().length === 0);
+check('built-in templates are present and custom id is absent to begin with', T.listTemplates().some((x) => x.id === 'tester') && !T.getTemplate('spec-x'));
 const saved = T.saveTemplate({ id: 'spec-x', name: 'spec-x', role: 'writes specs\nand contracts', dir: '', type: 'pi', model: '', prompt: '## Rules\n\n1. be exact\n\n<!-- a note for editors -->\n2. keep: colons: fine' });
 check('it is saved and read back', saved.id === 'spec-x' && saved.role === 'writes specs and contracts' && saved.type === 'pi' && saved.dir === '.', JSON.stringify(saved).slice(0, 120));
 const file = readFileSync(join(tmp, 'templates', 'spec-x.md'), 'utf8');
@@ -49,6 +48,7 @@ check('and the rules file is written again', readFileSync(a.status().rules.file,
 T.removeTemplate('plain');
 fails(() => T.removeTemplate('plain'), /unknown template/, 'removing one that is gone is refused');
 await a.shutdown();
+delete process.env.AGENTD_TEMPLATES_DIR;
 
 const tag = Date.now().toString(36);
 const id = `zz-test-${tag}`;

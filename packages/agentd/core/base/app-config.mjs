@@ -7,6 +7,10 @@ const CONFIG_FILE = process.env.AGENTD_CONFIG || join(ROOT, 'agentd.config.json'
 
 let cachedConfig = null;
 
+export function isConfigLoaded() {
+  return cachedConfig !== null;
+}
+
 export function loadConfig() {
   try {
     cachedConfig = existsSync(CONFIG_FILE) ? (JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) ?? {}) : {};

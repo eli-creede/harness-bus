@@ -19,7 +19,7 @@
 │ agentd（单例常驻守护进程，显式 boot() 装配，按需后台自启，空闲回收，有在途任务拒绝停机）           │
 │                                                                                                  │
 │  · core/base & env & providers  路径/配置/进程树、本机工具清单与驱动规格、全局供应商与脱敏        │
-│  · core/records                 全仓唯一数据落盘大本营（转录/流水/任务/回执/指标/回报/3000字裁剪） │
+│  · core/records                 运行记录与审计落盘（转录/流水/任务/回执/审计/指标/回报/3000字裁剪） │
 │  · core/pool                    三级单向常驻进程池（support -> acp -> 顶层池管与连通探针）        │
 │  · core/prompts & specs         4 套场景预设 + 18 个角色模板、可选 SpecLock Core 托管             │
 │  · core/dispatcher & projects   内置调度器生命周期、项目注册表、防逃逸与并发席位调度              │
@@ -31,7 +31,7 @@
 ```
 
 ### 为什么采用单例常驻守护进程与单一写入者
-编码代理进程的生命周期不应绑死在单个终端或一次 MCP 调用上；同时若多个外围入口同时直连核心层或写盘，极易出现状态漂移、缓存失效与文件竞争。收敛至单例 `agentd` 后，所有数据落盘均由 `core/records` 独占完成，外围入口（`mcp/`、`extension/`、`backend/`）统一经 `client/index.mjs` 通信，确保全端看到的都是同一份实时进程池、会话标签与工具调用流。
+编码代理进程的生命周期不应绑死在单个终端或一次 MCP 调用上；同时若多个外围入口同时直连核心层或写盘，极易出现状态漂移、缓存失效与文件竞争。收敛至单例 `agentd` 后，各 `core/` 领域按职责自行管理持久化，而 `daemon/` 不执行任何业务数据 I/O（其中 `core/records/` 负责转录、预写日志、任务、回执、安全审计、指标、待回报清单、超长回复归档与日志清理），外围入口（`mcp/`、`extension/`、`backend/`）统一经 `client/index.mjs` 通信，确保全端看到的都是同一份实时进程池、会话标签与工具调用流。
 
 ---
 
@@ -85,7 +85,7 @@ packages/agentd/
 | 核心组 | 职责摘要 |
 | --- | --- |
 | `core/base` | 零内部依赖基础设施：`~/.harness-bus` 数据目录解析（支持 `AGENTD_DATA_DIR` 覆盖）、统一原子落盘（`fs.mjs`）、`agentd.config.json` 懒加载配置（`loadConfig`/`CONFIG`）、跨平台整棵子进程树销毁（`killTree`）与主入口判定（`isMainModule`）、本地通信协议常量 |
-| `core/records` | 全仓唯一数据落盘、清理与统计大本营：转录分页（`transcripts.mjs`）、任务重试计数（`tasks.mjs`）、在途预写日志（`journal.mjs`）、崩溃任务对账与显式初始化（`recovery.mjs`）、回执与安全审计（`receipts.mjs`）、监控指标聚合（`metrics.mjs`）、待回报清单持久化（`reports.mjs`）、超长回复头尾裁剪与归档（`reply.mjs`，默认阈值 **3000 字**）、14 天日志清理与删项清理（`cleanup.mjs`） |
+| `core/records` | 运行记录、审计、清理与统计大本营（各 `core/` 领域自行管理专属配置持久化，`daemon/` 零业务数据 I/O）：转录分页（`transcripts.mjs`）、任务重试计数（`tasks.mjs`）、在途预写日志（`journal.mjs`）、崩溃任务对账与显式初始化（`recovery.mjs`）、回执与安全审计（`receipts.mjs`）、监控指标聚合（`metrics.mjs`）、待回报清单持久化（`reports.mjs`）、超长回复头尾裁剪与归档（`reply.mjs`，默认阈值 **3000 字**）、14 天日志清理与删项清理（`cleanup.mjs`） |
 | `core/prompts` | 四套场景预设（`software-dev`、`multi-agent-arena`、`media-studio`、`benchmark-evolution`）、十八个执行者模板、规格规则与统一执行者名单视图拼装（`roster.mjs`） |
 | `core/pi` | 与 `pi --mode rpc` 通信的唯一实现（`PiRpc`，供调度器与 `pi-adapter` 共用）及 `models.json` 原子读写 |
 | `core/specs` | 对接外部 SpecLock Core 的唯一适配层：服务托管、项目与四类规格角色令牌签发与吊销 |
@@ -149,6 +149,7 @@ packages/agentd/
 ├─ global/                       设备级共享配置（删单个项目不影响）
 │   ├─ providers.json            全局第三方供应商配置（接口查询仅回显尾号掩码 keyHint）
 │   ├─ presets.json              用户自定义或覆写的场景预设
+│   ├─ templates/                用户自定义、覆写或删除标记的角色模板（内置模板目录严格只读）
 │   ├─ clis.json                 preflight 生成的本机 CLI 路径与版本清单
 │   ├─ audit.jsonl               guard.mjs 拦截越权调用的安全审计记录
 │   ├─ .speclock/                可选托管的外部 SpecLock Core 数据目录

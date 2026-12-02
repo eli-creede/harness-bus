@@ -1,4 +1,4 @@
-export { CONFIG, TOOL_CALL_AS_TEXT, loadConfig } from './app-config.mjs';
+export { CONFIG, TOOL_CALL_AS_TEXT, isConfigLoaded, loadConfig } from './app-config.mjs';
 export { DATA_DIR, GLOBAL_DIR, PROJECTS_DIR, PROJECT_SEP, ensureDir, instanceIdOf, projectDir, projectIdOf, projectIdsOnDisk, projectPath } from './data-dir.mjs';
 export { atomicWriteFile, atomicWriteJson } from './fs.mjs';
 export { isMainModule, killTree } from './process.mjs';

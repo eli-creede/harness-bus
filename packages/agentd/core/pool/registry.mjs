@@ -2,7 +2,7 @@ import { CONFIG } from '../env/index.mjs';
 
 export const pool = new Map();
 
-export const MAX_PROCESSES = Number(process.env.AGENTD_MAX_PROCESSES) || CONFIG?.limits?.maxProcesses || 12;
+export const maxProcesses = () => Number(process.env.AGENTD_MAX_PROCESSES) || Number(CONFIG?.limits?.maxProcesses) || 12;
 
 const startChains = new Map();
 
@@ -20,9 +20,10 @@ export function aliveCount(filter = () => true) {
 }
 
 export function assertProcessLimit() {
-  if (aliveCount() >= MAX_PROCESSES) {
+  const limit = maxProcesses();
+  if (aliveCount() >= limit) {
     throw new Error(
-      `process limit reached (${MAX_PROCESSES} agent processes are running); stop an idle instance or raise limits.maxProcesses`,
+      `process limit reached (${limit} agent processes are running); stop an idle instance or raise limits.maxProcesses`,
     );
   }
 }
