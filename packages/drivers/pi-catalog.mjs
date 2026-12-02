@@ -1,25 +1,12 @@
-/**
- * What pi knows about a model's reasoning levels.
- *
- * pi ships a catalog of the models of its own providers (pi-ai's `providers/data/*.json`, next to its cli.js). A custom
- * provider's model with the same id has the same levels, so the entry written for it takes them from there. A model pi
- * does not know gets the default levels.
- *
- * pi offers off, minimal, low, medium, high, xhigh, max. A level whose map value is null is out; xhigh and max are in only when
- * the map names them.
- */
-
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** A model nobody told pi about: off, low, medium, high and max. */
 export const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
 
 const catalogs = new Map();
 
-/** Every model of pi's catalog as `{ provider, id, reasoning, map }`, or null when the catalog cannot be read. `cli` is pi's cli.js. */
 function catalogOf(cli) {
   const pkg = String(cli ?? '').replace(/[\\/]dist[\\/]bundle[\\/]cli\.js$/, '');
   if (!cli || pkg === cli) return null;
@@ -52,10 +39,8 @@ function catalogOf(cli) {
   return list;
 }
 
-/** The levels pi offers for a model entry. */
 const levelsOf = ({ reasoning, map }) => (reasoning ? LEVELS.filter((l) => map?.[l] !== null && (l === 'xhigh' || l === 'max' ? map?.[l] !== undefined : true)) : []);
 
-/** Entries of the catalog for `id`: the same id, else the same ignoring case, else the same after the last "/". */
 function matches(list, id) {
   const lower = String(id).toLowerCase();
   const tail = lower.split('/').pop();
@@ -66,12 +51,6 @@ function matches(list, id) {
   return [];
 }
 
-/**
- * The reasoning part of a model entry for `models.json`. A model pi knows keeps its levels (each named as pi names it, not as the
- * catalog's provider calls it on the wire); another gets the default. Where several providers list the model, the one named
- * like this provider wins, else the first.
- * @param {string} id  @param {string | undefined} cli  pi's cli.js  @param {string} providerId
- */
 export function reasoningFor(id, cli, providerId) {
   const list = catalogOf(cli);
   if (!list) return DEFAULT_REASONING;
@@ -88,7 +67,6 @@ export function reasoningFor(id, cli, providerId) {
   return { reasoning: true, thinkingLevelMap: map };
 }
 
-/** Fallback wire-compatibility hints for model families when not found in pi's bundled catalog. */
 export function inferPiCompat(id) {
   const s = String(id ?? '');
   if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
@@ -120,10 +98,6 @@ export function inferPiCompat(id) {
   return { supportsDeveloperRole: false };
 }
 
-/**
- * Full custom-provider model metadata for `models.json`: reasoning levels, catalog `maxTokens`, and `compat` wire flags
- * (preserving `thinkingFormat: "zai"` for GLM, `"deepseek"` for DeepSeek, etc., so thinking effort controls actually work).
- */
 export function modelProfileFor(id, cli, providerId) {
   const reasoning = reasoningFor(id, cli, providerId);
   const list = catalogOf(cli);

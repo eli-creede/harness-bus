@@ -1,14 +1,3 @@
-/**
- * Google Antigravity CLI (`agy`). Standalone binary; speaks ACP v1 natively over stdio (`agy acp`).
- *
- *   rules     session/new and session/resume `_meta.antigravity.systemPrompt.append`
- *   mcp       `mcpServers` of session/new and session/resume (`--dangerously-skip-permissions` lets a headless
- *             executor call session-supplied MCP tools and edit inside its workspace without interactive prompts)
- *   compact   `/compact`, advertised and handled natively over ACP
- *   provider  none: `agy` signs in only through Google accounts, Gemini API keys or Vertex ADC, not arbitrary
- *             OpenAI/Anthropic base URLs
- */
-
 import { binaryPath, NO_RULES } from './lib.mjs';
 
 const BIN = 'agy';

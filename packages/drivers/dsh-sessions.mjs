@@ -1,18 +1,3 @@
-/**
- * Read a CLI's saved sessions straight from disk, so a picker does not have to start the CLI.
- *
- * ACP has no "list sessions" call that works without a running agent, and starting one takes
- * 5-13 s. dsh keeps one folder per working directory under ~/.dsh/sessions, so it can be read
- * directly. This relies on a private format: every function returns null when anything looks
- * unfamiliar, and the caller falls back to asking the CLI.
- *
- *   ~/.dsh/sessions/<encoded cwd>/<session id>/session.v4.jsonl.zstd   (or session.v3.jsonl.zstd on older dsh)
- *
- * The file is many zstd frames; the first one holds the header line
- * {"type":"session","id","createdAt","cwd"}, the first user message is in one of the next few.
- * mcode keeps its sessions in a database plus dated folders without a reliable cwd, so it is not read here.
- */
-
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
@@ -25,7 +10,6 @@ const resolveAny = (p) => {
 };
 const norm = (p) => resolveAny(p).split(BS).join('/').replace(/[/]+$/, '').toLowerCase();
 
-/** "D:\a\研究" -> "--D-a-~7814~7A76--" (path separators and ":" become "-", non-ASCII becomes ~UTF16HEX). */
 export function dshFolderName(cwd) {
   const flat = resolveAny(cwd).split(BS).join('/').replace(/[/:]+/g, '-').replace(/^-+/, '').replace(/-+$/, '');
   let out = '';
@@ -100,7 +84,6 @@ function pickSessionFile(sessionDir) {
   }
 }
 
-/** Sessions dsh saved for exactly this directory, newest first. null = cannot tell, ask the CLI. */
 export function dshSessions(cwd, { home = process.env.DSH_HOME || join(homedir(), '.dsh') } = {}) {
   try {
     const root = join(home, 'sessions');
@@ -113,7 +96,6 @@ export function dshSessions(cwd, { home = process.env.DSH_HOME || join(homedir()
       if (!file) continue;
       const got = readDsh(file);
       if (!got) return null;
-      // The folder name is lossy; the header says which directory the session really belongs to.
       if (got.header.cwd && norm(got.header.cwd) !== norm(cwd)) continue;
       out.push({
         sessionId: got.header.id,

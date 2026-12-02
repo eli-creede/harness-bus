@@ -1,15 +1,3 @@
-/**
- * Claude Code, through the official ACP adapter (@agentclientprotocol/claude-agent-acp), which runs the installed
- * Claude Code.
- *
- *   rules   session/new _meta.systemPrompt.append  (appended to Claude Code's own prompt)
- *   mcp     `mcpServers` of session/new and session/resume
- *   compact /compact
- *   login   the adapter does not read the `env` block of ~/.claude/settings.json (endpoint, model, token) itself, so
- *           without it the CLI reports "not logged in": `envFn` reads it again at every process start, which makes a
- *           profile switched with cc-switch apply the next time the executor starts
- */
-
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +6,6 @@ import { exe, NO_RULES, packageDir } from './lib.mjs';
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';
 
-/** The `env` block of the user's Claude Code settings, as plain strings. Never logged. */
 function settingsEnv() {
   try {
     const file = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
@@ -53,13 +40,8 @@ export default {
     };
   },
 
-  /** Added to the environment at every process start. */
   envFn: settingsEnv,
 
-  /**
-   * Another endpoint and key, through the environment of this process only. Claude Code speaks the Anthropic protocol.
-   * Its model names all point at `model`, whatever alias the CLI picks.
-   */
   provider: {
     protocol: 'anthropic',
     scope: 'process',

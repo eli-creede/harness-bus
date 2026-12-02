@@ -1,12 +1,4 @@
-/**
- * MiniMax Code. Speaks ACP natively (`mcode acp`).
- *
- *   rules   a flag of `mcode acp`: --append-system-prompt-file <file>
- *   mcp     `mcpServers` of session/new and session/resume; the server is started when the model first uses it
- *   compact the slash command /compact
- */
-
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
@@ -58,7 +50,9 @@ function patchMcodeProviderYaml({ name, models, contexts = {}, apiFormat }) {
   }
   const updated = `${head}\n${modelLines.join('\n')}\n`;
   text = text.slice(0, start) + updated + text.slice(blockEnd);
-  writeFileSync(file, text, 'utf8');
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, text, 'utf8');
+  renameSync(tmp, file);
 }
 
 export default {
@@ -66,7 +60,6 @@ export default {
   label: 'MiniMax Code',
   description: 'MiniMax Code agent. Slower to start, strong at multi-step coding.',
 
-  /** npm packages this CLI needs, at the versions the behaviours below were checked on. */
   packages: [{ name: PKG, version: '0.7.7' }],
   verified: {
     on: '2026-11-18',
@@ -77,15 +70,9 @@ export default {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    // `tool`: how to run the CLI's own commands (provider add / remove), which provider sync and provider test need
     return { cmd: install.node, args: [`${dir}/cli.js`, 'acp'], env: {}, tool: { cmd: install.node, args: [`${dir}/cli.js`] }, missing };
   },
 
-  /**
-   * Another endpoint and key. MiniMax Code keeps providers in `~/.minimax/config.yaml` (`scope: 'global'`), under an isolated
-   * `speclock-<id>` entry that references `SCAFFOLD_PROVIDER_KEY` by variable name (never storing plaintext keys or touching the
-   * user's default MiniMax login). Prefers `openai` (`openai-completions`) when available, falling back to `anthropic`.
-   */
   provider: {
     protocol: 'anthropic',
     protocols: ['openai', 'anthropic'],

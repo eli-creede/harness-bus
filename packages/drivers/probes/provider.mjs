@@ -1,15 +1,3 @@
-/**
- * Does a CLI work with another provider (an endpoint and a key)? Two checks, both with the real thing:
- *
- *   checkEndpoint  one tiny request straight to the endpoint: is the address right, the key accepted, the model known
- *   testProvider   the CLI itself, started the way the scaffold starts it with the provider applied, asked to answer
- *                  one word through it. The answer coming back is the proof that this CLI really uses the provider.
- *
- * Both only use the driver's `launch`, `provider.apply` and the other start-up hooks, so nothing here is specific to
- * one CLI. A provider with `scope: 'global'` (the CLI keeps providers in its own configuration) is added before the
- * test and removed after it, so a test leaves nothing behind.
- */
-
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,14 +7,9 @@ import { AcpProcess } from './acp.mjs';
 
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** A message with every secret in it blanked out. */
 export const scrub = (text, secrets) =>
   [...secrets].filter((s) => s && String(s).length > 6).reduce((t, s) => t.split(String(s)).join('***'), String(text ?? ''));
 
-/**
- * One request to the endpoint itself.
- * @returns {Promise<{ ok: boolean, status: number | null, detail: string, ms: number }>}
- */
 export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeoutMs = 30_000, fetchImpl = fetch }) {
   const t0 = Date.now();
   const base = String(endpoint).replace(/\/+$/, '');
@@ -49,7 +32,6 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
       const j = JSON.parse(text);
       message = j?.error?.message ?? j?.message ?? text;
     } catch {
-      /* not JSON */
     }
     return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
   } catch (e) {
@@ -58,13 +40,6 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
   }
 }
 
-/**
- * Which models does the endpoint offer? One listing request per protocol the provider speaks (OpenAI: `GET <base>/models`,
- * Anthropic: `GET <base>/v1/models`); what each answers is merged. An endpoint that has no listing says so in `errors`.
- * Where the listing states a model's context length it is returned too (`contexts`), so a person need not look it up.
- * @returns {Promise<{ models: string[], contexts: Record<string, number>, errors: Record<string, string> }>}
- */
-/** The context length a listing entry states, under whichever name the endpoint uses; null when it says nothing. */
 const contextOf = (m) => {
   for (const k of ['context_length', 'context_window', 'max_model_len', 'max_input_tokens', 'contextWindow', 'input_token_limit', 'context_size']) {
     const v = Number(m?.[k]);
@@ -92,7 +67,6 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
           try {
             json = JSON.parse(text);
           } catch {
-            /* not JSON */
           }
           if (!res.ok) {
             errors[protocol] = scrub(clip(json?.error?.message ?? json?.message ?? `HTTP ${res.status}`), [apiKey]);
@@ -117,7 +91,6 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
   return { models: [...found].sort((a, b) => a.localeCompare(b)), contexts, errors };
 }
 
-/** Which protocol (`openai` or `anthropic`) a driver uses for a given provider's configured endpoints. */
 export function providerProtocolOf(driver, endpoints = {}) {
   const cap = driver?.provider;
   if (!cap) return null;
@@ -125,11 +98,6 @@ export function providerProtocolOf(driver, endpoints = {}) {
   return list.find((p) => Boolean(endpoints?.[p])) ?? cap.protocol;
 }
 
-/**
- * The provider applied the way the scaffold applies it at a process start. Shared by the test and by the daemon, so what is
- * tested is what runs.
- * @returns {{ ok: boolean, skipped?: string, env?: object, args?: string[], model?: string|null, applied?: object }}
- */
 export function applyProvider({ driver, provider, model, dir, env = {} }) {
   const cap = driver.provider;
   if (!cap) return { ok: false, skipped: 'this CLI has no way to take another provider' };
@@ -145,10 +113,6 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
   return { ok: true, env: applied.env ?? {}, args: applied.args ?? [], model: applied.model ?? null, applied };
 }
 
-/**
- * Ensure a `scope: 'global'` provider (`mcode`) has its isolated `speclock-<id>` entry synced in the CLI's own config.
- * Cached by a fingerprint in `dir` so repeat process starts do zero extra work unless the provider changed.
- */
 export function syncGlobalProvider({ driver, install, agentdRoot, applied, dir, env = {} }) {
   const g = applied?.global;
   if (!g) return;
@@ -175,7 +139,6 @@ export function syncGlobalProvider({ driver, install, agentdRoot, applied, dir, 
   }
 }
 
-/** Remove a `scope: 'global'` provider's `speclock-<id>` entry from the CLI's own config when the provider is deleted. */
 export function removeGlobalProvider({ driver, install, agentdRoot, providerId }) {
   const cap = driver?.provider;
   if (!cap || cap.scope !== 'global') return;
@@ -192,11 +155,6 @@ export function removeGlobalProvider({ driver, install, agentdRoot, providerId }
   }
 }
 
-/**
- * @param {{ driver: any, install: any, agentdRoot: string, provider: { id: string, apiKey: string, endpoints: Record<string,string>, models?: string[] },
- *           model: string, workRoot: string, timeoutMs?: number }} o
- * @returns {Promise<{ type: string, ok: boolean, skipped?: string, detail: string, ms: number }>}
- */
 export async function testProvider({ driver, install, agentdRoot, provider, model, workRoot, timeoutMs = 90_000 }) {
   const type = driver.type;
   const t0 = Date.now();
@@ -215,7 +173,12 @@ export async function testProvider({ driver, install, agentdRoot, provider, mode
     ...(driver.envFn?.() ?? {}),
     ...(driver.spawnEnv?.({ cwd, mcpServers: [] }) ?? {}),
   };
-  const ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
+  // Use an isolated temporary id for global-scope CLIs (mcode) so cleanup never deletes a live provider entry.
+  const testTarget =
+    driver.provider?.scope === 'global'
+      ? { ...provider, id: `probe-${provider.id}-${Date.now().toString(36)}` }
+      : provider;
+  const ap = applyProvider({ driver, provider: testTarget, model, dir: join(workRoot, 'config'), env: base });
   if (!ap.ok) return skip(ap.skipped);
 
   const env = { ...base, ...ap.env };

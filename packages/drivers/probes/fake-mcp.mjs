@@ -1,9 +1,3 @@
-/**
- * A minimal MCP server over stdio, used only by the probes (probes/index.mjs). It answers initialize / tools/list / tools/call and
- * appends one line per request to the file in FAKE_MCP_LOG, so the probe can tell whether a CLI loaded it.
- * One tool: speclock_ping, which returns PONG-<FAKE_MCP_TOKEN>.
- */
-
 import { appendFileSync } from 'node:fs';
 
 const LOG = process.env.FAKE_MCP_LOG;

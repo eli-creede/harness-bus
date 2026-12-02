@@ -1,11 +1,3 @@
-/**
- * Kimi Code (`@moonshot-ai/kimi-code`). Speaks ACP v1 natively over stdio (`kimi acp`).
- *
- *   rules   none in `kimi acp`: the text goes in front of the first prompt of each session (and again after a compaction)
- *   mcp     `mcpServers` of session/new and session/resume
- *   compact `/compact`, handled natively as an ACP slash command
- */
-
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -61,11 +53,6 @@ export default {
     };
   },
 
-  /**
-   * Another endpoint and key: a private `KIMI_CODE_HOME` folder with a `config.toml` that names the key by environment
-   * variable (`api_key_env`). Giving the process its own home keeps `~/.kimi-code` logins out of reach, so a bad key
-   * cannot silently fall back to the user's own account.
-   */
   provider: {
     protocol: 'openai',
     scope: 'process',
@@ -110,11 +97,6 @@ export default {
     },
   },
 
-  /**
-   * `kimi acp` settles non-auth `turn.ended` failures (HTTP 400/403/429/500) as `end_turn` with empty text, writing the
-   * error only to `<home>/sessions/<wd>/<sessionId>/agents/main/wire.jsonl`. Read it back when a turn produced no output so
-   * the caller reports the CLI's real error instead of nudging an empty turn.
-   */
   turnError({ sessionId, env = {}, sinceMs = 0 }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
@@ -138,10 +120,6 @@ export default {
     return null;
   },
 
-  /**
-   * `kimi acp` skips `usage_update` when running against custom provider models not in its built-in catalog, while writing
-   * exact per-step context counts (`token_counting.measured` / `token_counting.turn_recorded`) to `wire.jsonl`.
-   */
   sessionUsage({ sessionId, env = {} }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;

@@ -1,8 +1,3 @@
-/**
- * Every driver keeps the contract in index.mjs, and what they hand to the CLIs is what the scaffold always handed them.
- * No process, no model, nothing installed needed.
- */
-
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +12,6 @@ const check = (name, ok, extra = '') => {
 
 console.log('\n=== drivers ===\n');
 
-// An install with every package and standalone binary present, and one with nothing.
 const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () => '1.0.0', bin: (n) => `B:/bin/${n}.exe`, binVersion: () => '1.0.0' };
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { agentdRoot: 'A:/agentd' };
@@ -47,7 +41,6 @@ for (const d of Object.values(drivers)) {
   check(`${d.type}: a rules file that could not be written falls back to the prompt or the text itself`, nofile.prefix === true || nofile.meta != null);
 }
 
-// How each CLI is started: the same command lines as before the drivers existed.
 const L = (t) => getDriver(t).launch(full, ctx);
 check('mcode: node cli.js acp', L('mcode').cmd === 'N:/node.exe' && L('mcode').args.join(' ') === 'P:/modules/@minimax-ai/code/cli.js acp');
 check('dsh: node bin.js --profile acp', L('dsh').args.join(' ') === 'P:/modules/@deepseek-ai/dsh/lib/bin.js --profile acp');
@@ -59,7 +52,6 @@ check('pi: paths() gives its cli.js for the dispatcher', getDriver('pi').paths(f
 check('kimi: node main.mjs acp, with auto-update off and workspace trusted', L('kimi').cmd === 'N:/node.exe' && L('kimi').args.join(' ') === 'P:/modules/@moonshot-ai/kimi-code/dist/main.mjs acp' && L('kimi').env.KIMI_CODE_NO_AUTO_UPDATE === '1' && L('kimi').env.KIMI_CODE_TRUST_WORKSPACE === '1');
 check('agy: its own binary, acp with permissions skipped for headless runs', L('agy').cmd === 'B:/bin/agy.exe' && L('agy').args.join(' ') === 'acp --dangerously-skip-permissions');
 
-// How each is handed the rules: as before.
 const R = (t, env = {}) => getDriver(t).rules({ text: 'RULES', file: 'R:/rules.md', env });
 check('mcode: a flag with the file', R('mcode').args.join() === '--append-system-prompt-file,R:/rules.md');
 check('pi: an environment variable with the file', R('pi').env.AGENTD_APPEND_SYSTEM_PROMPT_FILE === 'R:/rules.md');
@@ -74,12 +66,10 @@ check('opencode: keeps what the user already passes that way', (() => {
 check('dsh: no channel, the text goes in front of the first prompt', R('dsh').prefix === true && R('dsh').args.length === 0);
 check('kimi: no channel, the text goes in front of the first prompt', R('kimi').prefix === true && R('kimi').args.length === 0);
 
-// What the rest of the scaffold may rely on.
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('mcp: pi takes servers from the environment, the others in the session request', driverTypes.every((t) => getDriver(t).capabilities.mcp === (t === 'pi' ? 'env' : 'acp')));
 check('only dsh lists its sessions from disk', driverTypes.every((t) => Boolean(getDriver(t).capabilities.sessionsOnDisk) === (t === 'dsh') && (typeof getDriver(t).diskSessions === 'function') === (t === 'dsh')));
 
-// pi's own pieces
 check('pi: the session folder is the one it is given, per instance', getDriver('pi').instanceEnv({ id: 'p~x', sessionsDir: 'C:/c/p/pi-sessions/x' }).PI_SESSION_DIR === 'C:/c/p/pi-sessions/x');
 const none = getDriver('pi').spawnEnv({ cwd: 'W:/w', mcpServers: [] });
 check('pi: no servers means an empty variable, so an inherited one cannot leak in', none.AGENTD_MCP_SERVERS === '' && none.AGENTD_BASE_CWD === 'W:/w');
@@ -89,7 +79,6 @@ const parsed = JSON.parse(withServers.AGENTD_MCP_SERVERS);
 check('pi: servers become mcp.json entries', parsed.s.command === 'speclock' && parsed.s.env.K === 'v' && parsed.h.url === 'https://e.com/mcp' && parsed.h.headers.A === 'b' && !('AGENTD_BASE_CWD' in withServers));
 check('pi: piMcpServers is the same conversion', JSON.stringify(piMcpServers([stdio]).s.args) === '["mcp"]');
 
-// dsh's folder naming & on-disk session v3/v4 format (a private format, so it is pinned here)
 check('dsh: folder name for a Windows path', dshFolderName('D:\\a\\b') === '--D-a-b--', dshFolderName('D:\\a\\b'));
 check('dsh: non-ASCII becomes ~UTF16HEX', dshFolderName('D:\\a\\研究') === '--D-a-~7814~7A76--', dshFolderName('D:\\a\\研究'));
 {
@@ -118,7 +107,6 @@ check('dsh: non-ASCII becomes ~UTF16HEX', dshFolderName('D:\\a\\研究') === '--
   check('dsh: dshSessions reads both v3 and v4 zstd session files and their titles', byId['s-v3']?.title === 'hello v3' && byId['s-v4']?.title === 'hello v4', JSON.stringify(found));
 }
 
-// providers: another endpoint and key
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
 check('providers: every CLI except agy takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi' && !getDriver('agy').provider);
@@ -162,7 +150,6 @@ check('kimi: turnError surfaces failed wire.jsonl turn and scrubs provider secre
 check('kimi: turnError ignores turns older than sinceMs', getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome }, sinceMs: 9000 }) === null);
 const kimiUsage = getDriver('kimi').sessionUsage({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome } });
 check('kimi: sessionUsage reads latest token count, compactions and max_context_size from wire.jsonl', kimiUsage?.used === 19420 && kimiUsage?.size === 512000 && kimiUsage?.compactions === 1, JSON.stringify(kimiUsage));
-// pi: the levels of a model come from pi's own catalog when it knows the model, else the default
 const fakePi = mkdtempSync(join(tmpdir(), 'fake-pi-'));
 const dataDir = join(fakePi, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
 mkdirSync(dataDir, { recursive: true });
@@ -193,11 +180,61 @@ check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env
 if (prevDshPerm === undefined) delete process.env.DSH_PERMISSION_MODE;
 else process.env.DSH_PERMISSION_MODE = prevDshPerm;
 
-// codex: target model passed at spawn via CODEX_CONFIG so new/resumed sessions do not fall back to config.toml default
-check('codex: spawnEnv passes target model via CODEX_CONFIG', JSON.parse(getDriver('codex').spawnEnv({ model: 'gpt-6.2-astra' }).CODEX_CONFIG).model === 'gpt-6.2-astra');
-check('codex: spawnEnv is empty when no model is specified', Object.keys(getDriver('codex').spawnEnv({})).length === 0);
+const prevCodexMode = process.env.INITIAL_AGENT_MODE;
+const prevPwPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
+delete process.env.INITIAL_AGENT_MODE;
+process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:/pw-browsers';
+{
+  const codexLaunch = getDriver('codex').launch(full);
+  const codexCfg = JSON.parse(codexLaunch.env.CODEX_CONFIG);
+  check(
+    'codex: launch defaults INITIAL_AGENT_MODE to agent-full-access with danger-full-access and approval_policy=never',
+    codexLaunch.env.INITIAL_AGENT_MODE === 'agent-full-access' &&
+      codexCfg.sandbox_mode === 'danger-full-access' &&
+      codexCfg.approval_policy === 'never' &&
+      codexCfg.approvals_reviewer === 'user',
+    JSON.stringify(codexLaunch.env),
+  );
+  check(
+    'codex: launch forwards PLAYWRIGHT_BROWSERS_PATH in env and CODEX_CONFIG shell_environment_policy',
+    codexLaunch.env.PLAYWRIGHT_BROWSERS_PATH === 'C:/pw-browsers' &&
+      codexCfg['shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH'] === 'C:/pw-browsers',
+    JSON.stringify(codexLaunch.env),
+  );
+  const codexSpawnCfg = JSON.parse(getDriver('codex').spawnEnv({ model: 'gpt-6.2-astra' }).CODEX_CONFIG);
+  check(
+    'codex: spawnEnv passes target model via CODEX_CONFIG while keeping full-access & Playwright config',
+    codexSpawnCfg.model === 'gpt-6.2-astra' &&
+      codexSpawnCfg.sandbox_mode === 'danger-full-access' &&
+      codexSpawnCfg['shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH'] === 'C:/pw-browsers',
+    JSON.stringify(codexSpawnCfg),
+  );
+  check('codex: spawnEnv is empty when no model is specified', Object.keys(getDriver('codex').spawnEnv({})).length === 0);
+  const codexProvCfg = JSON.parse(
+    getDriver('codex').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', env: codexLaunch.env }).env.CODEX_CONFIG,
+  );
+  check(
+    'codex: provider.apply preserves headless full-access & Playwright config',
+    codexProvCfg.sandbox_mode === 'danger-full-access' &&
+      codexProvCfg.approval_policy === 'never' &&
+      codexProvCfg['shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH'] === 'C:/pw-browsers' &&
+      codexProvCfg.model_providers.mm.wire_api === 'responses',
+    JSON.stringify(codexProvCfg),
+  );
+  process.env.INITIAL_AGENT_MODE = 'workspace-write';
+  const codexRestricted = getDriver('codex').launch(full);
+  check(
+    'codex: launch respects explicit INITIAL_AGENT_MODE override in host env',
+    codexRestricted.env.INITIAL_AGENT_MODE === 'workspace-write' &&
+      JSON.parse(codexRestricted.env.CODEX_CONFIG).sandbox_mode === undefined,
+    JSON.stringify(codexRestricted.env),
+  );
+}
+if (prevCodexMode === undefined) delete process.env.INITIAL_AGENT_MODE;
+else process.env.INITIAL_AGENT_MODE = prevCodexMode;
+if (prevPwPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+else process.env.PLAYWRIGHT_BROWSERS_PATH = prevPwPath;
 
-// the packages and standalone binaries the preflight has to find
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
 check('eight npm packages in all', wanted.length === 8, String(wanted.length));

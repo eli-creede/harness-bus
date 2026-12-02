@@ -1,9 +1,3 @@
-/**
- * A small ACP client for the probes: start a CLI the way the scaffold does, send requests, collect what the agent says.
- * It is not the scaffold's client (that one is agentd's AcpClient) on purpose: the probes check what the driver hands
- * a CLI at the protocol level, with nothing of the daemon in between.
- */
-
 import { spawn, spawnSync } from 'node:child_process';
 
 export class AcpProcess {
@@ -55,7 +49,6 @@ export class AcpProcess {
         const u = msg.params?.update;
         if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.text += u.content.text;
       } else if (msg.method === 'session/request_permission' && msg.id != null) {
-        // The probe's tool is harmless; nothing may hang waiting for an answer.
         const opts = msg.params?.options ?? [];
         const pick = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? '')) ?? opts[0];
         this._write({ jsonrpc: '2.0', id: msg.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
@@ -67,11 +60,9 @@ export class AcpProcess {
     try {
       this.child.stdin.write(JSON.stringify(obj) + '\n');
     } catch {
-      /* the process is gone: the request times out or resolves with its end */
     }
   }
 
-  /** The whole reply message: `{ result }` or `{ error }`. */
   request(method, params, ms = 60_000) {
     return new Promise((resolve) => {
       const id = this.nextId++;
@@ -84,20 +75,17 @@ export class AcpProcess {
     });
   }
 
-  /** Send a prompt; resolves with what the agent said. */
   async prompt(sessionId, text, ms = 240_000) {
     this.text = '';
     const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, ms);
     return { text: this.text, stop: r.result?.stopReason ?? null, error: r.error?.message ?? null };
   }
 
-  /** End the process and what it started (a CLI runs tools and servers as children). */
   async stop() {
     if (this.exited) return;
     try {
       this.child.stdin.end();
     } catch {
-      /* ignore */
     }
     if (process.platform === 'win32' && this.child.pid) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     else this.child.kill('SIGKILL');

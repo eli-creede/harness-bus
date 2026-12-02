@@ -1,11 +1,3 @@
-/**
- * OpenCode. Speaks ACP natively (`opencode acp`).
- *
- *   rules   OPENCODE_CONFIG_CONTENT = {"instructions":[file]}  (an existing value of the variable is kept)
- *   mcp     `mcpServers` of session/new and session/resume
- *   compact /compact works although it is not in the advertised command list
- */
-
 import { exe, NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
 
 const PKG = 'opencode-ai';
@@ -25,10 +17,6 @@ export default {
     return { cmd: `${dir}/bin/${exe('opencode')}`, args: ['acp'], env: {}, missing };
   },
 
-  /**
-   * Another endpoint and key: a provider block in `OPENCODE_CONFIG_CONTENT`, merged into what the rules already put there.
-   * It goes through the OpenAI-compatible adapter that ships with OpenCode.
-   */
   provider: {
     protocol: 'openai',
     scope: 'process',
@@ -37,7 +25,6 @@ export default {
       try {
         base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
       } catch {
-        /* not JSON: replaced */
       }
       const models = Object.fromEntries((provider.models?.length ? provider.models : [model]).filter(Boolean).map((m) => [m, { name: m }]));
       const config = {
@@ -49,14 +36,12 @@ export default {
     },
   },
 
-  /** `env` is the environment the daemon runs in, for a configuration the user already passes this way. */
   rules({ file, env = {} }) {
     if (!file) return RULES_IN_PROMPT;
     let base = {};
     try {
       base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
     } catch {
-      /* not JSON: replaced */
     }
     const instructions = [...(Array.isArray(base.instructions) ? base.instructions : []), file];
     return { ...NO_RULES, env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, instructions }) } };

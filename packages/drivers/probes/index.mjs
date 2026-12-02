@@ -1,17 +1,3 @@
-/**
- * Behaviour probes: does a CLI, at the version installed now, still do what its driver says? Real models, a few short
- * prompts per CLI, a minute or two. Run on demand by the preflight; nothing in the daemon calls this.
- *
- * Two prompts cover it, each asking for the rule's marker and a call of the probe's MCP tool at once:
- *   1. new process, new session   -> rules.new, mcp.new
- *   2. process stopped and started again, session resumed   -> rules.resume, mcp.resume
- * (the tool answers with a different token each time, so an answer after the restart proves the restarted process
- * started the server again, not that the model remembered the first answer)
- *
- * It uses only the driver: its `launch`, `rules`, `envFn`, `instanceEnv` and `spawnEnv`. If the driver hands a CLI the
- * wrong thing, a check fails; nothing here is specific to any one CLI.
- */
-
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,17 +5,11 @@ import { AcpProcess } from './acp.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE_MCP = join(HERE, 'fake-mcp.mjs');
-/** A tiny MCP server (one tool, speclock_ping) for tests that need one. */
 export const FAKE_MCP_PATH = FAKE_MCP;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const PROBE_IDS = ['start', 'rules.new', 'mcp.new', 'rules.resume', 'mcp.resume'];
 
-/**
- * @param {{ driver: any, install: { node: string, dir: Function, version: Function }, agentdRoot: string,
- *           workRoot: string, log?: (s: string) => void, promptTimeoutMs?: number }} o
- * @returns {Promise<{ type: string, at: string, versions: Record<string,string|null>, ok: boolean, skipped?: string, checks: Array<{ id: string, ok: boolean, detail: string }> }>}
- */
 export async function probeDriver({ driver, install, agentdRoot, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
   const type = driver.type;
   const result = {
@@ -97,7 +77,6 @@ export async function probeDriver({ driver, install, agentdRoot, workRoot, log =
   let sessionId = null;
   let proc = null;
   try {
-    // ---- 1. new process, new session ------------------------------------------------------------------------------
     proc = start('new', 'T1');
     const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 120_000);
     add('start', !init.error, init.error ? `${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}` : `${init.result?.agentInfo?.name ?? '?'} ${init.result?.agentInfo?.version ?? ''}`.trim());
@@ -110,14 +89,13 @@ export async function probeDriver({ driver, install, agentdRoot, workRoot, log =
       add('mcp.new', false, 'no session');
       return finish();
     }
-    await sleep(400); // let eager stdio MCP servers finish async tools/list under parallel CPU load
+    await sleep(400);
     const first = await proc.prompt(sessionId, `${inj.prefix ? `${rule}\n\n---\n\n` : ''}${ask()}`, promptTimeoutMs);
     add('rules.new', first.text.includes(marker), first.error ?? tail(first.text));
     add('mcp.new', first.text.includes('PONG-T1') && /tools\/call/.test(logOf('new')), first.error ?? tail(first.text));
     await proc.stop();
     await sleep(1200);
 
-    // ---- 2. a new process, the session resumed --------------------------------------------------------------------
     proc = start('resume', 'T2');
     const init2 = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 120_000);
     if (init2.error) {
