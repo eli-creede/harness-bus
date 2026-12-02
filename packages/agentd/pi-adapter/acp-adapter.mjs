@@ -1,7 +1,10 @@
 import { PiRpc } from '../core/pi/index.mjs';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+export const ACP_ADAPTER_PATH = fileURLToPath(import.meta.url);
+export const MCP_BRIDGE_PATH = join(dirname(ACP_ADAPTER_PATH), 'mcp-bridge.ts');
 
 const NODE_BIN = process.env.PI_NODE_BIN || process.execPath;
 const PI_CLI =
@@ -13,8 +16,8 @@ const SESSION_DIR =
   join(process.env.AGENTD_DATA_DIR || join(dirname(dirname(fileURLToPath(import.meta.url))), 'data'), 'global', 'pi-sessions');
 
 const MAP_FILE = join(SESSION_DIR, 'acp-session-map.json');
-const MCP_BRIDGE = join(dirname(fileURLToPath(import.meta.url)), 'mcp-bridge.ts');
-const DEFAULT_CWD = process.env.AGENTD_BASE_CWD || dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
+const MCP_BRIDGE = MCP_BRIDGE_PATH;
+const DEFAULT_CWD = process.env.AGENTD_BASE_CWD || dirname(dirname(dirname(dirname(ACP_ADAPTER_PATH))));
 
 const log = (...a) => process.stderr.write(`[pi-acp] ${a.join(' ')}\n`);
 
@@ -34,7 +37,6 @@ function saveMap() {
     log('map save failed:', err.message);
   }
 }
-loadMap();
 
 const idOf = (file) => {
   const base = basename(file).replace(/\.jsonl$/, '');
@@ -441,45 +443,58 @@ function maybeExit() {
   }
 }
 
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  buf += chunk;
-  let i;
-  while ((i = buf.indexOf('\n')) !== -1) {
-    const line = buf.slice(0, i).trim();
-    buf = buf.slice(i + 1);
-    if (!line) continue;
-    let msg;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      continue;
+export function startAcpAdapter() {
+  loadMap();
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      inflight++;
+      handle(msg.method, msg.params, msg.id)
+        .catch((err) => {
+          log(`${msg.method} failed: ${err.message}`);
+          if (msg.id != null) replyError(msg.id, -32603, err.message);
+        })
+        .finally(() => {
+          inflight--;
+          maybeExit();
+        });
     }
-    inflight++;
-    handle(msg.method, msg.params, msg.id)
-      .catch((err) => {
-        log(`${msg.method} failed: ${err.message}`);
-        if (msg.id != null) replyError(msg.id, -32603, err.message);
-      })
-      .finally(() => {
-        inflight--;
-        maybeExit();
-      });
-  }
-});
-
-process.stdin.on('end', () => {
-  ended = true;
-  maybeExit();
-});
-
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    try {
-      rpc.stop();
-    } catch {}
-    process.exit(0);
   });
+
+  process.stdin.on('end', () => {
+    ended = true;
+    maybeExit();
+  });
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+      try {
+        rpc.stop();
+      } catch {}
+      process.exit(0);
+    });
+  }
+
+  log('ready');
 }
 
-log('ready');
+const realPath = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+const sameFile = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+if (process.argv[1] && sameFile(realPath(process.argv[1]), realPath(ACP_ADAPTER_PATH))) startAcpAdapter();
