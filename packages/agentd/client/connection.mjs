@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLOBAL_DIR } from '../core/base/index.mjs';
@@ -142,9 +142,9 @@ export class AgentdClient {
   }
 }
 
-function tryConnect(timeoutMs = 800) {
+function tryConnect(timeoutMs = 800, endpoint = resolveEndpoint()) {
   return new Promise((resolve) => {
-    const sock = net.createConnection(resolveEndpoint());
+    const sock = net.createConnection(endpoint);
     let settled = false;
     const done = (v) => {
       if (settled) return;
@@ -176,22 +176,27 @@ function spawnDaemon() {
   } catch {
   }
   log('starting agentd in the background');
-  const child = spawn(NODE_BIN, [DAEMON], {
-    detached: true,
-    stdio: ['ignore', out, out],
-    windowsHide: true,
-  });
-  child.unref();
-  return child;
+  try {
+    const child = spawn(NODE_BIN, [DAEMON], {
+      detached: true,
+      stdio: ['ignore', out, out],
+      windowsHide: true,
+    });
+    child.unref();
+    return child;
+  } finally {
+    if (typeof out === 'number') closeSync(out);
+  }
 }
 
-export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150 } = {}) {
-  let sock = await tryConnect();
+export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150, endpoint } = {}) {
+  const target = endpoint ?? resolveEndpoint();
+  let sock = await tryConnect(800, target);
   if (!sock && spawnOnDemand) {
     spawnDaemon();
     for (let i = 0; i < attempts && !sock; i++) {
       await sleep(delayMs);
-      sock = await tryConnect();
+      sock = await tryConnect(800, endpoint ?? resolveEndpoint());
     }
   }
   if (!sock) throw new Error('could not connect to agentd');

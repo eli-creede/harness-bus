@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
-import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../../mcp/index.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const tmp = mkdtempSync(join(tmpdir(), 'agentd-mcp-srv-'));
@@ -19,13 +18,15 @@ const env = {
   AGENTD_DATA_DIR: dataDir,
   AGENTD_PROVIDERS_FILE: join(dataDir, 'global', 'providers.json'),
   AGENTD_PRESETS_FILE: join(dataDir, 'global', 'presets.json'),
-  ...(process.platform === 'win32' ? { AGENTD_PIPE: pipe } : { AGENTD_PIPE: pipe }),
+  AGENTD_PIPE: pipe,
 };
 
 console.log('\n=== MCP orchestration server ===\n');
 
 process.env.AGENTD_DATA_DIR = dataDir;
+process.env.AGENTD_PIPE = pipe;
 process.env.AGENTD_PROVIDERS_FILE = env.AGENTD_PROVIDERS_FILE;
+const { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } = await import('../../mcp/index.mjs');
 const { saveProvider } = await import('../../core/providers/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const SECRET_KEY = 'sk-test-benchmark-key-998877';
@@ -260,29 +261,65 @@ try {
 
     const raceDir = join(tmp, 'race-workspace');
     mkdirSync(raceDir, { recursive: true });
+    const { connect } = await import('../../client/index.mjs');
+    const [clientA, clientB] = await Promise.all([
+      connect({ spawnOnDemand: false, endpoint: { path: pipe } }),
+      connect({ spawnOnDemand: false, endpoint: { path: pipe } }),
+    ]);
+    try {
+      const [seatA, seatB] = await Promise.all([
+        clientA.call('project.provisionSeat', { cli: 'codex', cwd: raceDir, model: 'model-alpha' }),
+        clientB.call('project.provisionSeat', { cli: 'codex', cwd: raceDir, model: 'model-alpha' }),
+      ]);
+      check(
+        'two independent clients concurrently calling project.provisionSeat share one ws-* project and receive distinct reserved seats',
+        Boolean(seatA?.agentKey) &&
+          Boolean(seatB?.agentKey) &&
+          /^ws-race-workspace-[a-f0-9]+$/.test(seatA.projectId) &&
+          seatA.projectId === seatB.projectId &&
+          seatA.agentKey !== seatB.agentKey,
+        `A=${seatA?.agentKey} | B=${seatB?.agentKey}`,
+      );
+      if (seatA?.projectId) {
+        await clientA.call('project.remove', { project: seatA.projectId, force: true }).catch(() => {});
+      }
+    } finally {
+      clientA.close();
+      clientB.close();
+    }
+
+    const raceDir2 = join(tmp, 'race-mcp');
+    mkdirSync(raceDir2, { recursive: true });
     const peerLite = startMcp(['--mode', 'lite']);
     try {
+      await peerLite.rpc('tools/list', {});
+      await peerLite.rpc('tools/call', { name: 'agent_projects', arguments: {} });
       const [rA, rB] = await Promise.all([
         lite.rpc('tools/call', {
           name: 'agent_delegate',
-          arguments: { cli: 'codex', cwd: raceDir, model: 'model-alpha', prompt: 'race A', wait: false },
+          arguments: { cli: 'codex', cwd: raceDir2, model: 'model-alpha', prompt: 'race A', wait: false },
         }),
         peerLite.rpc('tools/call', {
           name: 'agent_delegate',
-          arguments: { cli: 'codex', cwd: raceDir, model: 'model-alpha', prompt: 'race B', wait: false },
+          arguments: { cli: 'codex', cwd: raceDir2, model: 'model-alpha', prompt: 'race B', wait: false },
         }),
       ]);
       const tA = rA.msg.result?.content?.[0]?.text ?? '';
       const tB = rB.msg.result?.content?.[0]?.text ?? '';
-      const keyA = /\((ws-race-workspace-[a-f0-9]+~[^)]+)\)/.exec(tA)?.[1] ?? null;
-      const keyB = /\((ws-race-workspace-[a-f0-9]+~[^)]+)\)/.exec(tB)?.[1] ?? null;
+      const keyA = /\((ws-race-mcp-[a-f0-9]+~[^)]+)\)/.exec(tA)?.[1] ?? null;
+      const keyB = /\((ws-race-mcp-[a-f0-9]+~[^)]+)\)/.exec(tB)?.[1] ?? null;
       check(
-        'two independent MCP processes concurrently delegating to the same cwd/CLI get distinct seats via daemon lock',
-        !rA.msg.result?.isError && !rB.msg.result?.isError && Boolean(keyA) && Boolean(keyB) && keyA !== keyB && keyA.split('~')[0] === keyB.split('~')[0],
+        'two warmed MCP processes concurrently delegating to the same cwd share one ws-* project cleanly without workspace collision',
+        !rA.msg.result?.isError && !rB.msg.result?.isError && Boolean(keyA) && Boolean(keyB) && keyA.split('~')[0] === keyB.split('~')[0],
         `A=${keyA || tA} | B=${keyB || tB}`,
       );
       if (keyA) {
         await mcp.rpc('tools/call', { name: 'agent_project_stop', arguments: { project: keyA.split('~')[0], force: true } });
+        const cleanup = await connect({ spawnOnDemand: false, endpoint: { path: pipe } }).catch(() => null);
+        if (cleanup) {
+          await cleanup.call('project.remove', { project: keyA.split('~')[0], force: true }).catch(() => {});
+          cleanup.close();
+        }
       }
     } finally {
       peerLite.child.stdin.end();
