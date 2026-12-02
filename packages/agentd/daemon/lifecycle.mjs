@@ -2,7 +2,7 @@ import { rmSync } from 'node:fs';
 
 const SHUTDOWN_MS = 10_000;
 
-export function startLifecycle({ endpointFile, pool, dispatchers, sweepIdle, stats, idleMs, idleInstanceMs, log }) {
+export function startLifecycle({ endpointFile, socketPath = null, pool, dispatchers, sweepIdle, stats, idleMs, idleInstanceMs, log }) {
   const anyDispatcherBusy = () => [...dispatchers.values()].some((d) => d.busy);
 
   let ending = null;
@@ -11,6 +11,12 @@ export function startLifecycle({ endpointFile, pool, dispatchers, sweepIdle, sta
     try {
       rmSync(endpointFile, { force: true });
     } catch {
+    }
+    if (socketPath && process.platform !== 'win32') {
+      try {
+        rmSync(socketPath, { force: true });
+      } catch {
+      }
     }
     const force = setTimeout(() => {
       log(`some processes did not stop within ${SHUTDOWN_MS / 1000}s; exiting anyway`);

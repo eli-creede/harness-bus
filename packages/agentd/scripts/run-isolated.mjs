@@ -1,8 +1,9 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { killTree } from '../core/base/index.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = mkdtempSync(join(tmpdir(), 'agentd-iso-'));
@@ -10,7 +11,8 @@ const dataDir = join(root, 'data');
 const tmpDir = join(root, 'tmp');
 mkdirSync(dataDir);
 mkdirSync(tmpDir);
-const pipe = `\\\\.\\pipe\\agentd-iso-${Date.now().toString(36)}`;
+const tag = Date.now().toString(36);
+const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-iso-${tag}` : join(root, 'agentd.sock');
 const env = { ...process.env, TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir, AGENTD_DATA_DIR: dataDir, AGENTD_PIPE: pipe, AGENTD_PORT: '', AGENTD_STOP_WAIT_MS: '5000' };
 delete env.AGENTD_PORT;
 const scripts = process.argv.slice(2).length ? process.argv.slice(2) : ['test:all'];
@@ -27,7 +29,9 @@ for (const script of scripts) {
 
 try {
   const pid = Number(JSON.parse(readFileSync(join(dataDir, 'agentd.endpoint.json'), 'utf8')).pid);
-  if (pid) spawnSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Where-Object { $_.CommandLine -like '*agentd.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: 'ignore' });
+  if (pid > 0 && pid !== process.pid) {
+    killTree({ pid, kill: (sig) => process.kill(pid, sig) });
+  }
 } catch {
 }
 await new Promise((r) => setTimeout(r, 800));

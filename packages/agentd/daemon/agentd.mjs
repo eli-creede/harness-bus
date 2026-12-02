@@ -55,7 +55,7 @@ export function boot() {
   });
 
   process.on('exit', () => specs.stop());
-  lifecycle = startLifecycle({ endpointFile: ENDPOINT_FILE, pool, dispatchers, sweepIdle: projects.sweepIdle, stats, idleMs, idleInstanceMs, log });
+  lifecycle = startLifecycle({ endpointFile: ENDPOINT_FILE, socketPath: PORT ? null : PIPE_NAME, pool, dispatchers, sweepIdle: projects.sweepIdle, stats, idleMs, idleInstanceMs, log });
   return { stats, lifecycle };
 }
 

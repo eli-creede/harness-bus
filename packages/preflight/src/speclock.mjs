@@ -40,7 +40,7 @@ function commitOf(dir, spawn = spawnSync) {
 }
 
 export function haveTool(name, spawn = spawnSync) {
-  const r = spawn(name, ['--version'], { encoding: 'utf8', windowsHide: true });
+  const r = spawn(name, ['--version'], { encoding: 'utf8', windowsHide: true, shell: name === 'npm' && process.platform === 'win32' });
   return r.status === 0;
 }
 
