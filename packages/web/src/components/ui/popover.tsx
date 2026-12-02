@@ -6,7 +6,6 @@ export const Popover = RP.Root;
 export const PopoverTrigger = RP.Trigger;
 export const PopoverAnchor = RP.Anchor;
 
-/** Floating panel. Radix closes it on outside click and Escape. */
 export function PopoverContent({ className, ...rest }: ComponentProps<typeof RP.Content>) {
   return (
     <RP.Portal>
@@ -20,7 +19,6 @@ export function PopoverContent({ className, ...rest }: ComponentProps<typeof RP.
   );
 }
 
-/** A row in a menu-style popover. */
 export function MenuItem({ className, ...rest }: ComponentProps<'button'>) {
   return (
     <button

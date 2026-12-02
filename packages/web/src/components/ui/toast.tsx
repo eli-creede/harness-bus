@@ -16,7 +16,6 @@ export const useToast = create<ToastState>((set) => ({
   },
 }));
 
-/** Show a short message at the bottom of the page. Usable from anywhere, inside or outside React. */
 export const toast = (message: string) => useToast.getState().show(message);
 
 export function Toaster() {

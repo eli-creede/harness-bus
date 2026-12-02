@@ -1,6 +1,5 @@
 import { cn } from '@/lib/utils';
 
-/** CLI × LLM chip: who is running (coloured) and which model it uses. */
 export function Tag({ type, llm, faint, className }: { type: string; llm?: string | null; faint?: boolean; className?: string }) {
   return (
     <span title={`${type} · ${llm || '默认模型'}`} className={cn('inline-flex min-w-0 max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 text-[11.5px] leading-none', className)}>

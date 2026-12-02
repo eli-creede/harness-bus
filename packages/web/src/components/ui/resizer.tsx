@@ -1,11 +1,6 @@
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { cn } from '@/lib/utils';
 
-/**
- * A thin handle on the edge of a pane: drag to resize, arrow keys too, double-click to go back to the default.
- * `edge` is the side of the pane it sits on: on the "right" edge dragging right widens the pane, on the "left" edge dragging left does.
- * It uses pointer capture, so a drag keeps working over an iframe.
- */
 export function Resizer({ edge, value, min, max, onChange, onReset, label }: { edge: 'left' | 'right'; value: number; min: number; max: number; onChange: (v: number) => void; onReset?: () => void; label: string }) {
   const sign = edge === 'right' ? 1 : -1;
   const clamp = (v: number) => Math.round(Math.min(max, Math.max(min, v)));

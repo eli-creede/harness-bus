@@ -22,7 +22,6 @@ type Block =
   | { kind: 'report'; item: Extract<Item, { kind: 'report' }> }
   | { kind: 'tools'; id: string; tools: Extract<Item, { kind: 'tool' }>[] };
 
-/** Consecutive tool items become one collapsible group. */
 function blocks(items: Item[]): Block[] {
   const out: Block[] = [];
   for (const item of items) {
@@ -48,13 +47,12 @@ function Empty({ hasProject, isDispatcher, hasMembers }: { hasProject: boolean; 
   );
 }
 
-/** Shown while the page looks at a conversation the executor is not in (it is working in another one): what that means, and the way out. */
 function ViewingBanner({ memberKey, active }: { memberKey: string; active?: string | null }) {
   const id = useUi((s) => s.viewing[memberKey]);
   const setViewing = useUi((s) => s.setViewing);
   const qc = useQueryClient();
   const { data: sessions } = useExecutorSessions(memberKey, Boolean(id));
-  if (!id || id === active) return null; // the executor has come to this conversation itself: nothing to explain
+  if (!id || id === active) return null;
   const title = sessions?.find((s) => s.sessionId === id);
   const switchTo = async () => {
     try {
@@ -87,15 +85,12 @@ export function Chat() {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const [away, setAway] = useState(false); // scrolled up: offer the way back down
+  const [away, setAway] = useState(false);
 
-  // Follow the conversation only while the reader is at the bottom.
   useLayoutEffect(() => {
     const s = scroller.current;
     if (s && stick.current) s.scrollTop = s.scrollHeight;
   }, [items]);
-  // Not only new messages change the height: a queued message, the "thinking" line and the tool groups opening and closing do too.
-  // Watching the content's own height keeps the end in view whatever changed it.
   useEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -107,7 +102,7 @@ export function Chat() {
     return () => ro.disconnect();
   }, []);
   useLayoutEffect(() => {
-    stick.current = true; // a different conversation starts at its end
+    stick.current = true;
   }, [sel, project?.id]);
 
   const onScroll = () => {
@@ -143,8 +138,6 @@ export function Chat() {
     }
     await qc.invalidateQueries({ queryKey: ['projects'] });
   };
-  // Which dispatched tasks wait behind another: an executor works on one thing at a time, in order, so of its
-  // unfinished dispatches the newest `waiting` ones are the queued ones (the server counts them).
   const queued = new Map<string, { agent: string; jobId?: string; ahead?: number }>();
   if (isDispatcher && project) {
     const open = items.filter((i): i is Extract<Item, { kind: 'dispatch' }> => i.kind === 'dispatch' && i.state === 'run');
@@ -152,7 +145,6 @@ export function Chat() {
       const lines = open.filter((d) => d.agent === m.id);
       const mine = lines.slice(Math.max(0, lines.length - (m.waiting ?? 0)));
       const jobs = m.waitingJobs ?? [];
-      // The line can be reordered, so a task is found by its own job id; the newest-N guess is only for one that has none yet.
       mine.forEach((d, i) => {
         const at = d.jobId ? jobs.findIndex((j) => j.jobId === d.jobId) : -1;
         const jobId = at >= 0 ? d.jobId : jobs[jobs.length - mine.length + i]?.jobId;

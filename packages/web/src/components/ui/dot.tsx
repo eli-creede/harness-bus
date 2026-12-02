@@ -2,7 +2,6 @@ import { cn } from '@/lib/utils';
 
 export type DotState = 'idle' | 'on' | 'busy' | 'off';
 
-/** Status dot: grey idle, green on, blue breathing (grows, glows, fades) busy, red off. */
 export function Dot({ state = 'idle', className }: { state?: DotState; className?: string }) {
   return (
     <span

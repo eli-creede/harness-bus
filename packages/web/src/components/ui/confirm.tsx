@@ -12,7 +12,6 @@ type Confirm = (o: Options) => Promise<boolean>;
 
 const Ctx = createContext<Confirm>(() => Promise.resolve(false));
 
-/** `const confirm = useConfirm(); if (!(await confirm({ title }))) return;` replaces window.confirm. */
 export const useConfirm = () => useContext(Ctx);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {

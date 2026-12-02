@@ -26,7 +26,6 @@ const EMPTY: Preset = {
   modified: false,
 };
 
-/** Global scene presets: base system prompts for a project's dispatcher and executors. */
 export function PresetsPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();

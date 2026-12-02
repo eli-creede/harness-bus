@@ -22,7 +22,6 @@ const PROMPT_MODE_OPTIONS: { value: PromptMode; label: string }[] = [
   { value: 'override', label: '完全自定义替换' },
 ];
 
-/** The same page as an executor's: provider, model, compaction, scene preset and project prompt overrides, then sessions. */
 export function DispatcherSettings({ projectId }: { projectId: string }) {
   const qc = useQueryClient();
   const reloadConversation = useUi((s) => s.reloadConversation);
@@ -81,9 +80,7 @@ export function DispatcherSettings({ projectId }: { projectId: string }) {
         };
       }
       if (Object.keys(patch).length) await api('PATCH', `/api/projects/${enc(projectId)}/dispatcher`, patch);
-      // pi's own models: the choice is made on the running dispatcher (a new provider starts it again first)
       if (!v.provider && v.model !== saved.model) await api('POST', `/api/dispatcher/model${pq(projectId)}`, { value: v.model });
-      // the reasoning level is set on the running dispatcher, whatever model it runs on
       if (v.effort && v.effort !== saved.effort) await api('POST', `/api/dispatcher/thinking${pq(projectId)}`, { level: v.effort });
       draft.clear();
       toast('已提交');

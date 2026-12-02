@@ -1,18 +1,3 @@
-/**
- * Reproducible HTTP gateway + agentd load benchmark (`npm run bench`).
- *
- * Environment variables:
- *   VUS           Concurrent virtual users (default: 20)
- *   DURATION_SEC  Duration per endpoint in seconds (default: 4)
- *   SEED_RECEIPTS Number of historical receipts seeded in project "bench" (default: 1200)
- *
- * Spawns an isolated daemon + gateway in a temp directory, warms up to skip cold-start jitter,
- * and measures throughput (QPS), P50/P95 latency (ms), and error rate across three endpoints:
- *   1. Write/Check gate: POST /api/projects (idempotent validation & project registry)
- *   2. Pool query:       GET  /api/agents
- *   3. Receipt search:   GET  /api/receipts?project=bench&limit=50
- */
-
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +16,6 @@ const daemonPort = 21000 + Math.floor(Math.random() * 1000);
 const gwPort = 22000 + Math.floor(Math.random() * 1000);
 const base = `http://127.0.0.1:${gwPort}`;
 
-// Seed project & 1200 realistic receipts (~450 KB JSONL) before starting
 const projDir = join(dataDir, 'projects', 'bench');
 mkdirSync(projDir, { recursive: true });
 writeFileSync(
@@ -122,12 +106,10 @@ try {
       const r = await fetch(`${base}/api/health`);
       if (r.status === 200) break;
     } catch {
-      /* wait */
     }
     await new Promise((r) => setTimeout(r, 150));
   }
 
-  // Warm-up (avoid cold-start window)
   for (let i = 0; i < 30; i++) {
     await fetch(`${base}/api/agents`);
     await fetch(`${base}/api/receipts?project=bench&limit=50`);
@@ -142,7 +124,6 @@ try {
       body: JSON.stringify({ id: 'bench', root: projRoot }),
     });
     await res.arrayBuffer();
-    // 200 or 400 (already exists) proves deterministic admission without 5xx
     return res.status === 200 || res.status === 400;
   });
 
@@ -171,6 +152,5 @@ try {
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(projRoot, { recursive: true, force: true });
   } catch {
-    /* ignore */
   }
 }

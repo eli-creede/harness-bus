@@ -1,21 +1,9 @@
-/**
- * SpecLock Core, the spec library: where it is, whether it is the version the scaffold was verified with, and (only when
- * asked) fetching it. Like the CLIs, it is installed into the scaffold's own folder (data/global/tools/speclock-core), never
- * anywhere else, and nothing happens without --yes.
- *
- * Where agentd looks (core/specs/config.mjs does the same, in this order): AGENTD_SPECLOCK_DIR, then the copy installed
- * here, then a `speclock-core` folder next to this repository (a person developing Core has one). The first that exists wins.
- *
- * Fetching needs `git` and `uv` on the PATH; neither is installed for the person. Core is public, so no login is needed.
- */
-
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ownPrefix } from './detect.mjs';
 
-/** What the scaffold was verified with. Core has no release tags yet, so a commit is what is fetched. */
 export const CORE = {
   repo: 'https://github.com/leaveWhite9088/speclock-core.git',
   commit: 'd2561526fe8d5bacdf86c8703817d6688ffd165e',
@@ -23,7 +11,6 @@ export const CORE = {
   verified: '2026-11-12',
 };
 
-/** packages/preflight -> the repository root. */
 const repoRoot = () => join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export const ownDir = () => join(ownPrefix(), 'speclock-core');
@@ -32,7 +19,6 @@ export const siblingDir = () => join(repoRoot(), '..', 'speclock-core');
 const isCore = (dir) => existsSync(join(dir, 'pyproject.toml')) && existsSync(join(dir, 'packages', 'config'));
 const venvPython = (dir) => join(dir, '.venv', process.platform === 'win32' ? join('Scripts', 'python.exe') : join('bin', 'python'));
 
-/** The folders in the order they are tried, and which of them are a Core checkout. */
 export function candidates(env = process.env) {
   const list = [];
   if (env.AGENTD_SPECLOCK_DIR) list.push({ label: 'AGENTD_SPECLOCK_DIR', dir: env.AGENTD_SPECLOCK_DIR });
@@ -53,16 +39,11 @@ function commitOf(dir, spawn = spawnSync) {
   return r.status === 0 ? String(r.stdout).trim() : null;
 }
 
-/** Is `name` runnable? (`git`, `uv`) */
 export function haveTool(name, spawn = spawnSync) {
   const r = spawn(name, ['--version'], { encoding: 'utf8', windowsHide: true });
   return r.status === 0;
 }
 
-/**
- * What there is: the Core that would be used, whether it is the verified version, whether its environment is built, and
- * which tools a fetch needs. `status`: missing | unbuilt | ok | other (found, at a version we did not verify).
- */
 export function inspectCore({ env = process.env, spawn = spawnSync } = {}) {
   const list = candidates(env);
   const used = list.find((c) => c.found) ?? null;
@@ -75,16 +56,10 @@ export function inspectCore({ env = process.env, spawn = spawnSync } = {}) {
   return { ...base, status: !built ? 'unbuilt' : verified ? 'ok' : 'other', dir: used.dir, from: used.label, version, commit, built };
 }
 
-/**
- * What would run. Only the copy in the scaffold's own folder is fetched or built: a Core somewhere else (a checkout someone
- * works in) is never touched. Fetching a commit by its hash is `init` + `fetch --depth 1` + `checkout`, which GitHub allows,
- * and avoids downloading the whole history.
- */
 export function corePlan(info) {
   const dir = ownDir();
   const steps = [];
   const build = { cmd: 'uv', args: ['sync', '--project', dir], note: 'build its Python environment (about a minute)' };
-  // Core serves its web page itself, but only once it has been built (apps/web/dist); that needs node's npm
   const web = join(dir, 'apps', 'web');
   const webSteps = [
     { cmd: 'npm', args: ['install', '--no-audit', '--no-fund'], cwd: web, note: 'install the web page’s packages (needs the network)' },
@@ -103,14 +78,12 @@ export function corePlan(info) {
     if (!existsSync(join(web, 'dist', 'index.html'))) steps.push(...webSteps);
   }
   const need = [...new Set(steps.map((s) => s.cmd))].filter((t) => !info.tools[t]);
-  // The scaffold's own copy comes before one next to the repository, so fetching it changes which Core is used.
   let note = null;
   if (steps.length && info.dir && info.from === 'AGENTD_SPECLOCK_DIR') note = `AGENTD_SPECLOCK_DIR is set to ${info.dir}, which is used before this copy: unset it to use the fetched one`;
   else if (steps.length && info.dir && info.from !== 'scaffold') note = `after this the scaffold uses this copy instead of ${info.dir}; that folder is left as it is`;
   return { dir, steps, missingTools: need, note };
 }
 
-/** Run the steps in order; stops at the first that fails. Returns `{ ok, failed? }`. */
 export function runCorePlan(plan, { spawn = spawnSync, log = () => {} } = {}) {
   if (!plan.steps.length) return { ok: true };
   mkdirSync(dirname(plan.dir), { recursive: true });
@@ -131,7 +104,6 @@ const NOTE = {
 };
 const MARK = { missing: '✗', unbuilt: '!', ok: '✓', other: '~' };
 
-/** The lines of the report. */
 export function formatCore(info) {
   const lines = [`${MARK[info.status]} speclock-core  ${NOTE[info.status]}`];
   if (info.dir) lines.push(`    found at ${info.dir} (${info.from})${info.version ? `, version ${info.version}` : ''}${info.commit ? `, commit ${info.commit.slice(0, 7)}` : ''}`);

@@ -1,8 +1,3 @@
-/**
- * The preflight, against folders it makes itself: versions, detection order, statuses, the manifest and the install plan.
- * Nothing is installed, no network, the real machine is not looked at.
- */
-
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,14 +18,12 @@ const check = (name, ok, extra = '') => {
 
 console.log('\n=== preflight ===\n');
 
-// versions
 check('0.7.6 is newer than 0.6.12', compareVersions('0.7.6', '0.6.12') === 1);
 check('0.1.5-rc.2 is older than 0.1.5', compareVersions('0.1.5-rc.2', '0.1.5') === -1);
 check('rc.10 is newer than rc.2 (numbers, not text)', compareVersions('0.1.5-rc.10', '0.1.5-rc.2') === 1);
 check('equal versions', compareVersions('1.19.1', '1.19.1') === 0);
 check('something that is not a version', compareVersions('latest', '1.0.0') === null && compareVersions(null, '1.0.0') === null);
 
-// a fake machine: a scaffold folder and a global folder
 const base = mkdtempSync(join(tmpdir(), 'preflight-'));
 const scaffold = join(base, 'scaffold', 'node_modules');
 const global = join(base, 'global', 'node_modules');
@@ -48,12 +41,10 @@ const roots = [
 
 check('readPackage reads a version, and null for nothing', readPackage(global, 'nope') === null);
 
-// everything at the verified version in the global folder, except what each case below changes
 for (const w of wanted) put(global, w.name, w.version);
 let d = detectPackages(wanted, roots);
 check('everything installed at the verified version is ok', Object.values(d).every((p) => p.status === 'ok' && p.source === 'global'));
 
-// older, newer, missing
 put(global, '@minimax-ai/code', '0.1.0');
 put(global, 'opencode-ai', '99.0.0');
 mkdirSync(join(base, 'empty'), { recursive: true });
@@ -63,16 +54,13 @@ check('newer than verified', d['opencode-ai'].status === 'newer');
 const noGlobal = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 check('a package that is nowhere is missing, with no dir', noGlobal['@deepseek-ai/dsh'].status === 'missing' && noGlobal['@deepseek-ai/dsh'].dir === null);
 
-// the scaffold's copy at the verified version wins over a global one at another version
 put(scaffold, '@minimax-ai/code', want('@minimax-ai/code'));
 d = detectPackages(wanted, roots);
 check('the verified version in the scaffold folder wins over another version in the global one', d['@minimax-ai/code'].status === 'ok' && d['@minimax-ai/code'].source === 'scaffold' && d['@minimax-ai/code'].others.length === 1);
-// ... but an earlier copy at another version does not hide a later one at the verified version
 put(scaffold, '@deepseek-ai/dsh', '0.0.1');
 d = detectPackages(wanted, roots);
 check('a global copy at the verified version wins over a scaffold copy at another one', d['@deepseek-ai/dsh'].status === 'ok' && d['@deepseek-ai/dsh'].source === 'global');
 
-// standalone binaries (e.g. agy)
 const wantedBins = wantedBinaries();
 const binDir = join(base, 'bins');
 mkdirSync(binDir, { recursive: true });
@@ -83,13 +71,11 @@ check('standalone binary at the verified version is ok', bOk.agy.status === 'ok'
 const bMissing = detectBinaries(wantedBins, [{ label: 'PATH', path: join(base, 'empty') }], { env: {}, readVersion: () => null });
 check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null);
 
-// per CLI
 const rows = summarize(drivers, d, { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), PI_CODING_AGENT_DIR: join(base, 'no-pi'), KIMI_CODE_HOME: join(base, 'no-kimi'), AGY_CONFIG_DIR: join(base, 'no-agy') }, null, bOk);
 const row = (t) => rows.find((r) => r.type === t);
 check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
 check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('mcode').hints.length === 0);
 
-// the manifest
 const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
 check('the manifest leaves out what was not found', Object.keys(manifest.packages).length === 0 && Object.keys(manifest.binaries).length === 0 && manifest.schema === 1 && manifest.node === 'N:/node.exe');
 const manifest2 = buildManifest({ node: 'N:/node.exe', detected: d, binaries: bOk });
@@ -98,7 +84,6 @@ const file = join(base, 'global', 'clis.json');
 writeManifest(file, manifest2);
 check('the manifest is written as JSON (folders created)', JSON.parse(readFileSync(file, 'utf8')).packages['@minimax-ai/code'].version === want('@minimax-ai/code'));
 
-// the install plan
 const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
 check('everything missing: all eight packages, pinned', all.packages.length === 8 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
@@ -116,7 +101,6 @@ check('running a plan calls npm once with those arguments', fake === 0 && ran.le
 check('on Windows a path with a space stays one argument', windowsCommandLine({ cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', '@a/b@1.0.0'] }) === 'npm.cmd install --prefix "C:/Some One/tools" @a/b@1.0.0');
 check('a quote in an argument cannot end the quoting', windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }) === 'npm "x\\"y z"' || windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }).startsWith('npm "x'));
 
-// the behaviour record: per CLI, per version
 const pf = join(base, 'global', 'clis-probes.json');
 const fakeProbe = async ({ driver }) => ({
   type: driver.type,
@@ -145,8 +129,6 @@ const lines = [
 check('the report says it in words', /verified/.test(lines[0]) && /FAILED.*rules\.new/.test(lines[1]) && /other versions/.test(lines[2]) && /never probed/.test(lines[3]));
 check('summarize carries the behaviour per CLI', summarize(drivers, d, {}, rec).find((r) => r.type === 'mcode').behaviour.state === 'verified');
 
-
-// SpecLock Core: where it is, whether it is the verified one, and what fetching would run
 {
   const root = mkdtempSync(join(tmpdir(), 'pf-core-'));
   process.env.AGENTD_DATA_DIR = join(root, 'data');
@@ -176,7 +158,6 @@ check('summarize carries the behaviour per CLI', summarize(drivers, d, {}, rec).
   check('without git the version still says which it is, and the missing tool is told apart', noGit.status === 'ok' && noGit.tools.git === false && noGit.tools.uv === true);
   check('a tool that cannot run counts as missing', haveTool('git', () => ({ status: 0 })) === true && haveTool('uv', () => ({ status: null, error: new Error('ENOENT') })) === false);
 
-  // fetching: only the scaffold's own folder, by the commit, then the environment
   const plan = corePlan({ status: 'missing', dir: null, tools: { git: true, uv: true, npm: true } });
   const fetch = plan.steps.find((s) => s.args.includes('fetch'));
   check('fetching goes into the scaffold’s own folder', plan.dir === ownDir() && plan.dir.endsWith(join('tools', 'speclock-core')));

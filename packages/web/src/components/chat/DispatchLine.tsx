@@ -11,17 +11,10 @@ import { cn } from '@/lib/utils';
 
 type Dispatch = Extract<Item, { kind: 'dispatch' }>;
 
-/**
- * One line for a task the dispatcher handed to an executor: who got it, what it was, how it went.
- * Open it for the full task and the executor's reply (or the reason it failed).
- */
-export function DispatchLine({ item, queued = false, ahead, onCancel, onPromote }: { item: Dispatch; queued?: boolean; /** How many are in front of it now (the line can be reordered, so the figure from when it was sent is out of date) */ ahead?: number; onCancel?: () => void; onPromote?: () => void }) {
+export function DispatchLine({ item, queued = false, ahead, onCancel, onPromote }: { item: Dispatch; queued?: boolean;  ahead?: number; onCancel?: () => void; onPromote?: () => void }) {
   const retry = (item.attempt ?? 1) > 1;
   const project = useUi((s) => s.project);
   const dispatcher = useProject()?.dispatcher;
-  // A dispatch waits for its result only while the dispatcher is in a turn. If the dispatcher is idle and there is
-  // still no result, the daemon stopped meanwhile and the result will never come.
-  // A task sent without waiting is not tied to a turn: it ends with the executor, and its answer is taken by the dispatcher when that is free.
   const executor = useProject()?.instances.find((m) => m.id === item.agent);
   const bg = Boolean(item.bg);
   const lost = !bg && item.state === 'run' && dispatcher != null && !dispatcher.busy;

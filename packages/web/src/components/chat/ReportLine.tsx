@@ -5,11 +5,6 @@ import type { Item } from '@/lib/types';
 
 type Report = Extract<Item, { kind: 'report' }>;
 
-/**
- * The answers of tasks the dispatcher sent without waiting, as they reached it. Not something the person wrote, so it is
- * a quiet line (who came back and how), and open it for the message the dispatcher received.
- */
-/** How a report head ended, as the colour of its chip: green done, red failed or interrupted, grey cancelled. */
 const chipOf = (head: string) =>
   head.includes('· 完成') || head.includes('· 已交接') ? 'border-ok-line bg-ok-bg text-ok' : head.includes('取消') ? 'border-line bg-code text-muted' : 'border-bad-line bg-bad-bg text-danger';
 

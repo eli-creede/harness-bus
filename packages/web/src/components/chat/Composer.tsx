@@ -20,7 +20,6 @@ export function Composer({ placeholder, busy, onSend }: Props) {
   const sel = useUi((s) => s.sel);
   const creating = useUi((s) => Boolean(s.creatingSession[s.sel]));
 
-  // Grow with the text up to a limit, then scroll.
   useLayoutEffect(() => {
     const t = box.current;
     if (!t) return;

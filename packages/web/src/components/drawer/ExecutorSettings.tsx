@@ -44,9 +44,7 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
   const saved = { ...savedBase, model: current };
   const dirLabel = relDir(m.dir, root);
 
-  // The reasoning levels depend on the model in use: the default model's come with the model list, another model's are asked for.
   const chosenModel = v.provider ? '' : v.model;
-  // A model of its own or a provider's model: asking means starting the CLI, so it happens when the list is opened, not when the page is.
   const lazy = Boolean(chosenModel || v.provider);
   const probeKey = `${v.type}|${chosenModel}|${v.provider}|${v.providerModel}`;
   const [probed, setProbed] = useState('');
@@ -191,12 +189,10 @@ export function ExecutorSettings({ m, projectId, root }: { m: Member; projectId:
           error={sessionsError?.message}
           emptyText="还没有会话"
           onUse={async (id) => {
-            // Back to the one the executor is in.
             if (id === active) {
               setViewing(m.key, null);
               return;
             }
-            // While it works a switch would only wait behind the task: look at the conversation instead (read from the disk), without touching the executor.
             if (m.busy || (m.waiting ?? 0) > 0) {
               setViewing(m.key, id);
               return;

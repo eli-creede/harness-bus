@@ -6,7 +6,6 @@ const R = 7;
 const C = 2 * Math.PI * R;
 const fmt = (n?: number | null) => (n == null ? '?' : n >= 10_000 ? `${Math.round(n / 1000)}K` : n.toLocaleString());
 
-/** A ring that fills with how much of the context window is used; hover for the percentage and the token counts. */
 export function ContextRing({ c, className }: { c?: Context | null; className?: string }) {
   if (!c || c.percent == null) return null;
   const pct = Math.min(100, Math.max(0, c.percent));

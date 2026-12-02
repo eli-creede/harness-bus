@@ -1,4 +1,3 @@
-/** Thin fetch wrapper: JSON in, JSON out, and a thrown Error carrying the backend's message. */
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
     method,
@@ -11,5 +10,4 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export const enc = encodeURIComponent;
-/** `?project=<id>` selects a project's dispatcher on /api/dispatcher routes. */
 export const pq = (project: string) => `?project=${enc(project)}`;

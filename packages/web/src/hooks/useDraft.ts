@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 
-/**
- * Form values kept as a draft in localStorage, so a reload or a switch to another member does not lose
- * edits. `saved` is what is in effect now; `secret` fields are never written to the draft.
- */
 export function useDraft<T extends Record<string, string>>(key: string, saved: T, secret: (keyof T)[] = []) {
   const savedSig = JSON.stringify(saved);
   const read = useCallback((): T => {
     try {
       return { ...saved, ...(JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<T>) };
     } catch {
-      return saved; // a broken draft is just no draft
+      return saved;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, savedSig]);

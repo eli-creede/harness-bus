@@ -6,7 +6,6 @@ import { WIDTH_LIMITS, useUi } from '@/store';
 import { DispatcherSettings } from './DispatcherSettings';
 import { ExecutorSettings } from './ExecutorSettings';
 
-/** Settings of whoever is selected: the dispatcher's model and sessions, or an executor's config and sessions. */
 export function Drawer() {
   const open = useUi((s) => s.drawer);
   const setDrawer = useUi((s) => s.setDrawer);

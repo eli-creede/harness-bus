@@ -10,7 +10,6 @@ export function SectionHead({ title, action }: { title: string; action?: ReactNo
   );
 }
 
-/** The buttons under a draft-backed form, on the right: "undo" (only while there is something to undo) and the submit button. */
 export function DraftActions({ dirty, valid, submitText, onUndo }: { dirty: boolean; valid: boolean; submitText: string; onUndo: () => void }) {
   return (
     <div className="mt-1 flex items-center justify-end gap-3">

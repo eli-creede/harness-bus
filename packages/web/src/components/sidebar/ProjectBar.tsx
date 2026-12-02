@@ -16,10 +16,6 @@ import { useUi } from '@/store';
 
 type Open = 'list' | 'new' | 'menu' | null;
 
-/**
- * Project switcher, new-project form and project actions. One `open` value drives all three,
- * so opening one closes the others (and a click anywhere else closes it).
- */
 export function ProjectBar() {
   const qc = useQueryClient();
   const confirm = useConfirm();

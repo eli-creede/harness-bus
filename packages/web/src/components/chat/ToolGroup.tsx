@@ -6,10 +6,6 @@ import { cn } from '@/lib/utils';
 
 type Tool = Extract<Item, { kind: 'tool' }>;
 
-/**
- * A run of consecutive tool calls, collapsed to one line ("3 次工具调用  bash  read").
- * Open it for the list; open a line for its full text.
- */
 export function ToolGroup({ tools }: { tools: Tool[] }) {
   const calls = tools.filter((t) => !t.result);
   const names = [...new Set(calls.map((t) => t.name))];
@@ -49,11 +45,9 @@ function useNow(active: boolean) {
 function ToolLine({ tool }: { tool: Tool }) {
   const running = tool.state === 'run' && tool.startedAt != null;
   const now = useNow(running);
-  // Facts only: how long it has been open, or how long it took.
   const clock =
     running ? `已运行 ${took(Math.max(0, now - (tool.startedAt as number)))}` : tool.startedAt != null && tool.endedAt != null ? took(Math.max(0, tool.endedAt - tool.startedAt)) : '';
   const arg = tool.state === 'run' ? clock || '进行中…' : tool.state === 'fail' ? `失败${clock ? ` · ${clock}` : ''}` : tool.state === 'done' ? clock : oneLine(tool.result ? tool.detail : tool.detail.replace(/[{}"]/g, ''), 100);
-  // The name can be a whole command: it gives way, the time stays visible at the right.
   const head = (
     <>
       <b className={cn('min-w-0 truncate font-mono text-xs font-semibold text-ink-2', tool.result && 'font-medium text-muted', tool.state === 'fail' && 'text-danger')}>
@@ -62,7 +56,6 @@ function ToolLine({ tool }: { tool: Tool }) {
       <span className={cn('truncate font-mono text-[11.5px]', tool.state === 'run' ? 'shrink-0 text-accent' : tool.state ? 'shrink-0' : 'min-w-0', tool.state === 'fail' && 'text-danger')}>{arg}</span>
     </>
   );
-  // A line that came from a transcript has no text of its own (only a status), so there is nothing to open.
   if (!tool.detail) return <li className={cn('flex min-w-0 items-baseline gap-2 py-px pl-3.5', tool.result && 'pl-7')}>{head}</li>;
   return (
     <li className={cn('min-w-0 py-px', tool.result && 'pl-3.5')}>

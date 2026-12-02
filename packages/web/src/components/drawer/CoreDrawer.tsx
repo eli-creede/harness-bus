@@ -6,7 +6,6 @@ import { Resizer } from '@/components/ui/resizer';
 import { useProject, useSpecsStatus } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';
 
-/** What to tell when Core's page cannot be shown yet. */
 function why(s: { found: boolean; built: boolean; setUp: boolean } | undefined): string {
   if (!s) return '正在连接…';
   if (!s.found || !s.built) return '还没有下载规格库。在项目根目录运行 npm run preflight -- core --yes（需要 git、uv 和 npm），然后重启 agentd。';
@@ -14,7 +13,6 @@ function why(s: { found: boolean; built: boolean; setUp: boolean } | undefined):
   return '规格库没有在运行：它会随 agentd 启动，或在下次用到时自动拉起。';
 }
 
-/** SpecLock Core's own page, embedded: the spec library is browsed here, not re-built in this app. */
 export function CoreDrawer() {
   const open = useUi((s) => s.core);
   const setCore = useUi((s) => s.setCore);
@@ -24,7 +22,6 @@ export function CoreDrawer() {
   const { data } = useSpecsStatus(open, project?.id ?? '');
   const [nonce, setNonce] = useState(0);
   if (!open) return null;
-  // Core's page shows one project; the one on screen here is opened directly, so there is nothing to pick
   const src = data?.running && data.coreProjectId != null ? `${data.url}/?project=${data.coreProjectId}` : null;
   const [min, max] = WIDTH_LIMITS.core;
   return (

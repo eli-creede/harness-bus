@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 
-/** One entry of a list: a name, a line under it, and its actions on the right. */
 export function CardRow({ title, sub, actions }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode }) {
   return (
     <li className="card flex items-center gap-2 px-3 py-2">

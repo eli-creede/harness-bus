@@ -24,23 +24,16 @@ interface Draft {
   anthropic: string;
   openai: string;
   models: string;
-  /** model -> context length as typed ("1M") */
   contexts: Record<string, string>;
-  /** the models that reason */
   types: string[];
 }
 
-/** A new provider starts with every provider-capable CLI ticked so all executors (including mcode) can use it out of the box. */
 const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, types: clis.map((c) => c.type) });
 
 const draftOf = (p: Provider): Draft => ({ id: p.id, name: p.name, apiKey: '', anthropic: p.endpoints.anthropic ?? '', openai: p.endpoints.openai ?? '', models: p.models.join(', '), contexts: Object.fromEntries(Object.entries(p.contexts ?? {}).map(([m, n]) => [m, sizeText(n)])), types: p.types });
 
 type Result = ProviderTest | { error: string };
 
-/**
- * Providers: an endpoint and a key typed once, kept on this device. "测试" asks every CLI the provider is enabled for to
- * answer one word through it, and the row shows how many did.
- */
 export function ProvidersPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -94,10 +87,9 @@ export function ProvidersPanel() {
     }
   };
 
-  /** Test the CLIs it is enabled for, or only `type`; a one-CLI result replaces that CLI's line and keeps the others. */
   const test = async (p: Provider, type?: string) => {
     setTesting(`${p.id}${type ? `:${type}` : ''}`);
-    setOpen((s) => new Set(s).add(p.id)); // the lines being tested are where the feedback is
+    setOpen((s) => new Set(s).add(p.id));
     try {
       const r = await api<ProviderTest>('POST', `/api/providers/${enc(p.id)}/test`, type ? { types: [type] } : {});
       const good = r.results.filter((x) => x.ok).length;

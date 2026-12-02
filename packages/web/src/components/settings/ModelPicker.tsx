@@ -9,25 +9,18 @@ import { api } from '@/lib/api';
 import { sizeText } from '@/lib/format';
 
 interface Props {
-  /** The saved provider this edits, whose stored key is used while the form's key is empty. */
   id?: string;
   apiKey: string;
   openai: string;
   anthropic: string;
-  /** The chosen models, as the text the provider is saved with (comma separated). */
   value: string;
   onChange: (value: string) => void;
-  /** The context length of each chosen model, as typed ("1M"); what the endpoint states is filled in. */
   contexts: Record<string, string>;
   onContexts: (contexts: Record<string, string>) => void;
 }
 
 const ids = (text: string) => [...new Set(text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
 
-/**
- * The models of a provider, found by asking its endpoint (once the key and an address are filled in) instead of typed in.
- * The person ticks the ones to keep; when the endpoint has no listing, they can be typed.
- */
 export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, contexts, onContexts }: Props) {
   const [found, setFound] = useState<string[] | null>(null);
   const [finding, setFinding] = useState(false);
@@ -45,11 +38,9 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       const r = await api<{ models: string[]; contexts?: Record<string, number>; errors: Record<string, string> }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
       if (mine !== seq.current) return;
       setFound(r.models);
-      // a length the endpoint states is taken for the models that have none typed yet
       const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !contexts[m]);
       if (stated.length) onContexts({ ...contexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
       if (!r.models.length) setError(Object.values(r.errors)[0] ?? '没有找到模型');
-      // a short list is taken whole when nothing was chosen yet
       else if (!chosen.length && r.models.length <= 12) onChange(r.models.join(', '));
     } catch (e) {
       if (mine === seq.current) setError((e as Error).message);
@@ -58,7 +49,6 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
     }
   };
 
-  // Ask again a moment after the key or an address stops changing.
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => void discover(), 700);

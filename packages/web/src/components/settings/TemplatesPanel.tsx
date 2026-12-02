@@ -26,7 +26,6 @@ interface TemplateGroup {
   items: Template[];
 }
 
-/** Executor templates grouped by scene preset and collapsed by default. */
 export function TemplatesPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();

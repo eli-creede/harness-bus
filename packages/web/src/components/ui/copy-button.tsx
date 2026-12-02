@@ -2,7 +2,6 @@ import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
-/** Put `text` on the clipboard: the async API where the page may use it, else a hidden field and the old command. */
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -25,7 +24,6 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** A small button that copies `text`, and says so for a moment (the icon becomes a tick). */
 export function CopyButton({ text, label = '复制', className }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState<boolean | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -36,7 +34,7 @@ export function CopyButton({ text, label = '复制', className }: { text: string
       title={done === false ? '复制失败' : done ? '已复制' : label}
       aria-label={label}
       onClick={(e) => {
-        e.preventDefault(); // inside a <summary> a click would also fold the block
+        e.preventDefault();
         e.stopPropagation();
         void copyText(text).then((ok) => {
           setDone(ok);

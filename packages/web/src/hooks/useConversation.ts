@@ -26,10 +26,8 @@ type Dispatch = Extract<Item, { kind: 'dispatch' }>;
 
 const argOf = (a: unknown) => (a ?? {}) as { agent?: string; prompt?: string };
 
-/** The task tag the dispatcher tool prints after every result and error: "[task t-1, attempt 2 of 3, job j]". */
 const TAG = /\[task [^,\]]+, attempt (\d+) of (\d+)/;
 
-/** The first line of the message that brings back the answers of tasks sent without waiting (agentd/daemon/reports.mjs). */
 const REPORT_TAG = '【执行者回报】';
 
 const tookOf = (s: string): number | undefined => {
@@ -37,10 +35,8 @@ const tookOf = (s: string): number | undefined => {
   return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 1000 : undefined;
 };
 
-/** The tasks a report message answers: which job, how it ended, what came back. */
 function parseReport(text: string) {
   return text
-    // only a heading that is a report's own head starts a section: the reply itself may contain "### " headings
     .split(/^### (?=[^\n]* · (?:完成|失败|被用户取消|被中断|已交接)(?: · |\n|$))/m)
     .slice(1)
     .map((sec) => {
@@ -54,7 +50,6 @@ function parseReport(text: string) {
     .filter((r) => r.job);
 }
 
-/** A report message arrived: it settles the dispatch lines it answers, and is shown as a line of its own. */
 function applyReport(out: Item[], said: string, at: number | undefined, next: () => string) {
   const rows = parseReport(said);
   for (const r of rows) {
@@ -64,10 +59,8 @@ function applyReport(out: Item[], said: string, at: number | undefined, next: ()
   out.push({ id: next(), kind: 'report', text: said.slice(REPORT_TAG.length).trim(), heads: rows.map((r) => r.head), at });
 }
 
-/** A dispatch line once its result is in. */
 function settle(it: Dispatch, text: string, isError: boolean, details?: { attempt?: number; maxAttempts?: number; durationMs?: number; background?: boolean; jobId?: string; queued?: boolean; ahead?: number }, durationMs?: number): Dispatch {
   const tag = TAG.exec(text);
-  // Sent without waiting: the tool only says it went. The line stays open until the answer comes (a live event or the report).
   if (details?.background && !isError) {
     return { ...it, bg: true, jobId: details.jobId, attempt: details.attempt ?? it.attempt, maxAttempts: details.maxAttempts ?? it.maxAttempts, queued: details.queued, ahead: details.ahead };
   }
@@ -81,10 +74,8 @@ function settle(it: Dispatch, text: string, isError: boolean, details?: { attemp
   };
 }
 
-/** The dispatcher's history (pi's own message format) as view items. */
 function fromPi(messages: PiMessage[], turns: { at: number; tookMs: number }[], next: () => string): Item[] {
   const out: Item[] = [];
-  // How long a turn took goes under its last answer.
   let lastSay = -1;
   let turnTook: number | undefined;
   const closeTurn = () => {
@@ -97,7 +88,6 @@ function fromPi(messages: PiMessage[], turns: { at: number; tookMs: number }[], 
       closeTurn();
       const said = textOf(msg.content);
       if (said.startsWith(REPORT_TAG)) {
-        // Not something the person wrote: the answers of tasks sent earlier. They settle those lines; the dispatcher's turn on them is its own.
         applyReport(out, said, msg.timestamp, next);
         turnTook = turns.find((t) => t.at === msg.timestamp)?.tookMs;
         continue;
@@ -105,7 +95,6 @@ function fromPi(messages: PiMessage[], turns: { at: number; tookMs: number }[], 
       turnTook = turns.find((t) => t.at === msg.timestamp)?.tookMs;
       out.push({ id: next(), kind: 'user', text: said, at: msg.timestamp });
     } else if (msg.role === 'assistant') {
-      // The model could not answer (wrong address, bad key, quota): say so, with where to look.
       if (msg.stopReason === 'error' && msg.errorMessage) {
         out.push({ id: next(), kind: 'error', text: `${msg.errorMessage}${/40[134]|404|not found|key|auth/i.test(msg.errorMessage) ? '\n检查「设置 → 供应商」里这个模型所在供应商的地址和 Key，点测试确认。' : ''}`, who: '模型出错', at: msg.timestamp });
         lastSay = out.length - 1;
@@ -132,17 +121,11 @@ function fromPi(messages: PiMessage[], turns: { at: number; tookMs: number }[], 
   return out;
 }
 
-/**
- * The conversation with the selected member: the dispatcher's history plus its live stream, or an executor's
- * transcript (pulled while it works, since its tool calls and text only reach the disk).
- * Items are kept in a ref and copied to state on every change, so async callbacks never see a stale list.
- */
 export function useConversation(project: string, sel: string, member: Member | undefined, dispatcherBusy = false) {
   const qc = useQueryClient();
   const version = useUi((s) => s.conversationVersion);
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
-  /** What is going on right now (shown under the conversation): since when, and what it is doing. */
   const [turn, setTurn] = useState<Turn | null>(null);
   const turnRef = useRef<Turn | null>(null);
   const putTurn = (t: Turn | null) => {
@@ -155,17 +138,16 @@ export function useConversation(project: string, sel: string, member: Member | u
   const busyRef = useRef(dispatcherBusy);
   busyRef.current = dispatcherBusy;
   const settledAt = useRef(0);
-  /** `refreshLive` is a new function every render; `load` must not depend on it, or it would be re-created (and re-run) every time. */
   const refreshLiveRef = useRef<() => Promise<void>>(async () => {});
-  const liveAt = useRef<number | null>(null); // when the live text began, kept across refreshes
+  const liveAt = useRef<number | null>(null);
 
   const itemsRef = useRef<Item[]>([]);
-  const gen = useRef(0); // bumped on every reload; a late answer for an older one is dropped
+  const gen = useRef(0);
   const counter = useRef(0);
   const lastSeq = useRef(0);
   const sessionId = useRef<string | null>(null);
   const echoed = useRef<string[]>([]);
-  const starts = useRef(new Map<string, number>()); // job id -> when its prompt was recorded
+  const starts = useRef(new Map<string, number>());
   const memberRef = useRef(member);
   memberRef.current = member;
 
@@ -178,49 +160,41 @@ export function useConversation(project: string, sel: string, member: Member | u
     itemsRef.current = itemsRef.current.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
   };
 
-  /** One page of the transcript after what is shown. True when there is more behind it. */
   const pullPage = useCallback(async (): Promise<boolean> => {
     const m = memberRef.current;
     const g = gen.current;
     if (!m || !sessionId.current) return false;
-    // A page is at most 1000 entries (the server's own limit; without one it gives 200)
     const r = await api<{ entries: TranscriptEntry[]; hasMore?: boolean }>('GET', `/api/agents/${enc(m.key)}/sessions/${enc(sessionId.current)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`);
     if (g !== gen.current) return false;
-    // What the live end of the conversation showed is now in the transcript: it is drawn again after this.
     if (r.entries.some((e) => e.role === 'assistant' || e.role === 'thought' || e.role === 'error')) dropLive();
     for (const e of r.entries) {
-      if (e.seq <= lastSeq.current) continue; // an overlapping pull already took it
+      if (e.seq <= lastSeq.current) continue;
       lastSeq.current = e.seq;
       const at0 = e.ts ? Date.parse(e.ts) : NaN;
       if (e.role === 'user' && e.jobId && Number.isFinite(at0)) starts.current.set(e.jobId, at0);
       const tookMs = e.jobId && starts.current.has(e.jobId) && Number.isFinite(at0) ? at0 - (starts.current.get(e.jobId) as number) : undefined;
       if (e.role === 'user') {
         const at = echoed.current.indexOf((e.text ?? '').trim());
-        if (at >= 0) echoed.current.splice(at, 1); // typed here and already on screen
+        if (at >= 0) echoed.current.splice(at, 1);
         else itemsRef.current.push({ id: next(), kind: 'user', text: e.text ?? '', at: at0, note: (e.attempt ?? 1) > 1 ? `第 ${e.attempt} 次尝试` : undefined });
       } else if (e.role === 'tool') {
-        // A tool call is recorded when it starts and again when it ends; it is drawn once and marked when the end arrives.
         const done = e.status === 'completed' || e.status === 'failed';
         const state: 'run' | 'done' | 'fail' = !done ? 'run' : e.status === 'failed' ? 'fail' : 'done';
         const at = itemsRef.current.findIndex((i) => i.kind === 'tool' && i.toolCallId === e.toolCallId);
-        // What the tool was given comes with its start, what it returned with its end.
         const output = e.output ? `${e.output}` : '';
         if (at >= 0) {
           const old = itemsRef.current[at] as Extract<Item, { kind: 'tool' }>;
-          // The end carries the readable title and the arguments too, for agents that only know them by then.
           const base = e.input && (!old.detail || old.detail === '{}') ? e.input : old.detail;
           itemsRef.current[at] = { ...old, state, endedAt: done && Number.isFinite(at0) ? at0 : old.endedAt, name: e.title || old.name, detail: output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base };
         } else if (e.title || !done) itemsRef.current.push({ id: next(), kind: 'tool', name: e.title || e.kind || '工具', detail: e.input ?? output, result: false, toolCallId: e.toolCallId, state, startedAt: !done && Number.isFinite(at0) ? at0 : undefined });
       } else if (e.role === 'thought') itemsRef.current.push({ id: next(), kind: 'thought', text: e.text ?? '', chars: e.chars });
       else if (e.role === 'error') itemsRef.current.push({ id: next(), kind: 'error', text: e.error || e.text || '出错了', who: e.interrupted ? '被中断' : '出错', tookMs: e.interrupted ? undefined : tookMs });
       else if (!(e.text ?? '').trim() && itemsRef.current.some((i) => i.kind === 'assistant')) {
-        // The run ended on a tool call: no text of its own, but it says how long the run took.
         const idx = itemsRef.current.map((i) => i.kind).lastIndexOf('assistant');
         const was = itemsRef.current[idx] as Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
         itemsRef.current[idx] = { ...was, tookMs: was.tookMs ?? tookMs };
       } else {
         const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
-        // Older entries have no start of their own: the run's start is the nearest thing.
         const startAt = Number.isFinite(began) ? began : e.jobId ? starts.current.get(e.jobId) : undefined;
         itemsRef.current.push({ id: next(), kind: 'assistant', text: e.text ?? '', who: m.id, tookMs: e.piece ? undefined : tookMs, at: startAt ?? at0 });
       }
@@ -229,10 +203,6 @@ export function useConversation(project: string, sel: string, member: Member | u
     return Boolean(r.hasMore) && r.entries.length > 0;
   }, []);
 
-  /**
-   * The whole transcript after what is shown, page by page. A conversation of hundreds of entries used to show only its first
-   * 200: it ended on a tool call that had begun and whose end was on the next page, shown as running for hours.
-   */
   const pull = useCallback(async () => {
     const g = gen.current;
     while (await pullPage()) if (g !== gen.current) return;
@@ -252,7 +222,6 @@ export function useConversation(project: string, sel: string, member: Member | u
         const r = await api<{ messages: PiMessage[]; turns?: { at: number; tookMs: number }[] }>('GET', `/api/dispatcher/messages${pq(project)}`);
         if (g !== gen.current) return;
         itemsRef.current = fromPi(r.messages, r.turns ?? [], next);
-        // A turn that is running now (the page was opened or reloaded in the middle of it): its clock starts at the message.
         if (busyRef.current && Date.now() - settledAt.current > 3000) {
           const lastUser = [...r.messages].reverse().find((m) => m.role === 'user');
           if (!turnRef.current) putTurn({ startedAt: lastUser?.timestamp ?? Date.now(), phase: '处理中' });
@@ -270,8 +239,7 @@ export function useConversation(project: string, sel: string, member: Member | u
       }
       if (!sessionId.current) return commit();
       await pull();
-      // Working now: show what it has said and thought so far at once, not after the first tick.
-      if (useUi.getState().viewing[m.key]) putTurn(null); // another conversation than the one that is working: nothing here is "in progress"
+      if (useUi.getState().viewing[m.key]) putTurn(null);
       else if (m.busy) {
         if (!turnRef.current) putTurn({ startedAt: m.activity?.startedAt ?? Date.now(), phase: '处理中' });
         await refreshLiveRef.current();
@@ -282,16 +250,11 @@ export function useConversation(project: string, sel: string, member: Member | u
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, sel, pull]);
 
-  // Reload when the member changes, the project changes, or a session was switched somewhere else.
   useEffect(() => {
     load().catch(() => setLoading(false));
   }, [load, version, memberKey]);
 
-  // While an executor works: its transcript, and the live end of the conversation (what it has said and thought that
-  // is not in the transcript yet). The live end is ONE place that is replaced every time: it used to be added again
-  // whenever a tool call had been put after it, which showed the whole text over and over.
   const busy = Boolean(member?.busy);
-  // Looking at another conversation than the executor's own: what it says live is not this one's, so nothing live is drawn.
   const viewingOther = useUi((s) => (member ? s.viewing[member.key] : undefined)) != null;
   async function refreshLive() {
     const key = memberRef.current?.key;
@@ -302,7 +265,6 @@ export function useConversation(project: string, sel: string, member: Member | u
     if (g !== gen.current) return;
     dropLive();
     const thought = (tail.pendingThought ?? '').trim();
-    // `pendingText` is only what is not in the transcript yet; an older daemon has just `text`, the whole run.
     const text = (tail.running ? (tail.pendingText ?? tail.text ?? '') : '').trim();
     if (tail.running && thought) itemsRef.current.push({ id: next(), kind: 'thought', text: thought, live: true });
     if (text) {
@@ -320,7 +282,6 @@ export function useConversation(project: string, sel: string, member: Member | u
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDispatcher, busy, memberKey, pull, viewingOther]);
 
-  // The turn is over when the server says nobody is working any more (the events normally say so first).
   useEffect(() => {
     const t = turnRef.current;
     if (!t || t.phase === '正在发送' || Date.now() - t.startedAt < 3000) return;
@@ -328,7 +289,6 @@ export function useConversation(project: string, sel: string, member: Member | u
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatcherBusy, busy, isDispatcher]);
 
-  // Live events: the dispatcher's stream, and "an executor's job finished".
   useEffect(
     () =>
       onLive((ev) => {
@@ -338,7 +298,6 @@ export function useConversation(project: string, sel: string, member: Member | u
           return void pull().catch(() => {});
         }
         if (ev.name === 'job.done' && isDispatcher && ev.jobId) {
-          // A task sent without waiting came back: its line settles now, before the dispatcher has taken the report.
           const at = itemsRef.current.findIndex((i) => i.kind === 'dispatch' && i.bg && i.jobId === ev.jobId);
           if (at >= 0) {
             const was = itemsRef.current[at] as Dispatch;
@@ -349,7 +308,6 @@ export function useConversation(project: string, sel: string, member: Member | u
           return;
         }
         if (ev.name === 'job.started' && isDispatcher && ev.attempt && ev.agent?.startsWith(`${project}~`)) {
-          // The attempt number is known as soon as the run starts: put it on the line that is waiting for it.
           const short = ev.agent.slice(project.length + 1);
           const at = itemsRef.current.findIndex((i) => i.kind === 'dispatch' && i.state === 'run' && i.attempt === undefined && i.agent === short);
           if (at >= 0) {
@@ -359,7 +317,6 @@ export function useConversation(project: string, sel: string, member: Member | u
           return;
         }
         if (ev.name === 'job.running' && isDispatcher && ev.agent?.startsWith(`${project}~`)) {
-          // A task that waited behind another has really started: the oldest waiting line of that executor.
           const short = ev.agent.slice(project.length + 1);
           const at = itemsRef.current.findIndex((i) => i.kind === 'dispatch' && i.state === 'run' && i.queued && i.agent === short);
           if (at >= 0) {
@@ -374,7 +331,6 @@ export function useConversation(project: string, sel: string, member: Member | u
           toast(d.kind === 'tool_call_as_text' ? '调度器的模型把工具调用写成了普通文字（没有执行），已中断这一轮并让它重发' : '调度器的模型连续把工具调用写成文字，不再自动重试：换个模型试试');
           return;
         }
-        // What the dispatcher is doing, from what it reports: shown under the conversation with the time since the message.
         if (d.type === 'agent_start' && !turnRef.current) putTurn({ startedAt: Date.now(), phase: '思考中' });
         else if (d.type === 'agent_start' || d.type === 'turn_start' || d.type === 'message_start') phaseOf('思考中');
         // A report (or a notice) starts a turn of the dispatcher without this page having sent anything: show it now, not after a reload.
@@ -389,7 +345,6 @@ export function useConversation(project: string, sel: string, member: Member | u
             return;
           }
         } else if (d.type === 'message_start' && d.truncated) {
-          // too big to carry (a long report): read the conversation again
           void load();
           return;
         }
@@ -418,7 +373,7 @@ export function useConversation(project: string, sel: string, member: Member | u
         } else if (d.type === 'tool_execution_end' && d.result) {
           itemsRef.current.push({ id: next(), kind: 'tool', name: d.toolName ?? 'tool', detail: textOf(d.result.content ?? d.result).slice(0, 1500), result: true });
         } else if (d.type === 'agent_settled') {
-          void load(); // settle on the canonical history
+          void load();
           return;
         } else if (d.type === 'dispatcher_exit') {
           toast(`调度器进程退出（code ${d.code}）`);
@@ -438,15 +393,12 @@ export function useConversation(project: string, sel: string, member: Member | u
         itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ...patch } as Item) : i));
         commit();
       };
-      // The clock starts when the message is sent; a turn that is already running keeps its own.
       const startedHere = !turnRef.current;
       if (startedHere) putTurn({ startedAt: Date.now(), phase: '正在发送' });
       try {
         if (sel === DISPATCHER) {
           const r = await api<{ disposition?: string }>('POST', `/api/dispatcher/prompt${pq(project)}`, { message: text });
           if (r?.disposition === 'queued') {
-            // It waits behind the turn that is running: shown in the queue under the conversation, and in the
-            // conversation itself once its turn comes.
             itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
             commit();
           } else {

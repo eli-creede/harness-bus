@@ -15,9 +15,7 @@ export interface SessionRowData {
   title: string;
   sub: string;
   current: boolean;
-  /** Being looked at (read-only) while the executor is in another conversation. */
   viewing?: boolean;
-  /** The current one, when something else is on screen: clicking brings it back. */
   canReturn?: boolean;
 }
 
@@ -30,7 +28,6 @@ interface Props {
   onDelete: (key: string) => Promise<void>;
 }
 
-/** Click a session to switch to it, pencil to rename in place, bin to delete (never the one in use). */
 export function SessionList({ rows, error, emptyText, onUse, onRename, onDelete }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const cancelled = useRef(false); // Escape unmounts the field, which blurs it; that must not save
@@ -109,7 +106,6 @@ export function SessionList({ rows, error, emptyText, onUse, onRename, onDelete 
   );
 }
 
-/** The "会话" block of a settings page: its title, a button for a new one, and the list. */
 export function SessionsSection({ onNew, busyKey, ...list }: Props & { onNew: () => Promise<string | void>; busyKey?: string }) {
   const [creating, setCreating] = useState(false);
   const setCreatingSession = useUi((s) => s.setCreatingSession);

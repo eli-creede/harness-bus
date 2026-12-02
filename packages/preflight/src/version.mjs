@@ -1,12 +1,9 @@
-/** Version comparison, just enough for npm's versions (major.minor.patch with an optional -prerelease). */
-
 function parse(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(v ?? '').trim());
   if (!m) return null;
   return { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : [] };
 }
 
-/** -1, 0 or 1; null when either is not a version. A prerelease sorts before its release (0.1.5-rc.2 < 0.1.5). */
 export function compareVersions(a, b) {
   const x = parse(a);
   const y = parse(b);

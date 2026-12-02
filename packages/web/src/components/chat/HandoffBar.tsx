@@ -18,10 +18,6 @@ export interface Handoff {
   error: string | null;
 }
 
-/**
- * Handoff proposals from the dispatcher. Nothing changes until a person generates the note, reads (and may edit)
- * it, and confirms: only then does the executor move to a new session.
- */
 export function HandoffBar() {
   const project = useUi((s) => s.project);
   const sel = useUi((s) => s.sel);

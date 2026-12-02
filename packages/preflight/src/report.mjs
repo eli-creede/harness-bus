@@ -1,5 +1,3 @@
-/** What the check says, per CLI: one status, the packages behind it, and hints that something outside our reach is not set up. */
-
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -7,13 +5,8 @@ import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, missing: 4 };
 
-/** The worst status among a CLI's packages. */
 export const worst = (statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
-/**
- * Login and configuration are the user's, and no version check sees them. Where we know a file a CLI needs, say so.
- * Only hints: nothing here blocks, and nothing is created.
- */
 export function hintsFor(type, env = process.env) {
   const home = homedir();
   if (type === 'claude') {
@@ -35,7 +28,6 @@ export function hintsFor(type, env = process.env) {
   return [];
 }
 
-/** @param {Record<string, any>} detected from detectPackages; `probes` is what readProbes gave (or null); `binaries` from detectBinaries */
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {
   return Object.values(drivers).map((d) => {
     const pkgs = d.packages.map((p) => detected[p.name]);

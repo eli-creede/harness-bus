@@ -32,10 +32,8 @@ export function NewMemberDialog({ open, onOpenChange }: { open: boolean; onOpenC
     return rank(a.preset) - rank(b.preset) || a.name.localeCompare(b.name);
   });
   const tpl = templates.find((t) => t.id === form.template);
-  // A template fills in what it knows; everything stays editable.
   const pick = (id: string) => {
     const t = templates.find((x) => x.id === id);
-    // The executor is named after the template (its display name, which is in Chinese for the presets) while it still has that name or none: a name the person typed stays.
     const autoName = form.id === '' || form.id === tpl?.name;
     if (!t) return set({ template: '', id: autoName ? '' : form.id });
     set({ template: id, id: autoName ? t.name : form.id, type: t.type && types.includes(t.type) ? t.type : form.type, dir: relDir(t.dir, project?.root), role: t.role, model: t.model, spec: t.spec ?? '', sessionId: 'new' });
@@ -45,9 +43,7 @@ export function NewMemberDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const { data: dirs = [] } = useDirs(project?.id ?? '', open);
   const { data: catalog, isPending: modelsLoading, isFetching: modelsFetching } = useCatalog(open ? type : undefined);
   const { refresh: refreshModels, refreshing: modelsRefreshing } = useRefreshCatalog(open ? type : undefined);
-  // The reasoning levels depend on the model: the default model's come with the model list, another model's are asked for.
   const chosenModel = form.provider ? '' : form.model;
-  // A model of its own or a provider's model: asking means starting the CLI, so it happens when the list is opened, not when the page is.
   const lazy = Boolean(chosenModel || form.provider);
   const probeKey = `${type}|${chosenModel}|${form.provider}|${form.providerModel}`;
   const [probed, setProbed] = useState('');

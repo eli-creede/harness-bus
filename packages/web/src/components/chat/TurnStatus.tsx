@@ -3,10 +3,6 @@ import { Dot } from '@/components/ui/dot';
 import { took } from '@/lib/format';
 import type { Turn } from '@/lib/types';
 
-/**
- * Under the conversation while something works on it: what it is doing and how long since the message was sent.
- * It is the proof that the message arrived and is being dealt with.
- */
 export function TurnStatus({ turn }: { turn: Turn }) {
   const [, tick] = useState(0);
   useEffect(() => {

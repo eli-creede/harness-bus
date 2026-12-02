@@ -13,7 +13,6 @@ import { api, enc, pq } from '@/lib/api';
 import { memberLlm, modelLabel, took } from '@/lib/format';
 import { DISPATCHER, useUi } from '@/store';
 
-/** The two drawers' buttons, at the right end of the header. */
 function PanelButtons() {
   const drawer = useUi((s) => s.drawer);
   const setDrawer = useUi((s) => s.setDrawer);
@@ -41,7 +40,6 @@ export function ChatHeader() {
   const [clearingQueue, setClearingQueue] = useState(false);
   const creating = useUi((s) => Boolean(s.creatingSession[isDispatcher ? DISPATCHER : (member?.key ?? '')]));
   const live = useActivity(!isDispatcher && member?.busy ? member.key : undefined);
-  // The conversation on screen: the executor's own, or one being looked at while it works in another.
   const viewingId = useUi((s) => (member ? s.viewing[member.key] : undefined));
   const looking = Boolean(member && viewingId && viewingId !== member.preferSession);
   const { data: sessions } = useExecutorSessions(member?.key ?? '', looking);

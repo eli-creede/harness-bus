@@ -8,7 +8,6 @@ export interface SelectOption {
   label: string;
 }
 
-// Radix forbids an empty-string item value, so "" (the default choice) travels as this marker.
 const EMPTY = '__empty__';
 
 interface Props {
@@ -18,11 +17,9 @@ interface Props {
   placeholder?: string;
   disabled?: boolean;
   className?: string;
-  /** Called when the list opens or closes. */
   onOpenChange?: (open: boolean) => void;
 }
 
-/** Same look as Input, with a list that matches the page instead of the operating system's. */
 export function Select({ value, onChange, options, placeholder, disabled, className, onOpenChange }: Props) {
   const shown = options.some((o) => o.value === value) ? (value === '' ? EMPTY : value) : undefined;
   return (

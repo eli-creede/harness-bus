@@ -6,7 +6,6 @@ import { IconButton } from './icon-button';
 
 export const Dialog = RD.Root;
 
-/** A dialog: the title and a close button on top, the content scrolls if it must. */
 export function DialogContent({ title, className, children, ...rest }: { title: string } & Omit<ComponentProps<typeof RD.Content>, 'title'>) {
   return (
     <RD.Portal>
@@ -30,7 +29,6 @@ export function DialogContent({ title, className, children, ...rest }: { title: 
   );
 }
 
-/** The buttons at the bottom of a form, on the right. */
 export function DialogActions({ children }: { children: ReactNode }) {
   return <div className="mt-2 flex justify-end gap-2">{children}</div>;
 }

@@ -1,10 +1,6 @@
 import { useCallback } from 'react';
 import { useConfirm } from '@/components/ui/confirm';
 
-/**
- * Try an action without force; if something is still running the backend says so ("… running …"),
- * name it and ask again. Resolves false when the user declines the second question.
- */
 export function useForceable() {
   const confirm = useConfirm();
   return useCallback(

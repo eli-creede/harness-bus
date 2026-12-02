@@ -1,23 +1,3 @@
-#!/usr/bin/env node
-/**
- * Preflight: what is installed, is it what the drivers were verified on, and (only if asked) install it.
- *
- *   preflight [check]            report; changes nothing                                  (default)
- *   preflight write              report, then write the manifest the daemon reads (data/global/clis.json)
- *   preflight probe              run the behaviour probes (rules, MCP, resume) against what is installed. Uses real models:
- *                                a few short prompts per CLI, one to two minutes, all CLIs at once. Never run by anything else.
- *   preflight install [--yes]    without --yes: show what would be installed; with it: install the verified versions
- *                                of what is missing into the scaffold's own folder (data/global/tools), then write the manifest
- *   preflight core [--yes]       SpecLock Core (the spec library): without --yes: show what would be fetched; with it: fetch the
- *                                verified commit into data/global/tools/speclock-core and build its environment (needs git and uv)
- *
- *   --pin         install also the packages found at another version (the scaffold's copy then takes precedence)
- *   --type a,b     only for these CLIs
- *   --json         machine-readable output
- *   --strict       exit 1 when a CLI is missing
- *   --help
- */
-
 import { existsSync } from 'node:fs';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import {

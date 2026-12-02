@@ -13,14 +13,12 @@ interface Section {
   panel: () => ReactNode;
 }
 
-/** The pages of the settings; a new one is one more entry here. */
 const SECTIONS: Section[] = [
   { id: 'providers', label: '供应商', icon: <KeyRound className="size-4" />, panel: ProvidersPanel },
   { id: 'presets', label: '场景预设', icon: <ScrollText className="size-4" />, panel: PresetsPanel },
   { id: 'templates', label: '执行者模板', icon: <FileText className="size-4" />, panel: TemplatesPanel },
 ];
 
-/** Settings: a fixed-size window with the pages on the left and the page on the right (it scrolls inside, the window never changes size). */
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [id, setId] = useState(SECTIONS[0].id);
   const section = SECTIONS.find((s) => s.id === id) ?? SECTIONS[0];

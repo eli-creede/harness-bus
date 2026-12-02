@@ -1,14 +1,3 @@
-/**
- * Unified security check gate (`make check-security` / `npm run check:security`).
- *
- * Covers:
- *   1. SEC-05 Secret leak scan across git commit history, tracked sources, web dist, and logs
- *   2. SEC-06 Dependency vulnerability audit against structured allowlist (`scripts/security-allowlist.json`)
- *   3. SEC-01..04, SEC-07..08 & injection counter-examples (`packages/agentd/test/unit/security-audit-test.mjs`)
- *
- * Pass `--no-allowlist` to ignore registered mitigations (reproduces the pre-registration non-zero gate exit).
- */
-
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -49,7 +38,6 @@ function scanText(text) {
 
 console.log('=== [1/3] SEC-05 明文密钥泄漏扫描 ===');
 
-// 1a. Git history
 let historyHits = 0;
 try {
   const gitLog = execFileSync('git', ['log', '-p', '--all'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -61,7 +49,6 @@ try {
 console.log(`  ${historyHits === 0 ? '✓' : '✗'} 扫描提交历史 …… ${historyHits === 0 ? '通过（0 命中）' : `失败（${historyHits} 命中）`}`);
 if (historyHits > 0) failed = true;
 
-// 1b. Tracked files + web dist
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
   .trim()
   .split('\n')
@@ -76,7 +63,6 @@ for (const f of [...new Set([...tracked, ...distFiles])]) {
 console.log(`  ${distHits === 0 ? '✓' : '✗'} 扫描工作区与前端产物 …… ${distHits === 0 ? '通过（0 命中）' : `失败（${distHits} 命中）`}`);
 if (distHits > 0) failed = true;
 
-// 1c. Runtime logs
 const logFiles = [
   ...walkFiles(join(ROOT, 'logs')),
   ...walkFiles(join(ROOT, 'packages', 'agentd', 'data', 'global')).filter((f) => f.endsWith('.log')),
@@ -113,11 +99,9 @@ try {
   const parsed = JSON.parse(auditProc.stdout || '{}');
   if (parsed.vulnerabilities) vulns = parsed.vulnerabilities;
 } catch {
-  /* fallback below */
 }
 
 if (!vulns) {
-  // Offline / TLS reset fallback: inspect package-lock.json directly for known picomatch advisory chain
   const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
   const picoVer = lock.packages?.['node_modules/picomatch']?.version ?? '';
   vulns = {};

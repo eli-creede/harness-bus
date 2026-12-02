@@ -3,7 +3,6 @@ import type { Item } from '@/lib/types';
 
 type Thought = Extract<Item, { kind: 'thought' }>;
 
-/** What an executor reasoned before it answered; closed by default, since most readers want the answer. */
 export function ThoughtBlock({ item }: { item: Thought }) {
   return (
     <details className="group -my-1 text-[12.5px] text-muted">

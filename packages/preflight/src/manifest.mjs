@@ -1,11 +1,3 @@
-/**
- * The manifest: what the daemon reads (agentd's core/pool/install.mjs). This is the only thing the two sides share.
- *
- *   { "schema": 1, "generatedAt": "...", "node": "D:/node/node.exe",
- *     "packages": { "<npm name>": { "dir": "...", "version": "...", "source": "scaffold|global" } },
- *     "binaries": { "<bin name>": { "path": "...", "version": "...", "source": "PATH|local|..." } } }
- */
-
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -13,7 +5,6 @@ export const SCHEMA = 1;
 
 const slash = (p) => String(p).replace(/\\/g, '/');
 
-/** Only what was found goes in; anything missing is left out, so the daemon falls back to its own search. */
 export function buildManifest({ node, detected, binaries = {}, now = new Date() }) {
   const packages = {};
   for (const d of Object.values(detected)) {
