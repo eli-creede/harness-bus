@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const PROBE_IDS = ['start', 'rules.new', 'mcp.new', 'rules.resume', 'mcp.resume'];
 
-export async function probeDriver({ driver, install, agentdRoot, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
+export async function probeDriver({ driver, install, piAdapterPath, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
   const type = driver.type;
   const result = {
     type,
@@ -27,7 +27,7 @@ export async function probeDriver({ driver, install, agentdRoot, workRoot, log =
     log(`${ok ? '✓' : '✗'} ${id}${ok || !detail ? '' : `  (${String(detail).slice(0, 120)})`}`);
   };
 
-  const launch = driver.launch(install, { agentdRoot });
+  const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length) {
     result.skipped = `not installed: ${launch.missing.join(', ')}`;
     return result;

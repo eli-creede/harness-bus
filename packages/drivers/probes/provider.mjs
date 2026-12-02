@@ -113,10 +113,10 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
   return { ok: true, env: applied.env ?? {}, args: applied.args ?? [], model: applied.model ?? null, applied };
 }
 
-export function syncGlobalProvider({ driver, install, agentdRoot, applied, dir, env = {} }) {
+export function syncGlobalProvider({ driver, install, piAdapterPath, applied, dir, env = {} }) {
   const g = applied?.global;
   if (!g) return;
-  const launch = driver.launch(install, { agentdRoot });
+  const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length || !launch.tool) {
     throw new Error(`${driver.type} cannot register provider: ${launch.missing?.join(', ') || 'missing CLI tool'}`);
   }
@@ -139,10 +139,10 @@ export function syncGlobalProvider({ driver, install, agentdRoot, applied, dir, 
   }
 }
 
-export function removeGlobalProvider({ driver, install, agentdRoot, providerId }) {
+export function removeGlobalProvider({ driver, install, piAdapterPath, providerId }) {
   const cap = driver?.provider;
   if (!cap || cap.scope !== 'global') return;
-  const launch = driver.launch(install, { agentdRoot });
+  const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length || !launch.tool) return;
   const applied = cap.apply({ provider: { id: providerId, apiKey: 'placeholder', models: ['m'] }, endpoint: 'https://example.invalid', model: 'm' });
   if (applied?.global?.remove) {
@@ -155,13 +155,13 @@ export function removeGlobalProvider({ driver, install, agentdRoot, providerId }
   }
 }
 
-export async function testProvider({ driver, install, agentdRoot, provider, model, workRoot, timeoutMs = 90_000 }) {
+export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
   const type = driver.type;
   const t0 = Date.now();
   const out = (ok, detail, extra = {}) => ({ type, ok, detail: scrub(detail, [provider.apiKey]), ms: Date.now() - t0, ...extra });
   const skip = (why) => out(false, why, { skipped: why });
 
-  const launch = driver.launch(install, { agentdRoot });
+  const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length) return skip(`not installed: ${launch.missing.join(', ')}`);
 
   const cwd = join(workRoot, 'work');

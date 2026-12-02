@@ -7,6 +7,7 @@ export {
   IDLE_RUN_MS,
   MAX_RUN_MS,
   NODE_BIN,
+  PI_ADAPTER_PATH,
   START_ATTEMPTS,
   STUCK_TOOL_MS,
   defaultModelFor,

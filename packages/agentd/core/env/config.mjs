@@ -6,11 +6,12 @@ import { currentInstall, nodeBin } from './install.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
+export const PI_ADAPTER_PATH = join(ROOT, 'pi-adapter', 'acp-adapter.mjs');
 
 export const NODE_BIN = nodeBin();
 
 function specFor(driver) {
-  const launch = () => driver.launch(currentInstall(), { agentdRoot: ROOT });
+  const launch = () => driver.launch(currentInstall(), { piAdapterPath: PI_ADAPTER_PATH });
   return {
     type: driver.type,
     label: driver.label,

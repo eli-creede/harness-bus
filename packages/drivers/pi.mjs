@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
 import { modelProfileFor } from './pi-catalog.mjs';
 
@@ -28,13 +27,17 @@ export default {
   launch(install, ctx) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
+    const adapter = ctx?.piAdapterPath;
+    if (!adapter) missing.push('pi-adapter');
     return {
       cmd: install.node,
-      args: [join(ctx.agentdRoot, 'pi-adapter', 'acp-adapter.mjs')],
+      args: adapter ? [adapter] : [],
       env: { PI_CLI: `${dir}/dist/bundle/cli.js`, PI_NODE_BIN: install.node },
       missing,
     };
   },
+
+  mcpServers: piMcpServers,
 
   paths(install) {
     const missing = [];

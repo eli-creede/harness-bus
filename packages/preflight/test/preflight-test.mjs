@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
-import { detectBinaries, detectPackages, readPackage } from '../src/detect.mjs';
+import { dataDir, detectBinaries, detectPackages, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { behaviourOf, readProbes, runProbes } from '../src/probe.mjs';
@@ -187,6 +187,7 @@ check('summarize carries the behaviour per CLI', summarize(drivers, d, {}, rec).
   const missing = formatCore({ status: 'missing', tools: { git: true, uv: false } }).join(' ');
   check('the report says what is wrong and how to fix it', /not installed/.test(missing) && /preflight core --yes/.test(missing) && /uv \[not found\]/.test(missing));
   delete process.env.AGENTD_DATA_DIR;
+  check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dataDir() === join(homedir(), '.harness-bus'), dataDir());
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

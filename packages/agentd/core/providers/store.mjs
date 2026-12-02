@@ -1,7 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   applyProvider,
   checkEndpoint,
@@ -15,7 +14,7 @@ import {
   testProvider,
 } from '@harness-bus/drivers';
 import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, projectPath } from '../base/index.mjs';
-import { currentInstall, piPaths } from '../env/index.mjs';
+import { PI_ADAPTER_PATH, currentInstall, piPaths } from '../env/index.mjs';
 
 export { checkEndpoint };
 
@@ -103,12 +102,11 @@ export function removeProvider(id) {
   if (!data.providers[id]) throw new Error(`unknown provider "${id}"`);
   delete data.providers[id];
   persist(data);
-  const agentdRoot = process.env.AGENTD_ROOT || fileURLToPath(new URL('../..', import.meta.url));
   const install = currentInstall();
   for (const d of Object.values(drivers)) {
     if (d.provider?.scope === 'global') {
       try {
-        removeGlobalProvider({ driver: d, install, agentdRoot, providerId: id });
+        removeGlobalProvider({ driver: d, install, piAdapterPath: PI_ADAPTER_PATH, providerId: id });
       } catch {
       }
     }
@@ -170,8 +168,7 @@ export function providerForSpawn({ driver, name, choice, env }) {
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
   if (r.applied?.global) {
-    const agentdRoot = process.env.AGENTD_ROOT || fileURLToPath(new URL('../..', import.meta.url));
-    syncGlobalProvider({ driver, install: currentInstall(), agentdRoot, applied: r.applied, dir, env: { ...process.env, ...env, ...r.env } });
+    syncGlobalProvider({ driver, install: currentInstall(), piAdapterPath: PI_ADAPTER_PATH, applied: r.applied, dir, env: { ...process.env, ...env, ...r.env } });
   }
   return { env: r.env, args: r.args, model: r.model };
 }
@@ -192,7 +189,6 @@ export async function testProviderAll(id, { model, types } = {}) {
     }),
   );
   const install = currentInstall();
-  const agentdRoot = process.env.AGENTD_ROOT || fileURLToPath(new URL('../..', import.meta.url));
   const wanted = Object.values(drivers).filter((d) => p.types.includes(d.type) && (!types || types.includes(d.type)));
   const results = await Promise.all(
     wanted.map(async (d) => {
@@ -205,7 +201,7 @@ export async function testProviderAll(id, { model, types } = {}) {
       }
       const workRoot = mkdtempSync(join(tmpdir(), `provider-test-${d.type}-`));
       try {
-        return await testProvider({ driver: d, install, agentdRoot, provider: p, model: testModel, workRoot, timeoutMs: 120_000 });
+        return await testProvider({ driver: d, install, piAdapterPath: PI_ADAPTER_PATH, provider: p, model: testModel, workRoot, timeoutMs: 120_000 });
       } finally {
         rmSync(workRoot, { recursive: true, force: true });
       }

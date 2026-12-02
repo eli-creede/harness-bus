@@ -1,4 +1,4 @@
-import { dshSessions } from './dsh-sessions.mjs';
+import { dshFolderName, dshSessions } from './dsh-sessions.mjs';
 import { RULES_IN_PROMPT, packageDir } from './lib.mjs';
 
 const PKG = '@deepseek-ai/dsh';
@@ -60,5 +60,7 @@ export default {
     return RULES_IN_PROMPT;
   },
 
+  folderName: dshFolderName,
+  sessions: dshSessions,
   diskSessions: (cwd) => dshSessions(cwd),
 };

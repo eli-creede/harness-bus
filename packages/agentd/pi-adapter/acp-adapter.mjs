@@ -1,5 +1,6 @@
 import { PiRpc } from '../core/pi/index.mjs';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,7 +14,7 @@ const PI_CLI =
 
 const SESSION_DIR =
   process.env.PI_SESSION_DIR ||
-  join(process.env.AGENTD_DATA_DIR || join(dirname(dirname(fileURLToPath(import.meta.url))), 'data'), 'global', 'pi-sessions');
+  join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'global', 'pi-sessions');
 
 const MAP_FILE = join(SESSION_DIR, 'acp-session-map.json');
 const MCP_BRIDGE = MCP_BRIDGE_PATH;

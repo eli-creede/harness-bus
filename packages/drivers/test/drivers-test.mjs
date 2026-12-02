@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { applyProvider, dshFolderName, dshSessions, driverTypes, drivers, getDriver, piMcpServers, wantedBinaries, wantedPackages } from '../index.mjs';
+import { applyProvider, binaryEnvKey, defaultBinDirs, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, wantedBinaries, wantedPackages } from '../index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -14,7 +14,7 @@ console.log('\n=== drivers ===\n');
 
 const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () => '1.0.0', bin: (n) => `B:/bin/${n}.exe`, binVersion: () => '1.0.0' };
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
-const ctx = { agentdRoot: 'A:/agentd' };
+const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
 check('the eight CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy', driverTypes.join());
 
@@ -77,15 +77,15 @@ const stdio = { name: 's', command: 'speclock', args: ['mcp'], env: [{ name: 'K'
 const withServers = getDriver('pi').spawnEnv({ cwd: null, mcpServers: [stdio, { type: 'http', name: 'h', url: 'https://e.com/mcp', headers: [{ name: 'A', value: 'b' }] }] });
 const parsed = JSON.parse(withServers.AGENTD_MCP_SERVERS);
 check('pi: servers become mcp.json entries', parsed.s.command === 'speclock' && parsed.s.env.K === 'v' && parsed.h.url === 'https://e.com/mcp' && parsed.h.headers.A === 'b' && !('AGENTD_BASE_CWD' in withServers));
-check('pi: piMcpServers is the same conversion', JSON.stringify(piMcpServers([stdio]).s.args) === '["mcp"]');
+check('pi: driver.mcpServers is the same conversion', JSON.stringify(getDriver('pi').mcpServers([stdio]).s.args) === '["mcp"]');
 
-check('dsh: folder name for a Windows path', dshFolderName('D:\\a\\b') === '--D-a-b--', dshFolderName('D:\\a\\b'));
-check('dsh: non-ASCII becomes ~UTF16HEX', dshFolderName('D:\\a\\研究') === '--D-a-~7814~7A76--', dshFolderName('D:\\a\\研究'));
+check('dsh: folder name for a Windows path', getDriver('dsh').folderName('D:\\a\\b') === '--D-a-b--', getDriver('dsh').folderName('D:\\a\\b'));
+check('dsh: non-ASCII becomes ~UTF16HEX', getDriver('dsh').folderName('D:\\a\\研究') === '--D-a-~7814~7A76--', getDriver('dsh').folderName('D:\\a\\研究'));
 {
   const fakeDsh = mkdtempSync(join(tmpdir(), 'fake-dsh-'));
   const work = join(fakeDsh, 'proj');
   mkdirSync(work, { recursive: true });
-  const baseDir = join(fakeDsh, 'home', 'sessions', dshFolderName(work));
+  const baseDir = join(fakeDsh, 'home', 'sessions', getDriver('dsh').folderName(work));
   mkdirSync(join(baseDir, 's-v3'), { recursive: true });
   mkdirSync(join(baseDir, 's-v4'), { recursive: true });
   writeFileSync(
@@ -102,9 +102,9 @@ check('dsh: non-ASCII becomes ~UTF16HEX', dshFolderName('D:\\a\\研究') === '--
       zstdCompressSync(Buffer.from(JSON.stringify({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello v4' }] } }) + '\n')),
     ]),
   );
-  const found = dshSessions(work, { home: join(fakeDsh, 'home') });
+  const found = getDriver('dsh').sessions(work, { home: join(fakeDsh, 'home') });
   const byId = Object.fromEntries((found?.sessions ?? []).map((s) => [s.sessionId, s]));
-  check('dsh: dshSessions reads both v3 and v4 zstd session files and their titles', byId['s-v3']?.title === 'hello v3' && byId['s-v4']?.title === 'hello v4', JSON.stringify(found));
+  check('dsh: driver.sessions reads both v3 and v4 zstd session files and their titles', byId['s-v3']?.title === 'hello v3' && byId['s-v4']?.title === 'hello v4', JSON.stringify(found));
 }
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
@@ -240,6 +240,18 @@ check('each npm package is listed once, with the CLIs that use it', new Set(want
 check('eight npm packages in all', wanted.length === 8, String(wanted.length));
 const bins = wantedBinaries();
 check('standalone binaries are listed separately from npm packages', bins.length === 1 && bins[0].name === 'agy' && bins[0].types.join() === 'agy');
+
+check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_BIN' && binaryEnvKey('my-cli') === 'MY_CLI_BIN');
+{
+  const winDirs = defaultBinDirs({ PATH: 'C:/bin', LOCALAPPDATA: 'C:/Local', APPDATA: 'C:/Roaming', USERPROFILE: 'C:/Users/u' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
+  check('bin: defaultBinDirs includes Windows standard paths', winDirs.some((p) => p.endsWith('agy/bin')) && winDirs.some((p) => p.endsWith('.local/bin')) && winDirs.some((p) => p.endsWith('Roaming/npm')) && winDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(winDirs));
+  const unixDirs = defaultBinDirs({ PATH: '/bin', HOME: '/home/u' }, 'linux').map((d) => d.path.replace(/\\/g, '/'));
+  check('bin: defaultBinDirs includes POSIX standard paths', unixDirs.includes('/opt/homebrew/bin') && unixDirs.includes('/usr/local/bin') && unixDirs.some((p) => p.endsWith('.local/bin')) && unixDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(unixDirs));
+  const tmpBin = mkdtempSync(join(tmpdir(), 'drivers-bin-'));
+  const exe = join(tmpBin, process.platform === 'win32' ? 'demo.exe' : 'demo');
+  writeFileSync(exe, '');
+  check('bin: findBinary and findBinaryInDirs locate executables', findBinary(tmpBin, 'demo') === exe && findBinaryInDirs('demo', [{ label: 'bin', path: tmpBin }]) === exe);
+}
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

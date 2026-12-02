@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
-import { getDriver } from '@harness-bus/drivers';
+import { dirname, join } from 'node:path';
+import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, getDriver } from '@harness-bus/drivers';
 import { GLOBAL_DIR } from '../base/index.mjs';
 
 export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.json');
@@ -33,27 +32,6 @@ const readVersion = (dir) => {
   }
 };
 
-const envBinKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
-
-const findBinInDirs = (name) => {
-  const names = process.platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name];
-  const dirs = process.env.AGENTD_BIN_PATH !== undefined
-    ? process.env.AGENTD_BIN_PATH.split(delimiter).filter(Boolean)
-    : [
-        ...String(process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter(Boolean),
-        ...(process.platform === 'win32'
-          ? [process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'agy', 'bin') : join(homedir(), 'AppData', 'Local', 'agy', 'bin')]
-          : [join(homedir(), '.local', 'bin')]),
-      ];
-  for (const d of dirs) {
-    for (const n of names) {
-      const file = join(d, n);
-      if (existsSync(file)) return file;
-    }
-  }
-  return null;
-};
-
 export function currentInstall() {
   const node = nodeBin();
   const manifest = readManifest();
@@ -65,11 +43,11 @@ export function currentInstall() {
     return existsSync(join(dir, 'package.json')) ? dir : null;
   };
   const findBin = (name) => {
-    const override = process.env[envBinKey(name)];
+    const override = process.env[binaryEnvKey(name)];
     if (override && existsSync(override)) return override;
     const m = manifest?.binaries?.[name];
     if (m?.path && existsSync(m.path)) return m.path;
-    return findBinInDirs(name);
+    return findBinaryInDirs(name, defaultBinDirs());
   };
   return {
     node,

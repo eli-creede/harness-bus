@@ -1,13 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { binaryEnvKey, defaultBinDirs, findBinary } from '@harness-bus/drivers';
 import { compareVersions } from './version.mjs';
+
+export { binaryEnvKey, defaultBinDirs, findBinary };
 
 export function dataDir() {
   if (process.env.AGENTD_DATA_DIR) return resolve(process.env.AGENTD_DATA_DIR);
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agentd', 'data');
+  return join(homedir(), '.harness-bus');
 }
 
 export const manifestPath = () => process.env.AGENTD_CLIS_FILE || join(dataDir(), 'global', 'clis.json');
@@ -70,40 +72,6 @@ export function detectPackages(wanted, roots) {
     };
   }
   return out;
-}
-
-export const binaryEnvKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
-
-export function defaultBinDirs(env = process.env, platform = process.platform) {
-  if (env.AGENTD_BIN_PATH) {
-    return env.AGENTD_BIN_PATH.split(delimiter).filter(Boolean).map((path) => ({ label: 'bin', path }));
-  }
-  const seen = new Set();
-  const keyOf = (p) => (platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
-  const dirs = [];
-  const add = (label, path) => {
-    if (!path) return;
-    const k = keyOf(path);
-    if (seen.has(k)) return;
-    seen.add(k);
-    dirs.push({ label, path });
-  };
-  for (const p of String(env.PATH ?? env.Path ?? '').split(delimiter)) if (p.trim()) add('PATH', p.trim());
-  if (platform === 'win32') {
-    add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(homedir(), 'AppData', 'Local', 'agy', 'bin'));
-  } else {
-    add('local', join(homedir(), '.local', 'bin'));
-  }
-  return dirs;
-}
-
-export function findBinary(dir, name, platform = process.platform) {
-  const names = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name];
-  for (const n of names) {
-    const file = join(dir, n);
-    if (existsSync(file)) return file;
-  }
-  return null;
 }
 
 export function readBinaryVersion(file, spawn = spawnSync) {

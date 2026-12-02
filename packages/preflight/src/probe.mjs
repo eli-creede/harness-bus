@@ -7,7 +7,9 @@ import { dataDir } from './detect.mjs';
 
 export const probesPath = () => process.env.AGENTD_PROBES_FILE || join(dataDir(), 'global', 'clis-probes.json');
 
-export const agentdRoot = () => process.env.AGENTD_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agentd');
+export const piAdapterPath = () =>
+  process.env.AGENTD_PI_ADAPTER_PATH ||
+  join(process.env.AGENTD_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agentd'), 'pi-adapter', 'acp-adapter.mjs');
 
 export const installFrom = (detected, node, binaries = {}) => ({
   node,
@@ -41,7 +43,7 @@ export async function runProbes({ drivers, detected, binaries = {}, node, log = 
       probe({
         driver,
         install,
-        agentdRoot: agentdRoot(),
+        piAdapterPath: piAdapterPath(),
         workRoot: mkdtempSync(join(tmpdir(), `preflight-probe-${driver.type}-`)),
         log: (line) => log(`[${driver.type}] ${line}`),
       }),

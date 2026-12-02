@@ -1,7 +1,9 @@
 import '../lib/isolate.mjs';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const base = await import('../../core/base/index.mjs');
 const records = await import('../../core/records/index.mjs');
@@ -13,6 +15,13 @@ console.log('\n=== data layout ===\n');
 const { DATA_DIR, GLOBAL_DIR, PROJECTS_DIR, projectDir, projectIdOf, instanceIdOf, projectPath } = base;
 
 check('global/ and projects/ are inside the data directory', GLOBAL_DIR === join(DATA_DIR, 'global') && PROJECTS_DIR === join(DATA_DIR, 'projects'));
+{
+  const baseUrl = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'core', 'base', 'index.mjs')).href;
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.AGENTD_DATA_DIR;
+  const r = spawnSync(process.execPath, ['-e', `import(${JSON.stringify(baseUrl)}).then((m)=>console.log(m.DATA_DIR))`], { env: cleanEnv, encoding: 'utf8' });
+  check('default DATA_DIR without AGENTD_DATA_DIR is ~/.harness-bus', r.stdout.trim() === join(homedir(), '.harness-bus'), r.stdout.trim());
+}
 check('a project has a folder of its own', projectDir('shop') === join(PROJECTS_DIR, 'shop'));
 check('an executor name says its project and its own id', projectIdOf('shop~dsh-1') === 'shop' && instanceIdOf('shop~dsh-1') === 'dsh-1' && projectIdOf('shop~@dispatcher') === 'shop' && instanceIdOf('shop~@dispatcher') === '@dispatcher');
 check('nothing steps out of the folder: a name is one folder of projects/', projectDir('..') === join(PROJECTS_DIR, '_') && relative(PROJECTS_DIR, projectDir('a/../../b')).split(sep).length === 1);

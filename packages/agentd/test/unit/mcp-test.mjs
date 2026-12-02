@@ -1,7 +1,9 @@
 import '../lib/isolate.mjs';
 import { cleanMcpServers, describeMcpServers, mcpServersOf } from '../../core/env/index.mjs';
-import { piMcpServers } from '@harness-bus/drivers';
+import { getDriver } from '@harness-bus/drivers';
 import { Sessions } from '../../core/pool/acp/sessions.mjs';
+
+const piMcpServers = getDriver('pi').mcpServers;
 
 let failed = 0;
 const check = (name, ok, extra = '') => {

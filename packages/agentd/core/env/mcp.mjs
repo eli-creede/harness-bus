@@ -1,4 +1,6 @@
-export { piMcpServers } from '@harness-bus/drivers';
+import { getDriver } from '@harness-bus/drivers';
+
+export const piMcpServers = (list = []) => getDriver('pi').mcpServers(list);
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
