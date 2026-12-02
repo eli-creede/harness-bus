@@ -1,10 +1,22 @@
 # AI 生成代码审核标准与闭环记录
 
-本文件合并定义 Harness Bus 对 AI 生成代码的准入规程（原评审标准）及四份真实发现问题的闭环审核记录，与根目录 [AGENTS.md](../AGENTS.md) 第 3 节「七类核查清单」配套使用。
+本文件合并定义 Harness Bus 对 AI 生成代码的准入规程、七类核查清单及四份真实发现问题的闭环审核记录，与根目录 [AGENTS.md](../AGENTS.md) 配套使用。
 
 ---
 
 ## 第一部分：审核标准与主干准入规程
+
+### 0. 七类核查问题与自动化判据
+
+| 核查类 | 具体核查问题 | 检查手段 | 可观测判据 |
+| --- | --- | --- | --- |
+| **1. 接口入口** | 参数必填项与类型是否校验？是否拦截非本地 `Host` 与跨站 `Origin`？调用方身份（`caller: "dispatcher"` / `callerAgent`）是否校验作用域与嵌套深度？返回体是否剔除敏感字段？ | `packages/backend/test/api-test.mjs`、`ops-test.mjs`、`mcp-server-test.mjs` | 缺必填参数返回 `400`；未知路由 `404`；非本地 `Host` / 跨站写请求 `403`；越权、超深度与自环委托一律拒绝 |
+| **2. 业务逻辑** | 任务派发、免建项委托、多路并发、排队取消、原地换型、会话切换与交接状态流转是否完整？分层依赖是否破坏单向图？ | 对照 `ARCHITECTURE.md` + `layers-test.mjs`、`mcp-server-test.mjs`、`presets-test.mjs` 及队列/会话单测 | `layers-test.mjs` 越界为 `0`；状态流转各分支全绿 |
+| **3. 数据库与持久化** | 配置与状态落盘是否复用 `core/base/fs.mjs` 原子写盘或预写日志（`journal.mjs`）对账？并发创建是否有全局锁与唯一键保护？增量读取是否走顺序游标（`afterSeq`）？ | `atomic-fs-test.mjs`、`data-layout-test.mjs`、`mcp-server-test.mjs`、`interrupted-test.mjs`、`transcript-test.mjs` | 同名实例返回 `400`；多端并发不抢占；原子落盘零残余临时文件；崩溃重启准确记入 `interrupted` |
+| **4. 公共函数** | 进程树销毁、RPC 通信、模型目录转换、配置读写等公共逻辑是否收敛至基础/公共模块而非跨文件复制？空值、超时与异常是否显式抛出？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | 公共模块无重复拷贝；边界值与空输入单测全绿 |
+| **5. 错误处理** | CLI 启动失败、流闪断、僵尸锁、工具卡死、守护进程停机是否有明确自愈或清理出口？报错是否避免泄漏路径与密钥？ | `forced-stop-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`start-retry-test.mjs`、`stop-guard-test.mjs` | 闪断/僵尸锁按上限退避或重启重挂；卡死触发强停与进程树回收；有在途任务拒绝不安全重启 |
+| **6. 安全** | 是否防范跨项目越权与目录穿越？是否拦截 `!` 前缀 API Key 命令注入？凭证落盘与返回是否脱敏？漏洞与明文密钥是否清零？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs` + `mcp-test.mjs`） | 未登记高危漏洞 `0` 条；历史/产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint` |
+| **7. 性能** | 长对话与长回复是否支持游标分页与头尾裁剪（`reply.mjs` / `afterSeq`）？日志与巡检是否过滤思考噪声？进程池是否有上限、启动锁与回执缓存？ | `reply-test.mjs`、`compaction-test.mjs`、`stream-test.mjs`、`scripts/bench.mjs` | 严格受 `maxProcesses` 限制，同类型启动互斥；20 并发回执检索 P95 `< 25 ms` |
 
 ### 1. 三层核查分工
 
