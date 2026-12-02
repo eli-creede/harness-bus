@@ -1,17 +1,3 @@
-/**
- * Which part may import which, checked from the source with nothing started. A rule here is there so that nobody adds an
- * import in the wrong direction (or around a part's entry) without the test saying so.
- *
- *   groups   core/ is split by what the code does: base, records, prompts, pi, pool (with pool/acp inside it), dispatcher,
- *            projects. Each group has one entry, its index.mjs, which does nothing but re-export.
- *   entry    code outside a group imports the group through its index.mjs and through nothing else. The tests are not
- *            part of this check: they reach into a group on purpose, to test one piece alone.
- *   deps     a group only reaches the groups listed for it below, so the arrows all point one way.
- *   core     core/ imports nothing from daemon/, client/, extension/ or pi-adapter/
- *   daemon   daemon/ is imported by nothing but daemon/; the operation files do not import each other
- *   drivers  what is specific to one CLI is in packages/drivers; only the pool imports it, and it imports nothing of ours
- */
-
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,13 +19,11 @@ function sources(dir) {
 
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
-/** The scaffold packages a source imports (bare specifiers). */
 function packagesOf(file) {
   const text = stripComments(readFileSync(file, 'utf8'));
   return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](@harness-bus\/[^'"]+)['"]/g)].map((m) => m[1]);
 }
 
-/** The files a source imports (relative specifiers only), as paths relative to the package. */
 function importsOf(file) {
   const text = stripComments(readFileSync(file, 'utf8'));
   const specs = [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
@@ -51,7 +35,6 @@ console.log('\n=== layers ===\n');
 const files = ['core', 'daemon', 'client', 'extension', 'pi-adapter', 'mcp'].flatMap((d) => sources(join(ROOT, d)));
 const graph = new Map(files.map((f) => [rel(f), importsOf(f)]));
 
-// each group and the groups it may reach (pool/acp is part of pool: only the rest of the pool goes through its entry)
 const DEPS = {
   'core/base': [],
   'core/records': ['core/base'],
@@ -63,14 +46,12 @@ const DEPS = {
   'core/projects': ['core/base', 'core/prompts', 'core/pool', 'core/records'],
 };
 const GROUPS = [...Object.keys(DEPS), 'core/pool/acp'];
-// the extension runs inside pi's process; it takes this one helper directly because the rest of records loads state files on import
 const EXTENSION_MAY_REACH = ['core/records/reply.mjs'];
 
 const groupOf = (f) => [...GROUPS].sort((a, b) => b.length - a.length).find((g) => f.startsWith(`${g}/`)) ?? null;
 const topGroupOf = (f) => Object.keys(DEPS).find((g) => f.startsWith(`${g}/`)) ?? null;
 const entryOf = (g) => `${g}/index.mjs`;
 
-// the files the rules talk about exist, so a rename cannot silently empty a rule
 const missing = GROUPS.map(entryOf).filter((f) => !graph.has(f));
 check('every group has its index.mjs', missing.length === 0, missing.join(', '));
 const loose = [...graph.keys()].filter((f) => /^core\/[^/]+\.mjs$/.test(f));
@@ -98,7 +79,6 @@ violations('core imports nothing from the daemon, the client, the extension or t
 violations('nothing imports the daemon from outside it', (from, to) => !from.startsWith('daemon/') && to.startsWith('daemon/'));
 violations('the operation files do not import each other', (from, to) => from.startsWith('daemon/ops/') && to.startsWith('daemon/ops/') && from !== 'daemon/ops/index.mjs');
 
-// an entry only re-exports, from files of its own group
 const entryProblems = [];
 for (const g of GROUPS) {
   const file = entryOf(g);
@@ -110,7 +90,6 @@ for (const g of GROUPS) {
 }
 check('an index.mjs only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
 
-// the drivers: used by the pool (and the project code through the pool's driverOf), never the other way round
 const usesDrivers = files.filter((f) => packagesOf(f).includes('@harness-bus/drivers')).map(rel);
 check('only the pool uses the drivers package', usesDrivers.every((f) => f.startsWith('core/pool/')), usesDrivers.filter((f) => !f.startsWith('core/pool/')).join(', '));
 function driverSources() {

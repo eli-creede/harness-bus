@@ -1,13 +1,7 @@
-/**
- * The dispatcher's conversations as files. pi writes one `.jsonl` per conversation into a directory; agentd adds a
- * `labels.json` next to them (pi has no rename of its own). This is everything about those files: list them, name
- * them, delete them, read how long each turn took. It does not start or talk to pi, so it works on a directory alone.
- */
-
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { atomicWriteJson } from '../base/index.mjs';
 
-/** The first 64 KB of a file as text (all of it when smaller): a conversation file grows with every message, and a list must not read all of each. */
 function head(file, bytes = 65536) {
   const fd = openSync(file, 'r');
   try {
@@ -19,10 +13,8 @@ function head(file, bytes = 65536) {
   }
 }
 
-/** turns() of a file as it was when last read, by size and time: the same file is not read and parsed again until it changes. */
 const turnsCache = new Map();
 
-/** First user message of a pi session file, as a title. Reads only the head of the file. */
 export function firstUserText(file) {
   try {
     const fd = openSync(file, 'r');
@@ -42,7 +34,6 @@ export function firstUserText(file) {
       if (t.trim()) return t.trim().replace(/\s+/g, ' ').slice(0, 60);
     }
   } catch {
-    /* no title */
   }
   return null;
 }
@@ -52,7 +43,6 @@ export class SessionStore {
     this.dir = dir;
   }
 
-  /** Is `file` inside the directory? (case-insensitive and slash-insensitive, as paths are on Windows) */
   contains(file) {
     const norm = (p) => String(p).replace(/\\/g, '/').toLowerCase();
     return typeof file === 'string' && norm(file).startsWith(norm(this.dir).replace(/\/+$/, '') + '/');
@@ -67,11 +57,9 @@ export class SessionStore {
   }
 
   _saveLabels(labels) {
-    mkdirSync(this.dir, { recursive: true });
-    writeFileSync(join(this.dir, 'labels.json'), JSON.stringify(labels, null, 2));
+    atomicWriteJson(join(this.dir, 'labels.json'), labels);
   }
 
-  /** The conversation files, newest first. `activeFile` is the one in use now. */
   list(activeFile = null) {
     const labels = this.labels();
     const rows = [];
@@ -90,7 +78,6 @@ export class SessionStore {
           try {
             header = JSON.parse(head(p).split('\n', 1)[0]);
           } catch {
-            /* a file without a readable header is still listed */
           }
           const st = statSync(p);
           rows.push({
@@ -111,10 +98,6 @@ export class SessionStore {
     return { sessions: rows };
   }
 
-  /**
-   * Name a conversation; an empty label removes the name. `mustExist: false` for a conversation pi has not written to
-   * disk yet (it does so with the first message).
-   */
   rename(file, label, { mustExist = true } = {}) {
     const p = resolve(String(file ?? ''));
     if ((mustExist && !existsSync(p)) || !p.endsWith('.jsonl') || !p.startsWith(resolve(this.dir))) throw new Error('unknown session');
@@ -126,7 +109,6 @@ export class SessionStore {
     return { file: p, label: text || null };
   }
 
-  /** Delete a conversation and its name. The one in use (`activeFile`) cannot be deleted. */
   remove(file, activeFile = null) {
     const p = resolve(String(file ?? ''));
     if (!existsSync(p) || !p.endsWith('.jsonl') || !p.startsWith(resolve(this.dir))) throw new Error('unknown session');
@@ -140,12 +122,6 @@ export class SessionStore {
     return { file: p, deleted: true };
   }
 
-  /**
-   * How long each turn of a conversation took, read from its file: pi's own message times are when a message started,
-   * the file's record times are when it was finished. A turn runs from a user message to the last record before the
-   * next. `running`: the last turn is still going and has no end yet.
-   * @returns {{ at: number, tookMs: number }[]} `at` is the user message's own timestamp, which is how a view finds its turn
-   */
   turns(file, { running = false } = {}) {
     try {
       if (!file) return [];

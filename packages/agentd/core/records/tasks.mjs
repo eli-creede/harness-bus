@@ -1,37 +1,18 @@
-/**
- * Which runs are attempts at the same task, and how many failed attempts a task may have.
- *
- * A run (`jobId`) is one attempt. When a run fails and the same thing is sent again, the new run belongs to the
- * same task: it gets the same `taskId` and the next `attempt` number. After MAX_ATTEMPTS failed attempts the task
- * is not sent again, because a dispatcher that is a model will otherwise retry the same failure for ever.
- *
- * A resend is recognised two ways, so it does not depend on the dispatcher cooperating:
- *   - it names the earlier run or task (`retryOf`), or
- *   - the same executor gets the same prompt shortly after a failed attempt.
- * Only failures count. A run that was cancelled or finished ends the task.
- */
-
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONFIG, projectDir, projectIdOf, projectIdsOnDisk } from '../base/index.mjs';
+import { CONFIG, atomicWriteJson, projectDir, projectIdOf, projectIdsOnDisk } from '../base/index.mjs';
 
 const log = (...a) => process.stderr.write(`[tasks] ${a.join(' ')}\n`);
 
-/** projects/<project>/tasks.json: the tasks of the executors of that project. */
 const fileOf = (project) => join(projectDir(project), 'tasks.json');
-/** The same prompt counts as a resend for this long after a failure. */
 const RESEND_WINDOW_MS = 30 * 60_000;
-/** Per project: the folder would otherwise grow with every run. */
 const KEEP_TASKS = 300;
-/** Outcomes that count as a failed attempt (a refused run, `unstable`, never ran and does not count). */
 const FAILED = new Set(['failed', 'timeout', 'interrupted']);
 
 export const maxAttempts = () => Number(CONFIG?.limits?.maxAttempts) || 3;
 
-/** @type {Record<string, { id: string, agent: string, hash: string, closed: boolean, createdAt: number, attempts: { jobId: string, agent: string, outcome: string | null, at: number }[] }>} */
 let tasks = {};
-/** jobId -> taskId */
 const byJob = new Map();
 
 for (const project of projectIdsOnDisk()) {
@@ -42,11 +23,9 @@ for (const project of projectIdsOnDisk()) {
       for (const a of t.attempts) byJob.set(a.jobId, t.id);
     }
   } catch {
-    /* none yet */
   }
 }
 
-/** Write the tasks of one project. */
 function save(project) {
   const ids = Object.keys(tasks).filter((id) => projectIdOf(tasks[id].agent) === project);
   if (ids.length > KEEP_TASKS) {
@@ -57,14 +36,12 @@ function save(project) {
     }
   }
   try {
-    mkdirSync(projectDir(project), { recursive: true });
-    writeFileSync(fileOf(project), JSON.stringify(Object.fromEntries(ids.map((id) => [id, tasks[id]]))), 'utf8');
+    atomicWriteJson(fileOf(project), Object.fromEntries(ids.map((id) => [id, tasks[id]])));
   } catch (err) {
     log('could not save tasks:', err.message);
   }
 }
 
-/** The project is gone: forget its tasks (its folder is removed by the caller). */
 export function forgetProject(project) {
   for (const id of Object.keys(tasks)) {
     if (projectIdOf(tasks[id].agent) !== project) continue;
@@ -77,14 +54,6 @@ export const hashOf = (prompt) => createHash('sha1').update(String(prompt ?? '')
 const failedCount = (t) => t.attempts.filter((a) => FAILED.has(a.outcome)).length;
 const lastOf = (t) => t.attempts.at(-1);
 
-/**
- * Decide which task a run belongs to, before it starts. Throws `retry-limit` when the task has used up its attempts.
- *
- * The limit protects against a dispatcher that retries the same failure for ever, so it is for the dispatcher
- * (`counted`). A person sending the same thing again is a new decision: it starts a new task and closes the failed
- * one, so a later resend by the dispatcher does not inherit those failures.
- * @returns {{ taskId: string, attempt: number, retryOf: string | null, maxAttempts: number, hash: string, agent: string, isNew: boolean }}
- */
 export function planRun({ agent, prompt, retryOf = null, counted = true }) {
   const hash = hashOf(prompt);
   const limit = maxAttempts();
@@ -123,7 +92,6 @@ export function planRun({ agent, prompt, retryOf = null, counted = true }) {
   return { taskId: `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, attempt: 1, retryOf: null, maxAttempts: limit, hash, agent, isNew: true };
 }
 
-/** The run exists now: file it under its task. */
 export function recordRun(plan, jobId) {
   const task = (tasks[plan.taskId] ??= { id: plan.taskId, agent: plan.agent, hash: plan.hash, closed: false, createdAt: Date.now(), attempts: [] });
   task.attempts.push({ jobId, agent: plan.agent, outcome: null, at: Date.now() });
@@ -131,7 +99,6 @@ export function recordRun(plan, jobId) {
   save(projectIdOf(plan.agent));
 }
 
-/** The run ended. A finished or cancelled run closes its task; a failed one leaves it open for a retry. */
 export function endRun(jobId, outcome) {
   const task = tasks[byJob.get(jobId)];
   const attempt = task?.attempts.find((a) => a.jobId === jobId);

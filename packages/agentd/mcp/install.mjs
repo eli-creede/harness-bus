@@ -1,11 +1,3 @@
-/**
- * Idempotent global MCP registration across local coding CLIs (`agy`, `claude`, `codex`, `kimi`, `opencode`, `pi`).
- *
- * Writes atomic temp files, preserves all existing user settings and other MCP servers, and configures `speclock-agentd`
- * so any installed CLI can invoke any other CLI out-of-the-box while `SPECLOCK_MANAGED_AGENT` + `--max-depth` prevent
- * runaway recursion in spawned child executors.
- */
-
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -44,7 +36,6 @@ function buildServerArgs({ serverPath, mode = 'lite', maxDepth = 1 }) {
   return args;
 }
 
-// Surgical `[mcp_servers.<name>]` block upsert/remove for Codex `config.toml`
 function patchCodexToml(existingText, entryOrNull) {
   const namesPattern = [SERVER_NAME, ...LEGACY_SERVER_NAMES]
     .map((n) => `(?:"${n}"|'${n}'|${n})`)
@@ -77,9 +68,6 @@ function patchCodexToml(existingText, entryOrNull) {
   return `${prefix}${block.join('\n')}\n`;
 }
 
-/**
- * Target definitions for every CLI that supports user-global MCP configuration.
- */
 export function cliTargets(home = homedir()) {
   return [
     {
@@ -207,7 +195,6 @@ export function installGlobalMcp({
     const root = readJsonObject(target.configFile);
     const bucketKey = target.kind === 'json-opencode' ? 'mcp' : 'mcpServers';
     const bucket = root[bucketKey] && typeof root[bucketKey] === 'object' && !Array.isArray(root[bucketKey]) ? { ...root[bucketKey] } : {};
-    // Preserve existing args when migrating from a legacy server name with preserveExistingEntry
     let finalArgs = args;
     for (const legacy of LEGACY_SERVER_NAMES) {
       if (preserveExistingEntry && !bucket[SERVER_NAME] && bucket[legacy]) {

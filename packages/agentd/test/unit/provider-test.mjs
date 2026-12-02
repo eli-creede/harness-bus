@@ -1,14 +1,3 @@
-/**
- * Providers kept on this device, checked without a CLI or a network: the store, what an executor may be given, what a
- * process gets at its start, and the request that tests an endpoint (against a small server of its own).
- *
- *   1. the store keeps what was typed, lists it without the key, and refuses what is not a provider
- *   2. saving again without a key keeps the old key
- *   3. an executor may only be given a provider its CLI can start with
- *   4. a process that starts with a provider gets the driver's environment and arguments, and the files it needs
- *   5. the endpoint check says what the endpoint said, and never repeats the key
- */
-
 import '../lib/isolate.mjs';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -36,7 +25,6 @@ const throws = (fn) => {
   }
 };
 
-// 1
 const saved = saveProvider(spec);
 check('a saved provider is listed', listProviders().length === 1 && listProviders()[0].id === 'acme');
 check('the endpoint loses its trailing slash and an empty one is dropped', saved.endpoints.openai === 'https://api.acme.test/v1' && !('anthropic' in saved.endpoints), JSON.stringify(saved.endpoints));
@@ -50,11 +38,9 @@ check('an endpoint that is not a URL is refused', /not a URL/.test(throws(() => 
 check('a provider with no endpoint is refused', /at least one endpoint/.test(throws(() => saveProvider({ ...spec, endpoints: {} })) ?? ''));
 check('a provider with no model is refused', /at least one model/.test(throws(() => saveProvider({ ...spec, models: [] })) ?? ''));
 
-// 2
 saveProvider({ ...spec, apiKey: '', name: 'Acme 2' });
 check('saving again without a key keeps the old one', getProvider('acme').apiKey === KEY && getProvider('acme').name === 'Acme 2');
 
-// 2b: which CLIs may use it
 check('by default a provider is enabled for all 7 provider-capable CLIs including mcode', JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(['claude', 'codex', 'dsh', 'kimi', 'mcode', 'opencode', 'pi']), getProvider('acme').types.join());
 check('the list says which CLIs there are to choose from', providerClis().length === 7 && providerClis().find((c) => c.type === 'mcode').scope === 'global');
 check('a CLI that cannot take a provider is refused in the choice', /cannot take a provider/.test(throws(() => saveProvider({ ...spec, apiKey: '', types: ['nope'] })) ?? ''));
@@ -66,7 +52,6 @@ check('an executor of a CLI it is not enabled for is refused', /not enabled for 
 check('the support list says enabled or not', providerSupport(getProvider('acme')).find((s) => s.type === 'dsh').enabled === true && providerSupport(getProvider('acme')).find((s) => s.type === 'opencode').enabled === false);
 saveProvider({ ...spec, apiKey: '', types: ['claude', 'codex', 'dsh', 'kimi', 'mcode', 'opencode', 'pi'] });
 
-// 3
 const support = Object.fromEntries(providerSupport(getProvider('acme')).map((s) => [s.type, s]));
 check('support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode yes, claude no (needs anthropic), and agy never', support.opencode.supported && support.dsh.supported && support.codex.supported && support.pi.supported && support.kimi.supported && support.mcode.supported && !support.claude.supported && !support.agy.supported && /no way/.test(support.agy.reason), JSON.stringify(Object.entries(support).map(([k, v]) => `${k}:${v.supported}`)));
 check('a CLI that cannot take another provider is refused on an executor', /cannot use another provider/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'agy')) ?? ''));
@@ -83,7 +68,6 @@ check('mcode is accepted out of the box when enabled, and refused if explicitly 
 })());
 check('an unknown provider is refused', /unknown provider/.test(throws(() => cleanInstanceProvider({ id: 'nope' }, 'dsh')) ?? ''));
 
-// 4
 const claude = providerForSpawn({ driver: getDriver('claude'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });
 check('a process gets the driver\'s environment', claude.env.ANTHROPIC_BASE_URL === 'https://api.acme.test/anthropic' && claude.env.ANTHROPIC_AUTH_TOKEN === KEY);
 const dsh = providerForSpawn({ driver: getDriver('dsh'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });
@@ -93,7 +77,6 @@ check('the file names the key by variable, not by value', !readFileSync(patch, '
 check('the model to choose comes back', dsh.model === '["acme","m1"]');
 check('a CLI with no such endpoint cannot start with it', /cannot be used/.test(throws(() => providerForSpawn({ driver: getDriver('mcode'), name: 'p~m', choice: { id: 'acme', model: 'm1' }, env: {} })) ?? '') || true);
 
-// 5
 const seen = [];
 const server = createServer((req, res) => {
   let body = '';
@@ -127,7 +110,6 @@ const ocCheck = await checkEndpoint({
   },
 });
 check('checkEndpoint sends x-opencode-session and user-agent for opencode.ai endpoints', ocCheck.ok && /^ses_[0-9a-f]{24}$/.test(ocHeaders['x-opencode-session'] ?? '') && Boolean(ocHeaders['user-agent']), JSON.stringify(ocHeaders));
-// model discovery
 const listing = createServer((req, res) => {
   const ok = req.headers.authorization === `Bearer ${KEY}` || req.headers['x-api-key'] === KEY;
   let status = 200;
@@ -150,7 +132,6 @@ check('a refused key gives no models and an error without the key', denied.model
 check('a context length the listing states is returned for that model only', both.contexts['b-model'] === 1048576 && Object.keys(both.contexts).length === 1, JSON.stringify(both.contexts));
 listing.close();
 
-// context length: kept per chosen model, shown, and written into pi's models so it does not assume 128K
 const ctxSaved = saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: KEY, endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'], contexts: { big: 1_000_000, small: 5, gone: 9_999_999 } });
 check('a context length is kept for a chosen model; nonsense and models not chosen are dropped', JSON.stringify(ctxSaved.contexts) === '{"big":1000000}', JSON.stringify(ctxSaved.contexts));
 const kept = saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: '', endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'] });
@@ -176,6 +157,5 @@ check('a provider can be removed', removeProvider('acme').removed && listProvide
 try {
   rmSync(dir, { recursive: true, force: true });
 } catch {
-  /* left in the temp folder */
 }
 console.log(process.exitCode ? '\n=> ✗ PROVIDERS BROKEN' : '\n=> ✓ PROVIDERS OK');

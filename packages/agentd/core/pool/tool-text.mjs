@@ -1,8 +1,5 @@
-/** Tool input and output as short text for the transcript, from whatever shape an agent reports them in. */
-
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)} …` : s);
 
-/** `rawInput` / `rawOutput`: a string or a JSON value. An empty object (what some agents send before the arguments are known) is nothing. */
 export function inputText(raw, max = 1500) {
   if (raw == null) return null;
   if (typeof raw === 'string') return raw.trim() ? clip(raw, max) : null;
@@ -14,10 +11,6 @@ export function inputText(raw, max = 1500) {
   }
 }
 
-/**
- * The text of a finished tool call, from whichever of these the agent gave: text blocks, a file edit (diff),
- * `rawOutput` (a string, or an object with an `output`), or only the exit code of a terminal.
- */
 export function outputText(update, max = 3000) {
   const parts = [];
   for (const c of Array.isArray(update?.content) ? update.content : []) {

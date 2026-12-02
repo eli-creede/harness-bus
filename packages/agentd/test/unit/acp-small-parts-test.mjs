@@ -1,14 +1,3 @@
-/**
- * Two small parts of an executor's client, on their own: how often its process was killed (health), and how its rules
- * reach its CLI (rules channel). No process.
- *
- * Checks:
- *   1. health: kills inside the window count; old ones fall out; enough of them mark it unstable; recovering clears them
- *   2. rules: the text can be a function (an edited template applies at once), and is written to a rules file
- *   3. rules: each CLI gets them through its own channel (flag, environment, session `_meta`), a CLI with none gets them
- *      in front of the first prompt of each session, once, and again after being told to forget the session
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +10,6 @@ const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== executor client: health and rules channel ===\n');
 
-// 1
 const h = new StopHealth({ limit: 3, windowMs: 1000 });
 check('a fresh one is stable and has no kills', !h.unstable && h.count === 0);
 const t0 = Date.now();
@@ -34,11 +22,10 @@ h.recover();
 check('recovering clears them', h.count === 0 && !h.unstable);
 h.note(t0);
 h.note(t0 + 100);
-h.note(t0 + 5000); // the first two are older than the window by now
+h.note(t0 + 5000);
 check('kills older than the window no longer count', h.count === 1, String(h.count));
 check('the window is told in minutes for messages', new StopHealth({ windowMs: 30 * 60_000 }).windowMinutes === 30);
 
-// 2
 let text = 'RULE ONE';
 const make = (type, name, systemPrompt = () => text) => new RulesChannel({ type, name, spec: { systemPrompt } });
 const pi = make('pi', 'rc-pi');
@@ -49,7 +36,6 @@ text = 'RULE TWO';
 check('an edit applies at once, and the file is written again', pi.text === 'RULE TWO' && readFileSync(pi.injection().file, 'utf8') === 'RULE TWO');
 check('with no rules there is no channel and nothing to say', make('pi', 'rc-none', null).text === null && make('pi', 'rc-none2', null).via() === null);
 
-// 3
 text = 'THE RULES';
 check('pi: an environment variable names the file', Object.keys(make('pi', 'rc-a').injection().env).join() === 'AGENTD_APPEND_SYSTEM_PROMPT_FILE');
 check('mcode: a command line flag with the file', make('mcode', 'rc-b').injection().args[0] === '--append-system-prompt-file');

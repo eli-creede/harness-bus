@@ -1,11 +1,3 @@
-#!/usr/bin/env node
-/**
- * One-command global MCP installer / status / uninstaller for local coding CLIs:
- *   node packages/agentd/scripts/mcp-install.mjs [--mode lite|full] [--max-depth 1] [--targets agy,claude,...]
- *   node packages/agentd/scripts/mcp-install.mjs --status
- *   node packages/agentd/scripts/mcp-install.mjs --uninstall
- */
-
 import { installGlobalMcp, statusGlobalMcp, uninstallGlobalMcp } from '../mcp/install.mjs';
 
 const argv = process.argv.slice(2);

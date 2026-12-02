@@ -1,8 +1,3 @@
-/**
- * Operations on the executors: the pool (listing, creating in a project), a single executor (sessions, models, start,
- * cancel, recover, tail) and what it has said (the transcript).
- */
-
 import { AGENTS, getAgent, listInstances, pool } from '../../core/pool/index.mjs';
 import { readTranscript } from '../../core/records/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
@@ -11,12 +6,10 @@ import { allocEvent, publish } from '../events.mjs';
 import { viewRows } from '../guard.mjs';
 import { withInterrupted } from '../startup.mjs';
 
-/** @param {{ protocol: number, startedAt: string, idleInstanceMs: number }} ctx */
 const inUse = (a) => a.inUse;
 
 export function executorOps(ctx) {
   return {
-    /** Every executor in the pool (all of them belong to a project). */
     agents: ({ project, short } = {}) => ({
       agents: viewRows([...pool.entries()].map(([name, a]) => ({
         name,
@@ -35,12 +28,10 @@ export function executorOps(ctx) {
     }),
 
     instances: ({ project, short } = {}) => ({
-      // `spec`: the role in the spec library (the dispatcher's roster shows it), kept apart from `role`, which is what the executor is for.
       instances: viewRows(withInterrupted(listInstances()).map((r) => ({ ...r, spec: r.project ? (projects.specOf(r.project, r.shortId)?.role ?? null) : null })), project, short),
       types: Object.keys(AGENTS),
     }),
 
-    /** Add an executor to a project; its directory is relative to the project root. Without a project there is nothing to add it to. */
     'instance.create': ({ id, type, cwd, dir, role, model, effort, template, provider, project }) => {
       if (!project) throw new Error('a project is required: executors belong to a project (project.addInstance)');
       const normalizedProvider =
@@ -73,11 +64,6 @@ export function executorOps(ctx) {
       };
     },
 
-    /**
-     * Conversation record of one session, as agentd saw it. Without sessionId it
-     * reads the instance's active session. Cursor: pass the last seq as `afterSeq`.
-     */
-
     transcript: ({ agent, sessionId, afterSeq, limit, tail }) => {
       const a = getAgent(agent);
       const sid = sessionId || a.sessionId;
@@ -91,21 +77,18 @@ export function executorOps(ctx) {
     // the conversations while one is working. While it works the CLI is asked with a short deadline and the rest comes from what agentd knows.
     sessions: async ({ agent }) => getAgent(agent).listSessions(),
 
-    /** Start the process now (manual retry after a failed start). */
     start: async ({ agent }) => {
       const a = getAgent(agent);
       await a.serialized(() => a.ensureReady());
       return a.status();
     },
 
-    /**
-     * Lightweight end-to-end connectivity & thinking-parameter preflight on an idle executor: opens a scratch session,
-     * sends a tiny zero-tool prompt, and hides the scratch session afterwards without touching workspace files.
-     */
     'instance.probe': async ({ agent, timeoutMs = 45_000 }) => {
       const a = getAgent(agent);
       if (a.inUse) throw new Error(`${a.name} is busy; wait for it to finish before probing`);
       const prevSession = a.sessionId ?? a.preferSession ?? null;
+      const savedOnSession = a.onSession;
+      a.onSession = null;
       const t0 = Date.now();
       let probeSid = null;
       try {
@@ -129,6 +112,7 @@ export function executorOps(ctx) {
           error: err?.message ?? String(err),
         };
       } finally {
+        a.onSession = savedOnSession;
         if (prevSession && prevSession !== probeSid) {
           await a.useSession(prevSession).catch(() => {});
         } else if (!prevSession) {
@@ -139,15 +123,11 @@ export function executorOps(ctx) {
           try {
             a.deleteSession(probeSid);
           } catch {
-            /* best effort cleanup */
           }
         }
       }
     },
 
-    // Switching or opening a conversation has to happen between runs. While the executor is working it is put in line
-    // (so the next run, which queues after it, lands in the right conversation) and the caller is not kept waiting for
-    // the whole run: the dispatcher would otherwise hang on the tool call until the executor finished.
     use: async ({ agent, sessionId, cwd }) => {
       const a = getAgent(agent);
       if (!inUse(a)) return a.useSession(sessionId, cwd);
@@ -181,31 +161,21 @@ export function executorOps(ctx) {
       return a.setConfigOption(configId || 'model', value, sessionId);
     },
 
-    /**
-     * Blocking run unless `async` is set. In async mode the caller gets the jobId
-     * immediately and should `subscribe` to stream progress.
-     */
-
     tail: ({ agent, jobId }) => getAgent(agent).tail(jobId),
 
     wait: ({ agent, jobId }) => getAgent(agent).tail(jobId),
 
-    /** With a `jobId`: that run only (waiting or running); without: whatever the executor is running now. */
     cancel: ({ agent, jobId }) => getAgent(agent).cancel(jobId),
 
-    /** What the executor is running and what waits behind it (next first), so a task can be cancelled or moved up by its id. */
     queue: ({ agent }) => {
       const a = getAgent(agent);
       return { agent, running: a.run ? { jobId: a.run.jobId } : null, waiting: a.waitingJobs() };
     },
 
-    /** Drop every waiting prompt in the executor's queue without touching the active run. */
     'queue.clear': ({ agent }) => getAgent(agent).clearQueue(),
 
-    /** Move a waiting task to the front: it goes next, after the one that runs now. */
     promote: ({ agent, jobId }) => getAgent(agent).promote(jobId),
 
-    /** A person has looked at an executor marked unstable: let it take work again. */
     'agent.recover': ({ agent }) => {
       const r = getAgent(agent).recover();
       publish(allocEvent('agent.recovered', { agent }));

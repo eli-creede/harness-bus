@@ -1,8 +1,3 @@
-/**
- * End-to-end test of the standalone stdio MCP server (`mcp/server.mjs`) and the upgraded `instance.create` /
- * `provider.list` dispatcher flow, isolated in a private temp data directory and private daemon pipe.
- */
-
 import '../lib/isolate.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -29,7 +24,6 @@ const env = {
 
 console.log('\n=== MCP orchestration server ===\n');
 
-// Seed a global provider inside the isolated data dir to verify secret scrubbing + instance binding
 process.env.AGENTD_DATA_DIR = dataDir;
 process.env.AGENTD_PROVIDERS_FILE = env.AGENTD_PROVIDERS_FILE;
 const { saveProvider } = await import('../../core/pool/providers.mjs');
@@ -43,7 +37,6 @@ saveProvider({
   models: ['model-alpha', 'model-beta'],
 });
 
-// Verify guard rules for built-in dispatcher: provider.list is allowed, provider.save remains denied
 let listAllowed = true;
 try {
   scopeArgs('provider.list', { caller: 'dispatcher', project: 'p1' });
@@ -60,7 +53,14 @@ try {
 }
 check('built-in dispatcher is still denied provider.save', saveBlocked);
 
-// Spawn MCP server over stdio
+let provisionBlocked = false;
+try {
+  scopeArgs('project.provisionSeat', { caller: 'dispatcher', project: 'p1', cli: 'codex', cwd: workDir });
+} catch {
+  provisionBlocked = true;
+}
+check('built-in dispatcher is denied project.provisionSeat', provisionBlocked);
+
 function startMcp(extraArgs = [], extraEnv = {}) {
   const child = spawn(process.execPath, [join(ROOT, 'mcp', 'server.mjs'), ...extraArgs], {
     env: { ...env, ...extraEnv },
@@ -125,7 +125,6 @@ function startMcp(extraArgs = [], extraEnv = {}) {
 
 const mcp = startMcp();
 try {
-  // 1. Handshake (line framing) & Content-Length framing compatibility
   const initRes = await mcp.rpc('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'test', version: '1.0' } }, 'line');
   check('initialize answers in matching line framing', initRes.framing === 'line' && initRes.msg.result?.serverInfo?.name === 'harness-bus');
 
@@ -143,19 +142,16 @@ try {
     toolNames.join(','),
   );
 
-  // 2. Catalog inspection & zero secret leakage
   const cat = await mcp.rpc('tools/call', { name: 'agent_catalog', arguments: {} });
   const catText = cat.msg.result?.content?.[0]?.text ?? '';
   check('agent_catalog lists provider models, benchmark-evolution preset and templates without leaking API key', catText.includes('bench-gw') && catText.includes('model-alpha') && catText.includes('benchmark-evolution') && catText.includes('benchmark-contestant') && !catText.includes(SECRET_KEY), catText.slice(0, 200));
 
-  // 3. Create benchmark project & configured executors (including mcode with global provider!)
   const projCreated = await mcp.rpc('tools/call', {
     name: 'agent_project_create',
     arguments: { id: 'xiaonuo-bench', name: 'Xiaonuo Benchmark', root: workDir, preset: 'benchmark-evolution' },
   });
   check('agent_project_create creates benchmark-evolution project', /Created project "xiaonuo-bench"/.test(projCreated.msg.result?.content?.[0]?.text ?? ''), JSON.stringify(projCreated.msg));
 
-  // Parallel tool calls in the same turn (simulating master agent creating 3 seats concurrently)
   const [c1, c2, c3] = await Promise.all([
     mcp.rpc('tools/call', {
       name: 'agent_instance_create',
@@ -172,14 +168,12 @@ try {
   ]);
   check('parallel agent_instance_create binds global provider, model and template (mcode included)', [c1, c2, c3].every((r) => !r.msg.result?.isError && /bench-gw\/model-/.test(r.msg.result?.content?.[0]?.text ?? '')), JSON.stringify([c1.msg.result, c2.msg.result, c3.msg.result]));
 
-  // Path escape is refused
   const escaped = await mcp.rpc('tools/call', {
     name: 'agent_instance_create',
     arguments: { id: 'bad', type: 'dsh', dir: '../outside' },
   });
   check('agent_instance_create refuses directory traversal outside project root', escaped.msg.result?.isError === true && /outside/.test(escaped.msg.result?.content?.[0]?.text ?? ''));
 
-  // Update (including in-place CLI type switch!), overview, wait_any, queue clear, stop project, remove instance
   const upd = await mcp.rpc('tools/call', {
     name: 'agent_instance_update',
     arguments: { agent: 'runner-codex', type: 'dsh', provider: 'bench-gw', model: 'model-beta' },
@@ -212,7 +206,6 @@ try {
   const removed = await mcp.rpc('tools/call', { name: 'agent_instance_remove', arguments: { agent: 'runner-mcode' } });
   check('agent_instance_remove removes executor cleanly', !removed.msg.result?.isError && /Removed executor/.test(removed.msg.result?.content?.[0]?.text ?? ''));
 
-  // Verify --lock-project enforcement
   const locked = startMcp(['--project', 'xiaonuo-bench', '--lock-project']);
   try {
     const cross = await locked.rpc('tools/call', { name: 'agent_instances', arguments: { project: 'other-proj' } });
@@ -221,7 +214,6 @@ try {
     locked.child.stdin.end();
   }
 
-  // 4. Lite mode (--mode lite): exposes only the 7 cross-CLI delegation & observability tools
   const lite = startMcp(['--mode', 'lite']);
   try {
     const liteList = await lite.rpc('tools/list', {});
@@ -234,10 +226,8 @@ try {
     const unexposed = await lite.rpc('tools/call', { name: 'agent_project_create', arguments: { id: 'x', root: workDir } });
     check('--mode lite rejects calling unexposed low-level admin tools', Boolean(unexposed.msg.error));
 
-    // Zero-ceremony workspace auto-provisioning & global provider auto-binding via agent_delegate + agent_fanout
     const adhocDir = join(tmp, 'adhoc-app');
     mkdirSync(adhocDir, { recursive: true });
-    // Point AGENTD_CLIS_FILE to missing manifest so spawned dummy runs fail fast on cancel without launching real CLIs
     const delAsync = await lite.rpc('tools/call', {
       name: 'agent_delegate',
       arguments: { cli: 'codex', cwd: adhocDir, model: 'model-alpha', prompt: 'quick check', wait: false },
@@ -268,7 +258,36 @@ try {
       fanText,
     );
 
-    // Stop the auto-created workspace cleanly so dummy jobs don't linger
+    const raceDir = join(tmp, 'race-workspace');
+    mkdirSync(raceDir, { recursive: true });
+    const peerLite = startMcp(['--mode', 'lite']);
+    try {
+      const [rA, rB] = await Promise.all([
+        lite.rpc('tools/call', {
+          name: 'agent_delegate',
+          arguments: { cli: 'codex', cwd: raceDir, model: 'model-alpha', prompt: 'race A', wait: false },
+        }),
+        peerLite.rpc('tools/call', {
+          name: 'agent_delegate',
+          arguments: { cli: 'codex', cwd: raceDir, model: 'model-alpha', prompt: 'race B', wait: false },
+        }),
+      ]);
+      const tA = rA.msg.result?.content?.[0]?.text ?? '';
+      const tB = rB.msg.result?.content?.[0]?.text ?? '';
+      const keyA = /\((ws-race-workspace-[a-f0-9]+~[^)]+)\)/.exec(tA)?.[1] ?? null;
+      const keyB = /\((ws-race-workspace-[a-f0-9]+~[^)]+)\)/.exec(tB)?.[1] ?? null;
+      check(
+        'two independent MCP processes concurrently delegating to the same cwd/CLI get distinct seats via daemon lock',
+        !rA.msg.result?.isError && !rB.msg.result?.isError && Boolean(keyA) && Boolean(keyB) && keyA !== keyB && keyA.split('~')[0] === keyB.split('~')[0],
+        `A=${keyA || tA} | B=${keyB || tB}`,
+      );
+      if (keyA) {
+        await mcp.rpc('tools/call', { name: 'agent_project_stop', arguments: { project: keyA.split('~')[0], force: true } });
+      }
+    } finally {
+      peerLite.child.stdin.end();
+    }
+
     const projsAfter = await mcp.rpc('tools/call', { name: 'agent_projects', arguments: {} });
     const wsMatch = /\b(ws-adhoc-app-[a-f0-9]+)\b/.exec(projsAfter.msg.result?.content?.[0]?.text ?? '');
     if (wsMatch) {
@@ -278,7 +297,6 @@ try {
     lite.child.stdin.end();
   }
 
-  // 5. Anti-recursion & cycle guard for spawned child executors
   const childBlocked = startMcp([], { HARNESS_BUS_MANAGED_AGENT: 'xiaonuo-bench~runner-codex' });
   try {
     const childList = await childBlocked.rpc('tools/list', {});
@@ -315,7 +333,6 @@ try {
     childDepth2.child.stdin.end();
   }
 
-  // 6. One-command global MCP installer across all 6 CLI config formats (isolated fake homeDir)
   const fakeHome = join(tmp, 'fake-home');
   mkdirSync(join(fakeHome, '.gemini', 'config'), { recursive: true });
   mkdirSync(join(fakeHome, '.claude'), { recursive: true });
@@ -364,7 +381,6 @@ try {
   );
 } finally {
   mcp.child.stdin.end();
-  // Shut down the isolated daemon cleanly
   const { connect } = await import('../../client/index.mjs');
   const c = await connect({ spawnOnDemand: false }).catch(() => null);
   if (c) {

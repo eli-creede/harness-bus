@@ -1,9 +1,5 @@
-/**
- * Operations on projects, the executors configured in them, and the executor templates.
- */
-
 import { join } from 'node:path';
-import { MAX_PROCESSES, aliveCount, pool } from '../../core/pool/index.mjs';
+import { MAX_PROCESSES, aliveCount, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
 import { projectPath } from '../../core/base/index.mjs';
 import { savedContext } from '../../core/dispatcher/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
@@ -21,7 +17,6 @@ import {
 import { dispatchers, wireAgent } from '../dispatchers.mjs';
 import { withInterrupted } from '../startup.mjs';
 
-/** Refuse while something of the project runs or waits in queue (unless forced), then stop its dispatcher. */
 async function stopProjectProcesses(project, force) {
   const d = dispatchers.get(project);
   const busy = [
@@ -34,13 +29,11 @@ async function stopProjectProcesses(project, force) {
   await d?.shutdown();
 }
 
-/** The dispatcher gets SpecLock Core once its project has a place there; a running one that started without it starts again (when it is not working). */
 async function refreshDispatcher(project) {
   const d = dispatchers.get(project);
   if (d?.child && !d.busy && !d.startedWithMcp && specs.dispatcherServer(project)) await d.restart();
 }
 
-/** Restart idle dispatcher and stop idle executors of a project so updated prompt rules take effect immediately. */
 async function reloadIdleProjectAgents(project) {
   const d = dispatchers.get(project);
   if (d?.child && !d.busy) await d.restart();
@@ -49,7 +42,6 @@ async function reloadIdleProjectAgents(project) {
   }
 }
 
-/** @param {{ protocol: number, startedAt: string, idleInstanceMs: number }} ctx */
 export function projectOps(ctx) {
   return {
     'project.dirs': ({ project }) => projects.listDirs(project),
@@ -63,7 +55,6 @@ export function projectOps(ctx) {
       limits: { maxProcesses: MAX_PROCESSES, alive: aliveCount(), idleMinutes: ctx.idleInstanceMs / 60_000 },
     }),
 
-    /** The size at which the project's dispatcher compacts, its provider, and the project's scene preset / prompt overrides. */
     'project.updateDispatcher': async ({ project, compactAt, provider, preset, prompts }) => {
       const d = dispatchers.get(project);
       const out = { project };
@@ -73,7 +64,7 @@ export function projectOps(ctx) {
         if (d) d.compactAt = out.compactAt;
       }
       if (provider !== undefined) {
-        const next = projects.checkDispatcherProvider(provider); // a bad choice is refused whatever the dispatcher is doing
+        const next = projects.checkDispatcherProvider(provider);
         if (d?.busy) throw new Error('the dispatcher is working on a prompt; abort it first');
         out.provider = projects.setDispatcherProvider(project, next);
         needRestart = true;
@@ -84,9 +75,8 @@ export function projectOps(ctx) {
         out.preset = nextPrompts.preset;
         out.prompts = nextPrompts.prompts;
         await reloadIdleProjectAgents(project);
-        needRestart = false; // reloadIdleProjectAgents already restarted the dispatcher when alive
+        needRestart = false;
       }
-      // a running pi keeps the models it started with: start it again so the next turn uses the new provider
       if (needRestart && d?.child) await d.restart();
       return out;
     },
@@ -97,10 +87,19 @@ export function projectOps(ctx) {
       return p;
     },
 
-    /** `spec`: the role in SpecLock Core (requirements, executor, tester, scanner), or none. It gets a key bound to the project. */
+    'project.resolveWorkspace': (args) => projects.resolveWorkspace(args),
+
+    'project.provisionSeat': async (args) => {
+      const res = await projects.provisionSeat(args);
+      if (res.seatCreated || res.seatUpdated) {
+        const agent = pool.get(res.agentKey);
+        if (agent) wireAgent(agent);
+      }
+      return res;
+    },
+
     'project.addInstance': async ({ project, id, type, dir, role, model, effort, sessionId, compactAt, template, mcpServers, provider, spec }) => {
-      // The request decides ('none' for no role); when it says nothing, the template's suggestion applies.
-      const picked = specs.roleOf(spec !== undefined ? spec : template ? getTemplate(template)?.spec : null); // a bad role is refused before anything is made
+      const picked = specs.roleOf(spec !== undefined ? spec : template ? getTemplate(template)?.spec : null);
       let r = projects.addInstance(project, { id, type, dir, role, model, effort, sessionId, compactAt, template, mcpServers, provider });
       if (picked) {
         let issued = null;
@@ -110,7 +109,7 @@ export function projectOps(ctx) {
           await refreshDispatcher(project);
         } catch (err) {
           if (issued) await specs.revokeKey(issued.keyId).catch(() => {});
-          await projects.removeInstance(project, id, { force: true }).catch(() => {}); // all or nothing
+          await projects.removeInstance(project, id, { force: true }).catch(() => {});
           throw err;
         }
       }
@@ -118,18 +117,13 @@ export function projectOps(ctx) {
       return r;
     },
 
-    /** Models a CLI type offers (cached per type). */
-    /** The reasoning levels of one model of a CLI (which levels there are depends on the model). */
-    'project.effort': ({ type, model, refresh, provider }) => projects.probeEffort(type, model, { refresh: refresh === true, provider: provider ?? null }),
+    'project.effort': ({ type, model, refresh, provider }) => probeEffort(type, model, { refresh: refresh === true, provider: provider ?? null }),
 
-    'project.models': ({ type, refresh }) => projects.probeModels(type, { refresh: refresh === true }),
+    'project.models': ({ type, refresh }) => probeModels(type, { refresh: refresh === true }),
 
-    /** Existing sessions of a CLI type in a project directory, to pick from when creating an instance. */
     'project.sessions': ({ project, type, dir }) => projects.probeSessions(project, type, dir),
 
-    /** Edit an instance: role, preferred model, and (while idle) name or CLI type. A running instance with a session switches model now. */
     'project.updateInstance': async ({ project, id, type, role, model, effort, name, dir, compactAt, template, mcpServers, provider, spec }) => {
-      // The SpecLock role first: a new one means a new key, the old one is taken away (Core names key files by label, so the old goes before the new comes).
       let nextSpec;
       if (spec !== undefined) {
         const picked = specs.roleOf(spec);
@@ -140,7 +134,7 @@ export function projectOps(ctx) {
           try {
             nextSpec = picked ? await specs.issueExecutorKey({ project, projectName: projects.projectName(project), executor: id, role: picked }) : null;
           } catch (err) {
-            await projects.updateInstance(project, id, { spec: null }); // the old key is gone: do not keep a role that has none
+            await projects.updateInstance(project, id, { spec: null });
             throw err;
           }
         }
@@ -149,9 +143,6 @@ export function projectOps(ctx) {
       if (nextSpec) await refreshDispatcher(project);
       const agent = pool.get(r.key);
       wireAgent(agent);
-      if (model && agent.child && agent.sessionId && !agent.busy) {
-        await agent.setConfigOption('model', model, agent.sessionId).catch(() => {});
-      }
       return r;
     },
 
@@ -198,7 +189,6 @@ export function projectOps(ctx) {
       return r;
     },
 
-    /** Close a project: stop its processes. Configuration and sessions stay. */
     'project.stop': async ({ project, force }) => {
       await stopProjectProcesses(project, force);
       return projects.stopInstances(project, { force: true });
@@ -209,7 +199,6 @@ export function projectOps(ctx) {
       dispatchers.delete(project);
       const keys = projects.instancesOf(project).map((a) => projects.specOf(project, a.shortId)?.keyId).filter(Boolean);
       const r = await projects.removeProject(project, { force: true });
-      // The project's executors lose their keys; the project itself stays in Core (a published spec cannot be deleted without a person's approval).
       for (const k of keys) await specs.revokeKey(k).catch((err) => process.stderr.write(`[specs] could not revoke a key of ${project}: ${err.message}\n`));
       return r;
     },

@@ -1,15 +1,8 @@
-/**
- * What the new daemon does about the old one's unfinished work. Tasks the last daemon never finished (it was stopped
- * or crashed while they were queued or running) are recorded as interrupted here, before anything else runs; the
- * daemon announces them once its socket is up.
- */
-
 import { interruptedOf, reconcileJournal } from '../core/records/index.mjs';
 import { endRun } from '../core/records/index.mjs';
 import { appendEntry, findJobSession } from '../core/records/index.mjs';
 import { appendReceipt } from './receipts.mjs';
 
-/** @returns {object[]} the interrupted jobs, as the journal knew them */
 export function recordInterruptedJobs() {
   const lostJobs = reconcileJournal();
   for (const j of lostJobs) {
@@ -38,8 +31,4 @@ export function recordInterruptedJobs() {
   return lostJobs;
 }
 
-/**
- * Executor rows with what the last shutdown cut off: `interrupted: { jobId, startedAt, prompt }` while it has had no
- * new work since, else null. `keyOf(row)` is the executor's key in the pool.
- */
 export const withInterrupted = (rows, keyOf = (r) => r.id) => rows.map((r) => ({ ...r, interrupted: interruptedOf(keyOf(r)) }));

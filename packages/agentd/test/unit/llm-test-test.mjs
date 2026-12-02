@@ -1,11 +1,3 @@
-/**
- * Testing a dispatcher model (a provider of pi's models.json), against a small server of its own: no daemon, no real LLM.
- *
- *   1. the key is worked out ($NAME from the environment, a literal as it is) and never listed
- *   2. a good key answers, a wrong key is refused with the endpoint's words, with the key not repeated
- *   3. a provider with nothing to test with says what is missing
- */
-
 import '../lib/isolate.mjs';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -41,13 +33,11 @@ addPiProvider({ provider: 'ant', baseUrl: `${base}/anthropic`, api: 'anthropic-m
 addPiProvider({ provider: 'goog', baseUrl: `${base}/g`, api: 'google-generative-ai', apiKey: KEY, models: [{ id: 'g1' }] }, dir);
 addPiProvider({ provider: 'unset', baseUrl: `${base}/v1`, apiKey: '$LLM_TEST_UNSET', models: [{ id: 'm1' }] }, dir);
 
-// 1
 process.env.LLM_TEST_KEY = KEY;
 check('a literal key is used as it is', readPiProvider('lit', dir).apiKey === KEY);
 check('a $NAME key is read from the environment', readPiProvider('envy', dir).apiKey === KEY && readPiProvider('envy', dir).apiKeyEnv === 'LLM_TEST_KEY');
 check('a reference to a variable that is not set has no key', readPiProvider('unset', dir).apiKey === null);
 
-// 2
 const good = await testLlm('lit', { dir });
 check('a good key answers, with the first model', good.ok && good.status === 200 && good.model === 'm1' && seen[0].body.model === 'm1' && seen[0].url === '/v1/chat/completions', JSON.stringify(good));
 check('the key from the environment works the same', (await testLlm('envy', { dir })).ok);
@@ -57,7 +47,6 @@ const bad = await testLlm('bad', { dir });
 check('a wrong key is refused with the endpoint\'s words', !bad.ok && bad.status === 401 && /invalid key/.test(bad.detail), bad.detail);
 check('and the key is not repeated', !bad.detail.includes('wrong-key-0123456789'));
 
-// 3
 const goog = await testLlm('goog', { dir });
 check('a protocol that cannot be tested says so, and sends nothing', !goog.ok && /cannot test/.test(goog.detail) && !seen.some((s) => s.url.startsWith('/g')), goog.detail);
 const unset = await testLlm('unset', { dir });
@@ -69,6 +58,5 @@ server.close();
 try {
   rmSync(dir, { recursive: true, force: true });
 } catch {
-  /* left in the temp folder */
 }
 console.log(process.exitCode ? '\n=> ✗ LLM TEST BROKEN' : '\n=> ✓ LLM TEST OK');

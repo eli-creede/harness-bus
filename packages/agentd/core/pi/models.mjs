@@ -1,22 +1,7 @@
-/**
- * Editor for pi's `models.json`: the way to add an LLM to the dispatcher pi.
- *
- * pi reads custom providers and models from `<agent-dir>/models.json`
- * (see pi docs, "Configure a compatible endpoint"). This module changes that file
- * on an explicit command only. It never runs on the prompt path.
- *
- * Rules:
- *   - `apiKey` may be a literal value or an environment reference such as `$NAME`.
- *     A value that starts with `!` is rejected, because pi would run it as a shell
- *     command at request time.
- *   - Writes are atomic (temp file, then rename). The previous file is kept as
- *     `models.json.bak`.
- *   - Listing never returns a literal key.
- */
-
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { atomicWriteJson } from '../base/index.mjs';
 
 export function agentDir() {
   return process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
@@ -42,9 +27,7 @@ function save(dir, data) {
   mkdirSync(dir, { recursive: true });
   const file = fileIn(dir);
   if (existsSync(file)) copyFileSync(file, `${file}.bak`);
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  renameSync(tmp, file);
+  atomicWriteJson(file, data);
 }
 
 function checkKey(apiKey) {
@@ -69,10 +52,6 @@ function checkModel(m) {
   return out;
 }
 
-/**
- * Add a provider, or add/replace models on an existing one.
- * Fields that are not supplied keep their current value.
- */
 export function addPiProvider(spec, dir = agentDir()) {
   const provider = String(spec?.provider ?? '');
   if (!PROVIDER_RE.test(provider)) {
@@ -112,7 +91,6 @@ export function addPiProvider(spec, dir = agentDir()) {
   return { provider, created: !existing, models: next.models.map((m) => m.id), file: fileIn(dir) };
 }
 
-/** Remove a provider, or only some of its models when `modelIds` is given. */
 export function removePiProvider(provider, modelIds = null, dir = agentDir()) {
   const data = load(dir);
   const p = data.providers[provider];
@@ -129,10 +107,6 @@ export function removePiProvider(provider, modelIds = null, dir = agentDir()) {
   return { provider, remaining: data.providers[provider]?.models?.map((m) => m.id) ?? [] };
 }
 
-/**
- * One provider with its key worked out: a `$NAME` / `${NAME}` reference is read from the environment, a literal is used
- * as it is. For the code that tests a provider; the key never goes into a response.
- */
 export function readPiProvider(provider, dir = agentDir()) {
   const p = load(dir).providers[provider];
   if (!p) throw new Error(`provider "${provider}" is not in models.json`);
@@ -141,7 +115,6 @@ export function readPiProvider(provider, dir = agentDir()) {
   return { provider, baseUrl: p.baseUrl, api: p.api ?? DEFAULT_API, apiKey, apiKeyEnv: ref?.[1] ?? null, models: (p.models ?? []).map((m) => m.id) };
 }
 
-/** Providers in models.json with secrets masked. */
 export function listPiProviders(dir = agentDir()) {
   const data = load(dir);
   const providers = Object.entries(data.providers).map(([name, p]) => ({
@@ -154,23 +127,16 @@ export function listPiProviders(dir = agentDir()) {
   return { file: fileIn(dir), providers };
 }
 
-/**
- * Providers that have credentials: logged in through pi (auth.json), defined with
- * a key in models.json, or with the conventional `<PROVIDER>_API_KEY` variable set.
- * Only provider names are read; key values are never returned.
- */
 export function usablePiProviders(dir = agentDir()) {
   const out = new Set();
   try {
     const auth = JSON.parse(readFileSync(join(dir, 'auth.json'), 'utf8'));
     for (const name of Object.keys(auth ?? {})) out.add(name);
   } catch {
-    /* no auth.json */
   }
   try {
     for (const [name, p] of Object.entries(load(dir).providers)) if (p?.apiKey) out.add(name);
   } catch {
-    /* unreadable models.json */
   }
   for (const key of Object.keys(process.env)) {
     const m = /^([A-Z0-9_]+?)_API_KEY$/.exec(key);

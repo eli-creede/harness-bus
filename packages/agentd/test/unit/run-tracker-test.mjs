@@ -1,16 +1,3 @@
-/**
- * What a run makes of the agent's updates, on its own: no process, no JSON-RPC, updates are fed by hand.
- *
- * Checks:
- *   1. text and reasoning add up on the run; the caller's text is the whole of it
- *   2. a tool call is followed from its start to its end: late titles and arguments are picked up, a placeholder title
- *      does not replace a good one, the transcript gets one entry when it starts and one when it ends
- *   3. text said before a tool call comes out as a piece ahead of it
- *   4. open tool calls are tracked (waiting on a tool is not silence), and cleared when the prompt begins
- *   5. progress goes out at most twice a second, at once when a tool call starts
- *   6. context figures are kept on the run and as the latest figures
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,7 +22,6 @@ const say = (text) => t.onUpdate({ sessionUpdate: 'agent_message_chunk', content
 const think = (text) => t.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text } });
 const entries = () => readTranscript('tracker-test', 'S1', { limit: 100 }).entries;
 
-// 1
 t.begin();
 say('Looking. ');
 think('hmm ');
@@ -43,7 +29,6 @@ say('Done.');
 check('text and reasoning add up on the run', run.text === 'Looking. Done.' && run.thought === 'hmm ' && run.thoughtChars === 4 && run.chunks === 2);
 check('the caller gets the whole text', t.streamedText === 'Looking. Done.');
 
-// 2, 3, 4
 run = newRun();
 t.begin();
 say('First I read it. ');
@@ -63,7 +48,6 @@ t.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'b', title: 'bash', status:
 t.begin();
 check('opening a new prompt clears the open calls', t.openTools.size === 0);
 
-// 5
 run = newRun();
 t.lastProgressAt = 0;
 sent.length = 0;
@@ -77,14 +61,12 @@ await sleep(520);
 say('d');
 check('and again after half a second', sent.length === 3);
 
-// 6
 run = newRun();
 t.onUpdate({ sessionUpdate: 'usage_update', used: 25_000, size: 100_000, cost: { amount: 0.1 } });
 check('context figures are on the run and are the latest figures', run.context.percent === 25 && t.lastUsage.used === 25_000 && t.lastUsage.cost.amount === 0.1, JSON.stringify(t.lastUsage));
 t.onUpdate({ sessionUpdate: 'usage_update', used: 0, size: 100_000 }, 'S1');
 check('intermediate 0-usage updates do not overwrite a positive context figure', run.context.used === 25_000 && t.lastUsage.used === 25_000, JSON.stringify(t.lastUsage));
 
-// 6b: internal CLI auto-compaction detection & deduplicated tool calls / unified receipt fields
 {
   const { saved } = await import('../../core/pool/store.mjs');
   const { runMetrics } = await import('../../core/pool/metrics.mjs');
@@ -97,7 +79,6 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
   t2.onUpdate({ sessionUpdate: 'usage_update', used: 43_000, size: 258_000 }, 'S-compact');
   check('sharp drop in same session increments compactions and fires onAutoCompact', saved('p~tracker-test', 'S-compact')?.compactions === 1 && autoCompactInfo?.compactions === 1 && autoCompactInfo?.before?.used === 220_000 && autoCompactInfo?.after?.used === 43_000, JSON.stringify(autoCompactInfo));
 
-  // Deduplicated toolCalls even when CLI repeats tool_call or sends tool_call_update directly
   t2.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', status: 'in_progress' });
   t2.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read', status: 'completed' });
   t2.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-2', title: 'edit', status: 'completed' });
@@ -108,7 +89,6 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
   const mUpstream = runMetrics({ name: 'p~tracker-test', configOptions: [], spawnCount: 1, durationHistory: [] }, { ...r2, endedAt: r2.startedAt + 500, stopReason: null, error: 'upstream error: terminated', errorSource: 'cli' });
   check('upstream CLI failure normalizes stopReason to upstream_error', mUpstream.stopReason === 'upstream_error', mUpstream.stopReason);
 
-  // Handoff dismissFor clears stale proposals for only the target executor
   const changes = [];
   const hf = createHandoffs({ getAgent: () => ({ busy: false }), keyOf: (proj, id) => `${proj}~${id}`, onChange: (p) => changes.push(p) });
   hf.propose({ project: 'p', agent: 'mcode-runner', reason: '连续 3 次任务失败', evidence: 'err' });
@@ -118,11 +98,9 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
   check('dismissFor clears only the target executor handoff proposal', dismissed === 1 && remaining.length === 1 && remaining[0].agent === 'kimi-runner', JSON.stringify(remaining));
 }
 
-// the figure is kept with the conversation that reported it
 t.onUpdate({ sessionUpdate: 'usage_update', used: 10, size: 100 }, 'S-other');
 check('a context figure says which conversation it is for', t.lastUsage.sessionId === 'S-other');
 
-// an answer with no stop reason is not the end while the agent is still active
 {
   const { AcpClient } = await import('../../core/pool/acp/client.mjs');
   const r = { cancelRequested: false };
@@ -137,7 +115,6 @@ check('a context figure says which conversation it is for', t.lastUsage.sessionI
   check('and stops waiting at once when the run was cancelled', true);
 }
 
-// no run: updates must not throw
 run = null;
 let threw = false;
 try {

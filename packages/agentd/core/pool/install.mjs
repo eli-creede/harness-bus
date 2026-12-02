@@ -1,19 +1,3 @@
-/**
- * What is installed on this machine, as the drivers ask for it:
- * `{ node, dir(package), version(package), bin(binary), binVersion(binary) }`.
- *
- * Where things are is the preflight's business (packages/preflight): it writes `data/global/clis.json`, and this file
- * only reads it. Without that file, npm packages are looked for next to node (where `npm i -g` puts them on Windows)
- * and standalone binaries are looked for on `PATH` and standard per-user installer folders. Worked out again on every
- * call, so a manifest written while the daemon runs applies to the next start.
- *
- *   {
- *     "schema": 1, "node": "D:/node/node.exe",
- *     "packages": { "@minimax-ai/code": { "dir": "D:/node/node_modules/@minimax-ai/code", "version": "0.7.6" } },
- *     "binaries": { "agy": { "path": "C:/Users/me/AppData/Local/agy/bin/agy.exe", "version": "1.5.9" } }
- *   }
- */
-
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -24,7 +8,6 @@ export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.
 
 let cached = { mtime: -1, data: null };
 
-/** The preflight's manifest, or null. Re-read when the file changes. */
 export function readManifest() {
   try {
     const mtime = statSync(CLIS_FILE).mtimeMs;
@@ -38,7 +21,6 @@ export function readManifest() {
   }
 }
 
-/** The node that runs the CLIs: the environment, the manifest, then the one running this daemon. */
 export function nodeBin() {
   return process.env.MCODE_NODE_BIN || readManifest()?.node || process.execPath;
 }
@@ -72,15 +54,6 @@ const findBinInDirs = (name) => {
   return null;
 };
 
-/**
- * @returns {{
- *   node: string,
- *   dir: (name: string) => string | null,
- *   version: (name: string) => string | null,
- *   bin: (name: string) => string | null,
- *   binVersion: (name: string) => string | null,
- * }}
- */
 export function currentInstall() {
   const node = nodeBin();
   const manifest = readManifest();
@@ -113,7 +86,6 @@ export function currentInstall() {
   };
 }
 
-/** Where pi's own cli.js is (the project dispatcher starts it directly); `missing` names what is not installed. */
 export function piPaths() {
   return getDriver('pi').paths(currentInstall());
 }

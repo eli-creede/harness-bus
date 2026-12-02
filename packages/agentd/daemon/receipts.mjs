@@ -1,5 +1,3 @@
-/** Append-only log of finished runs (projects/<project>/receipts.jsonl), so receipts survive restarts and idle gaps. */
-
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { GLOBAL_DIR, projectDir, projectIdOf, projectIdsOnDisk } from '../core/base/index.mjs';
@@ -8,7 +6,6 @@ const fileOf = (project) => join(projectDir(project), 'receipts.jsonl');
 const auditFile = () => join(GLOBAL_DIR, 'audit.jsonl');
 const log = (...a) => process.stderr.write(`[agentd] ${a.join(' ')}\n`);
 
-/** Per-project parsed receipt cache, invalidated on append or file size/mtime change. */
 const receiptCache = new Map();
 
 export function appendReceipt(agent, result, prompt, eventId = null, task = {}) {
@@ -61,7 +58,6 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
   return receipt;
 }
 
-/** The last `limit` receipts of one project, or of all projects together (the newest by time). */
 export function readReceipts(limit = 50, project = null) {
   const tail = (p) => {
     try {
@@ -97,7 +93,6 @@ export function readReceipts(limit = 50, project = null) {
     .slice(-limit);
 }
 
-/** Append a single-line JSON security/operation audit record (e.g., rejected unauthorized calls). */
 export function appendAudit({ actor = 'unknown', project = null, op = '', target = null, status = 'denied', detail = '' } = {}) {
   const rec = {
     ts: new Date().toISOString(),
@@ -117,7 +112,6 @@ export function appendAudit({ actor = 'unknown', project = null, op = '', target
   return rec;
 }
 
-/** Read the last `limit` audit records, optionally filtered by project. */
 export function readAudits(limit = 50, project = null) {
   try {
     const rows = readFileSync(auditFile(), 'utf8')

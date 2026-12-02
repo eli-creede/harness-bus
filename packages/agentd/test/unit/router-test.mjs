@@ -1,14 +1,3 @@
-/**
- * The dispatcher's extension, the parts that do not need pi: they are plain modules, loaded by Node directly.
- *
- * Checks:
- *   1. failure text: where it came from, the task tag, and that the user decides what happens next
- *   2. metrics text for people, durations, option lists
- *   3. the roster of executors, with a warning for one that is unstable or was cut off, and the prompt around it
- *   4. a project's dispatcher: every call carries its project (the model cannot name another one); the daemon
- *      handle is untouched when there is no project
- */
-
 import '../lib/isolate.mjs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -26,7 +15,6 @@ const { rosterPrompt } = await import('../../core/prompts/rules.mjs');
 
 console.log('\n=== dispatcher extension (pure parts) ===\n');
 
-// 1
 const tag = taskTag({ taskId: 't1', attempt: 2, maxAttempts: 3, jobId: 'j9' });
 check('the tag names the task, the attempt and the job', tag === '[task t1, attempt 2 of 3, job j9]', tag);
 const cli = failureMessage('quota exceeded', 'cli', tag);
@@ -36,7 +24,6 @@ check("a failure agentd reports says it is not the CLI's", /agentd reports this 
 check('with no source there is no claim about it', !/reported this|reports this/.test(failureMessage('x', undefined, tag)));
 check('every failure carries the tag and leaves the decision to the user', [cli, own].every((t) => t.includes(tag) && /Tell the user and wait for their decision\. Do not retry or reassign this on your own\./.test(t)));
 
-// 2
 check('a duration of seconds, minutes and hours', parseDuration('30s') === 30_000 && parseDuration('5m') === 300_000 && parseDuration('2h') === 7_200_000, [parseDuration('30s'), parseDuration('5m'), parseDuration('2h')].join());
 const m = { modelName: 'glm', durationMs: 12_345, timeToFirstTokenMs: 800, tokens: { output: 50 }, tokensPerSecond: 12, chars: 200, context: { percent: 7 }, cost: { amount: 0.5 } };
 check('the one-line summary has model, time, tokens and context', metricsLine(m) === 'glm · 12.3s · ttft 0.8s · out 50 tok · 12 tok/s · 200 chars · ctx 7% · $0.5000', metricsLine(m));
@@ -45,7 +32,6 @@ check('health lines are marked by how bad they are', attentionLines({ attention:
 check('the full text says when the agent does not report tokens', /not exposed by this agent over ACP/.test(fullMetrics({ durationMs: 1, chars: 0, chunks: 0 })));
 check('option groups are flattened', flatten([{ value: 'a' }, { options: [{ value: 'b' }, { value: 'c' }] }]).map((o) => o.value).join() === 'a,b,c');
 
-// 3
 const rows = rosterLines([
   { id: 'web', type: 'opencode', busy: true, cwd: 'D:/p/web', role: 'frontend' },
   { id: 'api', type: 'dsh', alive: true, cwd: null },
@@ -65,7 +51,6 @@ const prompt = rosterPrompt(rows.join('\n'));
 check('the prompt around the roster comes from contexts/roster.md', prompt.startsWith('## Executors of this project') && prompt.includes('- web [opencode] busy') && /You are the dispatcher/.test(prompt) && !prompt.includes('{{roster}}'));
 check('and tells it not to retry on its own', /do not retry or give it to another executor on your own/.test(prompt));
 
-// 4
 const calls = [];
 const fake = { call: (op, args, opts) => (calls.push({ op, args, opts }), 'ok'), close: () => 'closed', other: 7 };
 const c = scoped(fake);

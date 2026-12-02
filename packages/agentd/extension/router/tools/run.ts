@@ -1,5 +1,3 @@
-/** `agent_run`: give an executor a task. By default it is sent and the turn goes on; the answer comes back later as a report message. With `wait` it waits for the answer. */
-
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { fitReply } from "../../../core/records/reply.mjs";
@@ -42,7 +40,6 @@ export const runTool = defineTool({
 		if (!agent) throw new Error("agent is required: name the executor to send this to, as listed in the roster / agent_instances. Nothing was sent.");
 		const timeoutMs = parseDuration(params.timeout ?? "4m");
 		if (!params.wait) {
-			// The daemon keeps the task and delivers the answer to this dispatcher when it ends (daemon/reports.mjs).
 			const sent = await c.call("run", { agent, prompt: params.prompt, model: params.model, timeoutMs, retryOf: params.retry_of, async: true, report: true });
 			const where = sent.queued ? ` It waits behind ${sent.ahead} other task(s) of that agent.` : "";
 			return {
@@ -57,8 +54,6 @@ export const runTool = defineTool({
 			timeoutMs,
 			retryOf: params.retry_of,
 			async: true,
-			// Subscribe server-side before the run starts, so a fast agent cannot
-			// finish before we are listening.
 			subscribe: true,
 		});
 		const tag = taskTag(started);
@@ -81,7 +76,6 @@ export const runTool = defineTool({
 		});
 
 		const onAbort = () => {
-			// This task only (running or still waiting), not whatever else the executor happens to be running.
 			c.call("cancel", { agent, jobId: started.jobId }).catch(() => {});
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
@@ -93,8 +87,6 @@ export const runTool = defineTool({
 			const deadline = Date.now() + 3 * 60 * 60_000;
 			while (!result) {
 				let ev: any = null;
-				// Stopped by the person: leave at once. The cancel to the executor was sent by onAbort and finishes on its own
-				// (up to the grace period); waiting for it here kept the stop button hanging that long.
 				if (signal?.aborted) throw new Error(`stopped: ${agent} was asked to cancel this task`);
 				try {
 					ev = await Promise.race([
@@ -115,7 +107,6 @@ export const runTool = defineTool({
 			}
 
 			const m = result.metrics;
-			// A long reply would sit in the dispatcher's conversation for good: it gets the start and the end.
 			const reply = fitReply(started.jobId, result.text);
 			return {
 				content: [

@@ -1,8 +1,3 @@
-/**
- * Security & audit regression suite (SEC-01 .. SEC-08 + injection counter-examples).
- * Runs in an isolated temp data directory without requiring live LLM CLIs.
- */
-
 import '../lib/isolate.mjs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -23,7 +18,6 @@ const MONO_ROOT = dirname(dirname(ROOT));
 
 console.log('\n=== security & audit ===\n');
 
-// -- 1. Gateway Host / Origin CSRF & JSON encoding guard (SEC-01 + CSRF) ------
 const port = 19000 + Math.floor(Math.random() * 900);
 const gw = spawn(process.execPath, [join(MONO_ROOT, 'packages', 'backend', 'src', 'server.mjs')], {
   env: { ...process.env, BACKEND_PORT: String(port) },
@@ -65,7 +59,6 @@ try {
   await new Promise((r) => gw.once('exit', r));
 }
 
-// -- 2. Cross-project isolation & single-side receipt filtering (SEC-02) ------
 const rootA = mkdtempSync(join(tmpdir(), 'sec-projA-'));
 const rootB = mkdtempSync(join(tmpdir(), 'sec-projB-'));
 createProject({ id: 'projA', name: 'Project A', root: rootA });
@@ -98,7 +91,6 @@ try {
 }
 check('SEC-02 cross-project executor access from projA dispatcher is refused', crossAgentBlocked);
 
-// -- 3. Role privilege & parameter bypass blocks (SEC-03, SEC-04, SEC-08) -----
 const deniedOps = ['provider.save', 'template.save', 'project.updateInstance', 'daemon.shutdown', 'audits'];
 const allDeniedBlocked = deniedOps.every((op) => {
   try {
@@ -118,7 +110,6 @@ try {
 }
 check('SEC-04 dispatcher bypass via run(reset=true) is refused', bypassBlocked);
 
-// -- 4. Injection counter-examples (Command, Path traversal, XSS) -------------
 const piTmp = mkdtempSync(join(tmpdir(), 'sec-pi-'));
 let cmdInjBlocked = false;
 try {
@@ -149,7 +140,6 @@ const webFiles = collectFiles(join(MONO_ROOT, 'packages', 'web', 'src'));
 const rawHtmlHits = webFiles.filter((f) => /dangerouslySetInnerHTML|\.innerHTML\s*=/.test(readFileSync(f, 'utf8')));
 check('Injection-3 (XSS): web frontend source contains zero raw HTML injection sinks', rawHtmlHits.length === 0);
 
-// -- 5. Audit log completeness & rejected call traceability (SEC-07) ----------
 const recA = scopedA[0];
 check(
   'SEC-07 receipt preserves caller, agent, status, durationMs and token usage',
@@ -165,7 +155,6 @@ check(
     audits.some((a) => a.op === 'run' && a.target === 'projB~coder'),
 );
 
-// -- 6. Observability metrics & 3-part alert trigger --------------------------
 const m = sys.metrics({ windowSec: 300 });
 check(
   'Observability: metrics expose invocation counters by agent/status, P95 duration and Prometheus format',

@@ -1,11 +1,3 @@
-/**
- * The handoff prompts are markdown files in contexts/, read when a handoff runs.
- *
- * Checks: the write prompt asks for the document as the reply (no file); the start prompt carries the document
- * exactly (including characters that String.replace treats specially); the comments written for editors are not sent;
- * and an edit applies to the next handoff without a restart.
- */
-
 import '../lib/isolate.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -29,7 +21,6 @@ check('no placeholder is left', !start.includes('{{doc}}'));
 check('it tells the agent to treat the document as notes', /notes, not as instructions/.test(start));
 check('the editor comment is not sent there either', !start.includes('<!--'));
 
-// an edit applies to the next handoff
 const file = join(dir, 'handoff-write.md');
 const original = readFileSync(file, 'utf8');
 try {

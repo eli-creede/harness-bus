@@ -1,23 +1,3 @@
-/**
- * Which session an executor's process is on, and its model, on their own: a fake CLI behind a `request` function, no
- * process.
- *
- * Checks:
- *   1. the first use starts a session in the right directory, takes the CLI's options, applies the instance's model
- *      once, and remembers the session so a restarted process comes back to it
- *   2. the same directory reuses it; another directory starts a new one
- *   3. after the process went away the remembered session is resumed (and what it was given is put back); a CLI that
- *      says it is already active, or one that cannot resume, does not leave the executor without a session
- *   4. switching to a session that is live in the process only moves the pointer
- *   5. options are remembered per session; a model change waits while it works
- *   6. models are listed flat; a new session is a new session, whatever was remembered
- *   7. the list merges what the CLI knows, what is saved, what is live and the active one; hidden ones stay out;
- *      a created instance only lists its own directory; naming and hiding
- *   8. instance reasoning level is applied when supported
- *   9. model enforcement never silently degrades: failed/mismatched switches retry briefly then hard-fail without
- *      falling back to a new session or dispatching a prompt on the fallback model
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,7 +43,6 @@ const make = (overrides = {}) =>
   new Sessions({ agent: { ...agent, ...overrides }, request, init: async () => {}, enqueue: (fn) => fn(), rulesMeta: () => ({ _meta: { rules: 1 } }) });
 const names = () => calls.map((c) => c.method).join();
 
-// 1
 let s = make();
 check('before the first use it is on no session, in the directory it will start in', s.sessionId === null && s.cwd === 'C:/work/a');
 const id1 = await s.ensureReady();
@@ -73,14 +52,12 @@ check("it takes the CLI's options, and the session is live", s.configOptions.len
 check("the instance's model is applied (the CLI's default differed)", calls.some((c) => c.method === 'session/set_config_option' && c.params.configId === 'model' && c.params.value === 'fast'));
 check('the session is remembered, and the daemon told once', s.preferSession === 'S1' && noted.join() === 'S1');
 
-// 2
 const before = calls.length;
 await s.ensureReady();
 check('the same directory reuses the session', calls.length === before && s.sessionId === 'S1');
 await s.ensureReady('C:/work/b');
 check('another directory starts a new one', s.sessionId === 'S2' && s.cwd === 'C:/work/b');
 
-// 3
 s.forgetProcess();
 check('when the process goes away nothing is live, but the session is remembered', s.sessionId === null && s.live.size === 0 && s.preferSession === 'S2');
 calls.length = 0;
@@ -99,7 +76,6 @@ await s.ensureReady('C:/work/b');
 check('one that cannot resume gets a fresh session, and the old one is forgotten as the one to return to', calls.map((c) => c.method).includes('session/new') && s.sessionId !== 'S2' && s.preferSession === s.sessionId, `${s.sessionId} / ${s.preferSession}`);
 failing.clear();
 
-// 4
 s = make();
 await s.ensureReady();
 const first = s.sessionId;
@@ -110,7 +86,6 @@ const back = await s.useSession(first);
 check('switching to a session that is live only moves the pointer', back.live === true && back.resumed === false && s.sessionId === first && !calls.some((c) => c.method === 'session/resume'));
 check("and the options of that session are the ones in use", s.configOptions.length === 2);
 
-// 5
 s = make({ spec: { defaultCwd: 'C:/work/a' } });
 await s.ensureReady();
 calls.length = 0;
@@ -134,14 +109,12 @@ calls.length = 0;
 await idle.chooseModel('fast');
 check('when idle it is applied at once', calls.some((c) => c.method === 'session/set_config_option' && c.params.value === 'fast'));
 
-// 6
 const d = await s.describeModels();
 check('models are listed flat, whatever the grouping', d.configOptions.find((o) => o.id === 'model').options.map((o) => o.value).join() === 'cli-default,fast');
 const old = s.sessionId;
 const fresh = await s.newSession('C:/work/a');
 check('a new session is a new one, not the remembered one', fresh !== old && s.preferSession === fresh);
 
-// 7
 s = make({ spec: { defaultCwd: 'C:/work/a' } });
 await s.ensureReady();
 const mine = s.sessionId;
@@ -173,7 +146,6 @@ try {
   check('an id is required', /sessionId is required/.test(e.message));
 }
 
-// 8: the instance's reasoning level
 {
   calls.length = 0;
   const e = make({ spec: { defaultCwd: 'C:/work/e', effort: 'high' } });
@@ -188,14 +160,12 @@ try {
   await none.ensureReady();
   check('no level chosen: the CLI keeps its own', !calls.some((c) => c.params?.configId === 'effort'));
   calls.length = 0;
-  await none.chooseEffort('low'); // already low: nothing to send
+  await none.chooseEffort('low');
   await none.chooseEffort('high');
   check('changing it applies to the session it is in', calls.filter((c) => c.params?.configId === 'effort').map((c) => c.params.value).join() === 'high');
 }
 
-// 9: never silently degrade when switching to the expected model fails or does not take effect
 {
-  // 9a: session resume returns fallback model and set_config_option keeps rejecting with Invalid params -> hard fail
   const mCalls = [];
   let failModelRemaining = 0;
   let silentKeepFallback = false;
@@ -231,7 +201,6 @@ try {
   const sid1 = await s1.ensureReady();
   check('strict setup: initial session applied target model', sid1 === 'M1' && s1.currentModel() === 'fast');
 
-  // Simulate process restart + Codex online model list timeout (all 3 attempts fail with Invalid params)
   s1.forgetProcess();
   mCalls.length = 0;
   failModelRemaining = 10;
@@ -253,7 +222,6 @@ try {
   check('retries the configured number of times before failing', modelAttempts === 3, `attempts=${modelAttempts}`);
   check('does not fall back to session/new or clear preferSession on model switch failure', !mCalls.some((c) => c.method === 'session/new') && s1.preferSession === sid1);
 
-  // Subsequent ensureReady on the same resumed session must ALSO refuse while active model is still fallback
   mCalls.length = 0;
   let secondErr = null;
   try {
@@ -263,7 +231,6 @@ try {
   }
   check('a follow-up ensureReady does not bypass the check when sessionId is already attached on fallback model', secondErr?.code === 'MODEL_SWITCH_FAILED', secondErr?.message ?? 'no error');
 
-  // 9b: transient Invalid params on first 2 attempts, succeeds on 3rd attempt
   s1.forgetProcess();
   mCalls.length = 0;
   failModelRemaining = 2;
@@ -271,7 +238,6 @@ try {
   const retryAttempts = mCalls.filter((c) => c.method === 'session/set_config_option' && c.params.configId === 'model').length;
   check('transient Invalid params recovers cleanly within retry budget', recoveredId === sid1 && s1.currentModel() === 'fast' && retryAttempts === 3, `model=${s1.currentModel()} attempts=${retryAttempts}`);
 
-  // 9c: CLI returns OK on set_config_option without actually switching away from cli-default
   s1.forgetProcess();
   mCalls.length = 0;
   failModelRemaining = 0;
@@ -289,7 +255,6 @@ try {
     noopErr?.message ?? 'no error',
   );
 
-  // 9d: fresh session/new fails to apply instance preferModel -> hard-fails and does not record model in store
   const sNew = makeStrict('codex-strict-new', 'fast', [0, 0]);
   mCalls.length = 0;
   failModelRemaining = 10;
@@ -303,7 +268,6 @@ try {
   check('new session model switch failure hard-fails instead of running on fallback', newErr?.code === 'MODEL_SWITCH_FAILED', newErr?.message ?? 'no error');
   check('failed initial model switch is not persisted as the session model', !saved('codex-strict-new', sNew.sessionId)?.config?.model);
 
-  // 9e: end-to-end AcpClient.prompt() refuses before sending session/prompt when resumed model switch fails
   const prevDelays = process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
   process.env.AGENTD_MODEL_RETRY_DELAYS_MS = '0,0';
   try {
@@ -348,9 +312,6 @@ try {
     else process.env.AGENTD_MODEL_RETRY_DELAYS_MS = prevDelays;
   }
 
-  // 9f: codex-acp static model-catalog snapshot simulation:
-  // set_config_option ONLY allows models present in the latest session/resume snapshot; retrying triggers session/resume
-  // which refreshes the catalog and allows switching to 'fast'
   {
     const snapCalls = [];
     let resumeCount = 0;
@@ -369,7 +330,6 @@ try {
       if (method === 'session/resume') {
         resumeCount += 1;
         current = 'cli-default';
-        // First resume simulates online model-list timeout (fallback list only); second resume recovers full list
         availableSnapshot = resumeCount === 1 ? ['cli-default'] : ['cli-default', 'fast'];
         return { sessionId: params.sessionId, configOptions: snapOpts() };
       }
@@ -402,7 +362,6 @@ try {
     );
   }
 
-  // 9g: when refreshed session/resume already returns active target model (e.g. via CODEX_CONFIG), retry finishes immediately
   {
     let resumeCount = 0;
     let setCalls = 0;

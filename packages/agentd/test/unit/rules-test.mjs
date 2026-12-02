@@ -1,8 +1,3 @@
-/**
- * The rules texts agentd hands to its agents are what they should be: loaded, free of editor comments, and the
- * executor's covers its scope, its limits, the commands that never end, and how to report.
- */
-
 import '../lib/isolate.mjs';
 import { dispatcherRules, executorRules, specRules } from '../../core/prompts/rules.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -22,7 +17,6 @@ check('the dispatcher is told to send everything that can run together, and to c
 check('the dispatcher is told to delete conversations nobody needs', /agent_session_delete/.test(d) && /（已交接）/.test(d));
 check('contracts written in the spec are not relayed between executors', /规格里已经写明的，不转/.test(d));
 
-// how a module is shared out: one owner claims and submits, the others only read and report
 const ex = specRules('executor');
 check('an executor is told whether it is the owner or a participant of a work item', /负责人/.test(ex) && /参与者/.test(ex) && /不要领取，不要提交/.test(ex));
 check('the owner puts the others’ evidence in, naming who said it, and does not invent any', /写明是谁说的/.test(ex) && /不要.*编证据/.test(ex));
@@ -31,7 +25,6 @@ check('the tester checks the whole feature end to end and does not trust the evi
 check('the requirements agent writes acceptance conditions as business behaviour', /验收条件写成业务行为/.test(specRules('requirements')) && /哪些模块（名称和版本）/.test(specRules('requirements')));
 check('the dispatcher names an owner, marks every message, and does not claim or verify itself', /指定负责人/.test(d) && /【按规格安排】/.test(d) && /你自己不领取、不提交、不验收/.test(d));
 check('it says what “implemented” means and asks before an end-to-end check', /已实现只表示/.test(d) && /不要自动做/.test(d));
-// the exact words between the dispatcher and the executors: markers per part, rework, a spec that changes under work, the scan
 check('every part of a message has a marker, a message may have several parts, and requirements messages are covered', /每一段话，开头都要有一个标记/.test(d) && /一条消息可以有好几段/.test(d) && /派给需求的消息也一样/.test(d));
 check('rework goes in two parts, the tester’s own words with it, and the owner claims again and submits every condition', /【转自 测试工程师】/.test(d) && /重新领取并重新提交全部验收条件/.test(d) && /重新领取会清空之前的结果/.test(d));
 check('a spec that changes under work is announced to everyone on the module, the tester included', /已被取代，新的是/.test(d) && /包括正在验收的测试/.test(d) && /get_diff/.test(d));
@@ -39,7 +32,6 @@ check('a spec check is started by the user’s words and its advice goes on as t
 check('an executor reads the diff, changes what is affected, claims again and keeps the evidence that still holds', /get_diff/.test(ex) && /重新提交全部验收条件/.test(ex) && /沿用之前的证据/.test(ex) && /重新领取会清空之前的结果/.test(ex));
 check('the tester stops when the item is replaced', /规格已更新/.test(specRules('tester')));
 check('executors are told how to read a message of several parts', /一条消息可以有几段/.test(e) && /【转自】那一段是依据/.test(e));
-// how the business is divided: small businesses are cheap and modules are not, an outline is agreed before a new area, structure comes with the first change request
 check('the requirements agent knows small businesses are cheap and modules are expensive', /小业务便宜，模块贵/.test(specRules('requirements')) && /新模块是新的身份/.test(specRules('requirements')));
 check('a new area gets an outline for the user to confirm first, and the structure is built with the first change request', /先在回复里给轮廓，用户认可后才写审核单/.test(specRules('requirements')) && /结构不单独开审核单/.test(specRules('requirements')));
 check('modules are judged by cohesion, with the counts only as a warning line, and no dependency field', /大小以内聚为主，数量只当警戒线/.test(specRules('requirements')) && /五到十五条验收条件/.test(specRules('requirements')) && /不设依赖字段/.test(specRules('requirements')));

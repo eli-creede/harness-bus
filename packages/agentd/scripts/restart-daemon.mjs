@@ -1,20 +1,3 @@
-/**
- * Restart the daemon so it runs the current code, without killing it: it is asked to shut down (the same clean
- * shutdown as when it is idle), and refuses while anything is working or waiting, so nobody's task is lost. Then a
- * fresh one is started unless --stop-only is given.
- *
- * Usage (works from the repo root or packages/agentd):
- *   npm run restart-daemon
- *   npm run restart-daemon -- --stop-only
- *   npm run restart-daemon -- --help
- *
- * Direct equivalents:
- *   repo root:        node packages/agentd/scripts/restart-daemon.mjs
- *   packages/agentd:  node scripts/restart-daemon.mjs
- *
- * Exit code 0: restarted (or stopped); 1: it was busy, nothing was changed; 2: it did not stop or usage was invalid.
- */
-
 import { connect, ENDPOINT_FILE } from '../client/index.mjs';
 
 const USAGE = `Usage (works from the repo root or packages/agentd):
@@ -54,7 +37,6 @@ let c = null;
 try {
   c = await connect({ spawnOnDemand: false });
 } catch {
-  /* not running */
 }
 
 if (c) {

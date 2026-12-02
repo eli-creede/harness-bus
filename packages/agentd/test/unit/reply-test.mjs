@@ -1,14 +1,3 @@
-/**
- * A long executor reply does not fill the dispatcher's conversation.
- *
- * Checks:
- *   1. a reply within the limit is returned unchanged, with no file
- *   2. a longer one keeps its start and its end, says how much was left out, and is saved whole
- *   3. what the dispatcher gets is bounded, however long the reply is
- *   4. the folder of saved replies does not grow without limit
- *   5. an unwritable folder still trims (the context matters more than the copy)
- */
-
 import '../lib/isolate.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +9,6 @@ const { check } = await import('../lib/scheduler.mjs');
 console.log('\n=== reply size ===\n');
 
 const short = 'x'.repeat(5000);
-// a run's id starts with its executor's name, which starts with the project: the replies are saved in that project's folder
 const RESULTS = join(projectDir('shop'), 'results');
 const a = fitReply('shop~e-job-a', short, 6000);
 check('a short reply passes through', a.text === short && a.file === null && a.omitted === 0);
@@ -41,7 +29,6 @@ for (let i = 0; i < 205; i++) fitReply(`shop~e-many-${i}`, 'q'.repeat(7000), 600
 check('saved replies are pruned', readdirSync(RESULTS).length <= 200, `${readdirSync(RESULTS).length} files`);
 check('the newest ones are kept', existsSync(join(RESULTS, 'shop_e-many-204.md')));
 
-// a file where the folder should be: writing fails, the reply is still cut
 mkdirSync(PROJECTS_DIR, { recursive: true });
 writeFileSync(projectDir('blocked'), 'not a folder');
 const d = fitReply('blocked~e-job-d', long, 6000);

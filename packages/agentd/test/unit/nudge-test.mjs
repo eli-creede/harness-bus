@@ -1,16 +1,3 @@
-/**
- * A turn that stops halfway is asked to go on. Fake ACP agent, no real CLI.
- *
- * Cheap models sometimes end a turn on a thought or a tool result with nothing after it (the task is not done and there is
- * no report), or write their tool call out as text, which runs nothing.
- *
- * Checks:
- *   1. a turn that ended on a tool result is asked to go on, and the answer that follows is the run's answer
- *   2. a tool call written as text is asked for again, with its own wording
- *   3. a turn that never answers is asked twice at most, and then the run says it is unfinished
- *   4. a turn that ends with a message is left alone; so is a command (a compaction says nothing)
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -110,7 +97,7 @@ check('two consecutive transient upstream resets auto-continue with backoff and 
 
 launches = 0;
 await a.shutdown();
-await a.ensureReady(); // spawn #1 (WEDGED_ONCE === '')
+await a.ensureReady();
 const wedgedRes = await a.startPrompt('wedged-lock', { timeoutMs: 600 }).done.then((r) => r, (e) => e);
 check('a permanently wedged session lock restarts the CLI process and reattaches session S1 cleanly', !(wedgedRes instanceof Error) && /healed by restarting process on S1/.test(wedgedRes.text) && wedgedRes.sessionId === 'S1', wedgedRes.text ?? wedgedRes.message);
 

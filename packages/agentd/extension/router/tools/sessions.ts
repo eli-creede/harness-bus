@@ -1,5 +1,3 @@
-/** Tools for an executor's sessions, models and status. */
-
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { daemon, agentNames } from "../daemon.ts";
@@ -121,7 +119,6 @@ export const statusTool = defineTool({
 	},
 });
 
-/** The session of `agent` that `ref` names: a session id, or the label it was given. A label must match exactly one. */
 async function findSession(c: any, agent: string, ref: string) {
 	const { sessions } = await c.call("sessions", { agent });
 	const want = ref.trim().toLowerCase();

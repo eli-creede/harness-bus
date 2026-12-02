@@ -1,8 +1,3 @@
-/**
- * Core's REST API (`/api/v1`), called with one key. Errors carry Core's own `code` (see speclock_core/errors.py), so a
- * caller can tell "already exists" from "not allowed" without reading the message.
- */
-
 export class CoreError extends Error {
   constructor(message, { code = null, status = 0 } = {}) {
     super(message);
@@ -14,7 +9,6 @@ export class CoreError extends Error {
 
 const textOf = (detail) => (typeof detail === 'string' ? detail : JSON.stringify(detail));
 
-/** `await call(base, 'GET', '/projects', { key })` → the parsed body. */
 export async function call(base, method, path, { key = null, body, timeoutMs = 15_000 } = {}) {
   let res;
   try {
@@ -32,7 +26,6 @@ export async function call(base, method, path, { key = null, body, timeoutMs = 1
   try {
     data = raw ? JSON.parse(raw) : null;
   } catch {
-    /* not JSON: the text goes into the error below */
   }
   if (!res.ok) throw new CoreError(textOf(data?.detail ?? raw) || `HTTP ${res.status}`, { code: data?.code ?? null, status: res.status });
   return data;

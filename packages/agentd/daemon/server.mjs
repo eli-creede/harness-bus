@@ -1,33 +1,10 @@
-/**
- * The daemon's socket: newline-delimited JSON over a named pipe (or a local TCP port). It reads a request, runs the
- * operation of that name and writes the answer; it knows no operation itself. It also publishes where it listens (the
- * endpoint file), which is how every client finds the same daemon.
- *
- *   client -> daemon  {"id":"1","op":"run","args":{...}}
- *   daemon -> client  {"id":"1","ok":true,"result":{...}}     or   {"id":"1","ok":false,"error":"..."}
- */
-
 import net from 'node:net';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { atomicWriteJson } from '../core/base/index.mjs';
 import { addClient, dropClient } from './events.mjs';
 
-/** The longest request line accepted (a request is one JSON line). */
 const MAX_LINE = 32 * 1024 * 1024;
 
-/**
- * @param {{
- *   ops: Record<string, (args: object, sock: import('node:net').Socket) => any>,
- *   scopeArgs: (op: string, args: object) => object,
- *   pipe: string, port: number | null, endpointFile: string,
- *   info: object,                       // goes into the endpoint file next to where it listens
- *   onListening: (endpoint: string) => void,
- *   log: (...a: any[]) => void,
- * }} o
- * @returns {{ stats: { connections: number, lastActivity: number } }}
- */
 export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, onListening, log }) {
-  /** How many clients are connected, and when a request last came: the daemon exits when idle. */
   const stats = { connections: 0, lastActivity: Date.now() };
 
   const server = net.createServer((sock) => {
@@ -69,8 +46,6 @@ export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, on
       }
     });
 
-    // 'error' is followed by 'close': counted once, or a connection that failed would be subtracted twice and the daemon
-    // would think nobody is connected while a client still is
     let gone = false;
     const cleanup = () => {
       if (gone) return;
@@ -93,14 +68,8 @@ export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, on
 
   const endpoint = port ? `127.0.0.1:${port}` : pipe;
   server.listen(port ?? pipe, () => {
-    // Publish the real endpoint so every client finds the same daemon regardless of
-    // which shell (PowerShell, WSL, cmd) started it or what env it inherited.
     try {
-      mkdirSync(dirname(endpointFile), { recursive: true });
-      writeFileSync(
-        endpointFile,
-        JSON.stringify({ ...info, transport: port ? 'tcp' : 'pipe', path: port ? undefined : pipe, port: port ?? undefined, pid: process.pid, endpoint }, null, 2),
-      );
+      atomicWriteJson(endpointFile, { ...info, transport: port ? 'tcp' : 'pipe', path: port ? undefined : pipe, port: port ?? undefined, pid: process.pid, endpoint });
     } catch (err) {
       log('could not publish endpoint file:', err.message);
     }

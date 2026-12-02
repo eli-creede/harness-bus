@@ -1,21 +1,3 @@
-/**
- * An executor started with a provider kept on this device really talks through it. (Calls a real endpoint and model.)
- *
- *   1. provider.save keeps a provider; provider.list never returns the key
- *   2. the dispatcher may not use any provider operation
- *   3. an executor created with `provider` answers, and its row says which provider it uses
- *   4. a CLI that keeps providers in its own configuration (mcode) is refused as an executor's provider
- *   5. a provider an executor uses cannot be removed; after the executor is gone it can
- *   6. a wrong key makes the same executor fail (so the answer in 3 did come through the provider)
- *
- * It needs a provider to try, from the environment (the test is skipped without them):
- *   PROVIDER_TEST_KEY, PROVIDER_TEST_MODEL, and PROVIDER_TEST_OPENAI and/or PROVIDER_TEST_ANTHROPIC (the endpoints)
- *
- * Usage: node test/live/provider-live-test.mjs [type]       (default: claude, which needs the Anthropic endpoint;
- *        dsh, opencode, codex and pi need the OpenAI one)
- * Run it against a private daemon: node scripts/run-isolated.mjs  (the provider is stored in the daemon's data folder)
- */
-
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,9 +45,8 @@ try {
   const inUse = await fails(call('provider.remove', { id }));
   check('a provider in use cannot be removed', /still used by/.test(inUse ?? ''), inUse?.slice(0, 80));
 
-  // the same executor with a wrong key: it must fail, which shows the answer above came through the provider
   await call('provider.save', { ...spec, apiKey: 'wrong-key-0123456789' });
-  await call('project.updateInstance', { project, id: 'w', provider: { id, model: MODEL } }); // restarts it
+  await call('project.updateInstance', { project, id: 'w', provider: { id, model: MODEL } });
   const bad = await call('run', { agent: added.key, prompt: 'Reply with exactly the word PONG and nothing else.', timeoutMs: 90_000 }).then((x) => ({ text: x.text, error: x.metrics?.error ?? null }), (e) => ({ text: '', error: e.message }));
   check('with a wrong key the same executor does not answer', !/PONG/i.test(bad.text ?? ''), bad.error ? String(bad.error).slice(0, 100) : `text: ${String(bad.text).slice(0, 60)}`);
 
@@ -78,7 +59,6 @@ try {
   try {
     rmSync(root, { recursive: true, force: true });
   } catch {
-    /* left in the temp folder */
   }
   s.close();
 }

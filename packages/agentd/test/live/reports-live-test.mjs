@@ -1,14 +1,3 @@
-/**
- * A task the dispatcher sends without waiting, through a real daemon and a real executor (dsh). No model answer is needed:
- * what is checked is that the answer is handed to the dispatcher as a message of its own.
- *
- * Checks:
- *   1. `run` with `report` returns at once, before the executor has answered (it is only the hand-over)
- *   2. the executor's answer reaches the project's dispatcher as a user message starting with 【执行者回报】, with the
- *      reply and the task tag in it, and starts a turn of the dispatcher (agent_start)
- *   3. a task sent from a person (no `caller: 'dispatcher'`) owes no report: the dispatcher hears nothing of it
- */
-
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
 console.log('\n=== reports (live) ===\n');

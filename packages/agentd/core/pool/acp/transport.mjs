@@ -1,18 +1,8 @@
-/**
- * The wire to one ACP agent process: start it, read its lines, answer what it asks of us, send requests and wait for
- * their answers with a deadline. It knows nothing about sessions, runs or models: what the agent announces
- * (`session/update`) goes to `onNotification`, how the process ended goes to `onClose`.
- */
-
 import { spawn } from 'node:child_process';
 import { CANCEL_GRACE_MS, STUCK_TOOL_MS, log } from '../config.mjs';
 import { killTree } from '../../base/index.mjs';
 
 export class AcpTransport {
-  /**
-   * `onNotification(msg)`: a message from the agent that is neither an answer nor a request (session/update).
-   * `onClose({ code, replaced })`: the process ended on its own, or was replaced by a newer one (`replaced`).
-   */
   constructor({ name, onNotification, onClose, onPermission = null }) {
     this.name = name;
     this.onNotification = onNotification;
@@ -22,7 +12,6 @@ export class AcpTransport {
     this.buf = '';
     this.pending = new Map();
     this.nextId = 1;
-    /** Children we stopped on purpose, so their `close` is not reported as a crash. */
     this.killed = new WeakSet();
     this.stderrTail = [];
     this.lastError = null;
@@ -36,7 +25,7 @@ export class AcpTransport {
 
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      if (this.child !== child) return; // output of a process we already dropped
+      if (this.child !== child) return;
       this.buf += chunk;
       let i;
       while ((i = this.buf.indexOf('\n')) !== -1) {
@@ -67,8 +56,7 @@ export class AcpTransport {
 
     child.on('close', (code) => {
       log(`[${this.name}] child closed (code=${code})`);
-      if (this.killed.has(child)) return; // already cleaned up by `abandon`
-      // A replacement process may already be running (stopped, then used again at once).
+      if (this.killed.has(child)) return;
       if (this.child && this.child !== child) return this.onClose({ code, replaced: true });
       this.child = null;
       for (const { reject } of this.pending.values()) reject(new Error(`${this.name} ACP exited`));
@@ -108,7 +96,6 @@ export class AcpTransport {
           this.write({
             jsonrpc: '2.0',
             id: msg.id,
-            // The ACP shape; some adapters (claude, dsh) treat anything else as a refusal.
             result: { outcome: picked ? { outcome: 'selected', optionId: picked.optionId } : { outcome: 'cancelled' } },
           });
           try {
@@ -119,7 +106,6 @@ export class AcpTransport {
               outcome: picked ? 'selected' : 'cancelled',
             });
           } catch {
-            /* listener errors must not break wire handling */
           }
         } else {
           this.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unsupported: ${msg.method}` } });
@@ -135,7 +121,6 @@ export class AcpTransport {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
       if (msg.error) {
-        // The CLI itself answered with an error: that is its message, and it is passed on as it came.
         const err = new Error(msg.error.message ?? JSON.stringify(msg.error));
         err.source = 'cli';
         err.code = msg.error.code;
@@ -144,14 +129,6 @@ export class AcpTransport {
     }
   }
 
-  /**
-   * Send a request and wait for its answer.
-   *
-   * With `idleMs` there is no fixed deadline: it fails when the agent has said nothing for `idleMs` (waiting on a running
-   * tool is not silence; `quiet` tells), and `timeoutMs` is the hard ceiling for the whole request. Without it,
-   * `timeoutMs` is the deadline. A prompt that expires is told to cancel first; if the agent still does not answer
-   * within the grace period, `forceStop(reason)` is asked to end its process (it returns whether it did).
-   */
   request(method, params, { timeoutMs = 300_000, idleMs = null, quiet = null, forceStop = () => false } = {}) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -163,8 +140,6 @@ export class AcpTransport {
       let watch = null;
       let expired = null;
       const fail = (message) => {
-        // The agent is told to stop first. Dropping the wait alone would leave it working,
-        // and the next prompt to the same session would then be refused as "already in flight".
         expired = new Error(message);
         expired.kind = 'timeout';
         clear();
@@ -174,8 +149,6 @@ export class AcpTransport {
         timer = setTimeout(
           () => {
             this.pending.delete(id);
-            // Still no answer after the grace period: the agent is stuck and would refuse every later prompt as
-            // "already in flight". Stop the process; the next task starts a fresh one in the same session.
             if (method === 'session/prompt' && forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`)) {
               expired.forced = true;
               expired.message += `; it did not answer the cancel, so its process was stopped (a new one starts with the next task). Check what it was working on before sending the task again`;
@@ -222,10 +195,6 @@ export class AcpTransport {
     });
   }
 
-  /**
-   * Drop the process for good: it is not reported as a crash, every request still waiting fails with `makeError()`, and
-   * the process tree is killed. False when there was no process.
-   */
   abandon(makeError) {
     const child = this.child;
     if (!child) return false;
@@ -237,7 +206,6 @@ export class AcpTransport {
     return true;
   }
 
-  /** End the process politely (stdin closed), kill its tree, and wait briefly for OS handles to release. */
   async stop() {
     const child = this.child;
     if (!child) return;
@@ -254,7 +222,6 @@ export class AcpTransport {
       child.stdin.end();
       killTree(child);
     } catch {
-      /* ignore */
     }
     let giveUp;
     await Promise.race([

@@ -1,10 +1,3 @@
-/**
- * Thin convenience wrapper over the daemon client, used by the test scripts.
- *
- * It is also the reference for "how a front end consumes agentd": the pi
- * extension does the same thing with rendering attached.
- */
-
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,11 +8,6 @@ export class Scheduler {
     this.c = client;
   }
 
-  /**
-   * A throwaway project with one executor, for the tests: executors only exist inside a project, so a test that needs
-   * one makes this first. `key` is what the operations take as `agent`. `dispose()` removes the project again
-   * (pass the scheduler to use when this one has been closed since).
-   */
   async tempProject({ type = 'dsh', id = 'e', role = 'test executor' } = {}) {
     const project = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
     const root = mkdtempSync(join(tmpdir(), `agentd-${project}-`));
@@ -36,7 +24,6 @@ export class Scheduler {
         try {
           rmSync(root, { recursive: true, force: true });
         } catch {
-          /* left in the temp folder */
         }
       },
     };
@@ -102,13 +89,7 @@ export class Scheduler {
     return this.c.call('cancel', { agent });
   }
 
-  /**
-   * Start a run and stream progress to `onProgress`.
-   * Resolves with the finished run payload `{ text, metrics, sessionId, ... }`.
-   */
   async run(agent, prompt, { onProgress, timeoutMs = 300_000 } = {}) {
-    // `subscribe: true` makes the daemon register this socket before the run can
-    // finish, and waitFor() also looks at already-delivered events.
     const started = await this.c.call('run', {
       agent,
       prompt,
@@ -132,7 +113,6 @@ export class Scheduler {
   }
 }
 
-/** What the running daemon is working on right now (executors and dispatchers); empty when none runs. */
 async function busyWork() {
   try {
     const c = await connect({ spawnOnDemand: false });
@@ -148,13 +128,6 @@ async function busyWork() {
   }
 }
 
-/**
- * Stop every running agentd. The next `Scheduler.open()` starts a fresh one.
- *
- * The daemon is shared with whoever uses the dashboard, so killing it while a task runs destroys that person's work.
- * Unless `force` is set (a test that kills it on purpose, or AGENTD_FORCE_STOP=1), this waits for it to go idle and
- * gives up with an error instead of killing it.
- */
 export async function stopDaemon({ force = process.env.AGENTD_FORCE_STOP === '1' } = {}) {
   if (!force) {
     const until = Date.now() + (Number(process.env.AGENTD_STOP_WAIT_MS) || 180_000);
@@ -166,15 +139,12 @@ export async function stopDaemon({ force = process.env.AGENTD_FORCE_STOP === '1'
     }
     if (busy.length) throw new Error(`not stopping agentd: it is still working on ${busy.join(', ')}. Stop it yourself, or set AGENTD_FORCE_STOP=1.`);
   }
-  // Only the daemon this client talks to (the one in the endpoint file of this data directory): a private test daemon
-  // must not take the person's own daemon down with it.
   const { execFileSync } = await import('node:child_process');
   const { readFileSync } = await import('node:fs');
   let pid = null;
   try {
     pid = Number(JSON.parse(readFileSync(ENDPOINT_FILE, 'utf8')).pid) || null;
   } catch {
-    /* no endpoint file */
   }
   const where = pid ? `$_.ProcessId -eq ${pid}` : process.env.AGENTD_DATA_DIR ? null : '$true';
   if (where) {
@@ -189,13 +159,11 @@ export async function stopDaemon({ force = process.env.AGENTD_FORCE_STOP === '1'
         { stdio: 'ignore', timeout: 20_000 },
       );
     } catch {
-      /* nothing running */
     }
   }
   await new Promise((r) => setTimeout(r, 800));
 }
 
-/** Shared assertion helpers so failures are readable. */
 export function check(label, ok, detail = '') {
   console.log(`  ${ok ? '✓' : '✗'} ${label}${detail ? `  (${detail})` : ''}`);
   if (!ok) process.exitCode = 1;

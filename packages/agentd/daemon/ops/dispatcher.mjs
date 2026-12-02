@@ -1,17 +1,10 @@
-/**
- * Operations on the dispatchers (the pi of each project: its conversation, sessions and models), on the LLMs pi can
- * use, and on handoffs (the dispatcher may only propose one; a person generates, reviews and applies it).
- */
-
 import { addPiProvider, agentDir, listPiProviders, removePiProvider } from '../../core/pi/index.mjs';
 import { testLlm } from '../../core/dispatcher/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
 import { DISPATCHER_ID, anyDispatcherBusy, getDispatcher, handoffs, resetSessionHealth, restartRunningDispatchers } from '../dispatchers.mjs';
 
-/** @param {{ protocol: number, startedAt: string, idleInstanceMs: number }} ctx */
 export function dispatcherOps(ctx) {
   return {
-    /** The dispatcher may only propose; a person generates, reviews and applies. */
     'handoff.propose': (a) => handoffs.propose(a),
 
     'handoff.list': (a) => handoffs.list(a),
@@ -60,18 +53,12 @@ export function dispatcherOps(ctx) {
 
     'dispatcher.customModels': () => ({ agentDir: agentDir(), ...listPiProviders() }),
 
-    /**
-     * Add an LLM: write it to models.json, then restart every dispatcher that is
-     * running so pi reads the new file. Refused while any of them is working.
-     */
-
     'dispatcher.addModel': async (spec) => {
       if (anyDispatcherBusy()) throw new Error('a dispatcher is working on a prompt; abort it first');
       const written = addPiProvider(spec);
       return { ...written, dispatchers: await restartRunningDispatchers() };
     },
 
-    /** One request to the model's own address with its key and first model: is the address right, is the key accepted. */
     'dispatcher.testModel': ({ provider }) => testLlm(provider),
 
     'dispatcher.removeModel': async ({ provider, modelIds }) => {

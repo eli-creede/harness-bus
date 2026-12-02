@@ -1,22 +1,9 @@
-/**
- * Model and reasoning-effort probe caching in core/projects/manager.mjs, with a fake ACP subprocess (no real CLI).
- *
- * Checks:
- *   1. an empty model list from a transient probe hiccup is NOT cached: the next probeModels(type) asks again and
- *      recovers the full list without needing refresh=true
- *   2. once a non-empty model list is obtained, it IS cached; refresh=true re-probes and updates the cache
- *   3. a transient empty refresh does not overwrite an already-valid cached model list
- *   4. an empty/null reasoning-effort probe result is NOT cached permanently; once valid levels arrive they ARE cached,
- *      and refresh=true re-probes
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { AGENTS } = await import('../../core/pool/index.mjs');
-const { probeModels, probeEffort } = await import('../../core/projects/index.mjs');
+const { AGENTS, probeModels, probeEffort } = await import('../../core/pool/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== probe cache ===\n');
@@ -67,7 +54,6 @@ const origLaunch = AGENTS.agy.launch;
 AGENTS.agy.launch = () => ({ cmd: process.execPath, args: [fakeScript], env: {}, missing: [] });
 
 try {
-  // 1. Empty model list on first probe must NOT poison modelCache
   setFakeState({
     configOptions: [{ id: 'model', currentValue: 'gemini-4-neon', options: [] }],
   });
@@ -75,7 +61,6 @@ try {
   check('first probe returns the empty model list as-is', empty1.models.length === 0 && empty1.current === 'gemini-4-neon');
   check('first probe spawned once', spawnCount() === 1, `${spawnCount()}`);
 
-  // 2. Next normal call (refresh=false) re-probes automatically and caches non-empty models + effort
   setFakeState({
     configOptions: [
       {
@@ -106,7 +91,6 @@ try {
   const cached = await probeModels('agy');
   check('subsequent call hits cache without spawning', cached.models.length === 3 && spawnCount() === 2, `${spawnCount()}`);
 
-  // 3. Explicit refresh=true re-probes and updates cache; a transient empty refresh does not overwrite good cache
   setFakeState({
     configOptions: [
       {
@@ -130,7 +114,6 @@ try {
   const stillGood = await probeModels('agy');
   check('cache still holds the last valid non-empty model list', stillGood.models.length === 4 && spawnCount() === 4);
 
-  // 4. probeEffort: null / empty options are NOT cached permanently; valid effort options ARE cached
   setFakeState({
     configOptions: [{ id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }] }],
     afterSetConfig: [{ id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }] }],

@@ -1,16 +1,3 @@
-/**
- * The shared pi RPC client, against a fake pi process (no model, no real pi).
- *
- * Checks:
- *   1. a command gets pi's `data`; a failed answer rejects with the pi's message and the label
- *   2. a command that is not answered times out; a command with no process fails at once
- *   3. a turn sets `streaming` from agent_start to agent_settled, and waiters resolve at the settle
- *   4. listeners see every record that is not a command's answer, a broken listener does not stop the others
- *   5. the context figure is read from pi's statistics
- *   6. pi exiting fails what was pending and what waited for a settle, and calls onClose
- *   7. the named commands send the right command names
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,7 +45,6 @@ const closed = [];
 const pi = new PiRpc({ label: 'fakepi', log: () => {} });
 pi.onClose = (code) => closed.push(code);
 
-// 2: no process yet
 await pi.command('get_state').then(
   () => check('a command with no process fails at once', false),
   (e) => check('a command with no process fails at once', /not running/.test(e.message), e.message),
@@ -68,7 +54,6 @@ pi.start({ cmd: process.execPath, args: [script], cwd: dir, env: process.env });
 check('it reports running once started', pi.running === true);
 check('starting twice is refused', (() => { try { pi.start({ cmd: process.execPath, args: [script], cwd: dir, env: process.env }); return false; } catch { return true; } })());
 
-// 1
 const st = await pi.state();
 check('a command resolves with pi\'s data', st?.sessionFile === '/x/s.jsonl', JSON.stringify(st));
 await pi.command('bad').then(
@@ -76,7 +61,6 @@ await pi.command('bad').then(
   (e) => check('a failed answer rejects with pi\'s message and the label', e.message === 'fakepi bad failed: no such thing', e.message),
 );
 
-// 2
 const t0 = Date.now();
 await pi.command('silent', {}, 300).then(
   () => check('an unanswered command times out', false),
@@ -84,7 +68,6 @@ await pi.command('silent', {}, 300).then(
 );
 check('and leaves nothing pending', pi.pending.size === 0);
 
-// 3, 4
 const seen = [];
 const off = pi.addListener((rec) => seen.push(rec.type));
 pi.addListener(() => {
@@ -103,12 +86,10 @@ check('listeners saw the events, not the command answers', seen.join() === 'agen
 check('a broken listener did not stop the next one', after === 'hi');
 off();
 
-// 5
 const ctx = await pi.context();
 check('the context figure comes from pi statistics', ctx?.used === 1234 && ctx.size === 10000 && ctx.percent === 12.3, JSON.stringify(ctx));
 check('no statistics, no figure', PiRpc.contextOf({}) === null && PiRpc.contextOf(null) === null);
 
-// 7
 await pi.compact();
 await pi.abort();
 await pi.newSession();
@@ -121,8 +102,6 @@ await pi.messages();
 const sent = (await import('node:fs')).readFileSync(join(dir, 'seen.txt'), 'utf8').split('\n').filter(Boolean);
 check('the named commands send the right names', ['compact', 'abort', 'new_session', 'switch_session', 'set_model', 'set_thinking_level', 'get_available_models', 'get_available_thinking_levels', 'get_messages'].every((n) => sent.includes(n)), sent.slice(-9).join());
 
-// 6
-// waitSettled(0) has no deadline of its own: it stays pending, and still fails when pi exits
 let open = 'pending';
 const noDeadline = pi.waitSettled(0).then(() => (open = 'settled'), (e) => (open = e.message));
 await new Promise((r) => setTimeout(r, 150));

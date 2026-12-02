@@ -1,17 +1,9 @@
-/**
- * Which session an executor's process is on, and which model and options it has: starting one, going back to one,
- * switching, naming, hiding, listing; picking the model and remembering what a session was given (a CLI may forget it
- * when its process restarts). It owns that state. It reaches the process only through the functions it is given, and
- * what it needs to know about the executor through `agent` (its name, type, directory, whether it works).
- */
-
 import { CONFIG, flattenOptions, log, normPath } from '../config.mjs';
 import { acpMcpServers } from '../mcp.mjs';
 import { effortOf, isEffortOption } from '../effort.mjs';
 import { defaultModelFor } from '../registry.mjs';
 import { entry, noteSession, saveStore, saved, savedAll } from '../store.mjs';
 
-/** Backoff delays (ms) before retrying a failed or unconfirmed `model` switch (handles transient CLI model-catalog startup lag). */
 const DEFAULT_MODEL_RETRY_DELAYS_MS = [500, 1500, 3000];
 
 function resolveModelRetryDelays(override) {
@@ -28,16 +20,6 @@ function resolveModelRetryDelays(override) {
 }
 
 export class Sessions {
-  /**
-   * @param {{
-   *   agent: { name: string, type: string, custom: boolean, spec: any, child: any, busy: boolean, onSession?: (id: string) => void },
-   *   request: (method: string, params: object, opts?: object) => Promise<any>,   // to the CLI
-   *   init: () => Promise<any>,                                                    // the process is up
-   *   enqueue: <T>(fn: () => Promise<T>) => Promise<T>,                            // in line with the prompts
-   *   rulesMeta: () => object,                                                     // `_meta` for session requests
-   *   modelRetryDelaysMs?: number[],                                               // optional retry backoff overrides (for tests)
-   * }} deps
-   */
   constructor({ agent, request, init, enqueue, rulesMeta, modelRetryDelaysMs }) {
     this.agent = agent;
     this.request = request;
@@ -47,37 +29,23 @@ export class Sessions {
     this.modelRetryDelaysMs = resolveModelRetryDelays(modelRetryDelaysMs);
     this.mcpServers = () => acpMcpServers(agent.spec);
     const spec = agent.spec;
-    /** The session it is on, or null before the first use and after the process went away. */
     this.sessionId = null;
-    /** Where it works. Before the first start this is the directory it will start in, not the global base. */
     this.cwd = spec.defaultCwd;
-    /** Session to come back to: the one chosen at creation, then whichever was last active. */
     this.preferSession = spec.sessionId ?? null;
-    /** Model this instance should use (config value); applied to sessions that have no choice of their own. */
     this.preferModel = spec.model ?? CONFIG?.defaultModels?.[spec.type ?? agent.name] ?? null;
-    /** The reasoning level this instance should use (the CLI's own value, e.g. "high"); null: the CLI's default. */
     this.preferEffort = spec.effort ?? null;
-    /** The model was changed in the settings while it worked: applied before the next prompt. */
     this.modelDirty = false;
     this.models = null;
-    /**
-     * Sessions known to be live in this process. `dsh` keeps every session it created active, so `session/resume` on
-     * one of them fails with "session is already active". Tracking them lets us switch by simply pointing `sessionId`
-     * at the right one.
-     */
     this.live = new Set();
     this.sessionConfig = new Map();
-    /** Latest `configOptions` for the active session (model, effort, permissions). */
     this.configOptions = [];
   }
 
-  /** The process is gone: nothing is live in it any more. The remembered session stays, to come back to. */
   forgetProcess() {
     this.sessionId = null;
     this.live.clear();
   }
 
-  /** Record the config options returned by session/new, resume or set_config_option. */
   captureConfig(result) {
     const opts = result?.configOptions;
     if (Array.isArray(opts)) {
@@ -86,7 +54,6 @@ export class Sessions {
     }
   }
 
-  /** Current model id, if the agent exposes one. */
   currentModel() {
     return this.configOptions?.find((o) => o.id === 'model')?.currentValue ?? null;
   }
@@ -102,10 +69,6 @@ export class Sessions {
     return err;
   }
 
-  /**
-   * Re-issue `session/resume` on the current session so adapters that snapshot their model catalog per resume
-   * (such as codex-acp when an online model-list fetch timed out) re-fetch available models before retrying a switch.
-   */
   async _refreshSession() {
     if (!this.sessionId) return;
     try {
@@ -122,16 +85,11 @@ export class Sessions {
     }
   }
 
-  /**
-   * Switch the active session to `want` with bounded backoff retries, verifying the CLI actually activated `want`.
-   * On retries, refreshes the session first so stale model catalogs can reload. Never swallows failures: if the CLI
-   * keeps rejecting or remains on another model, throws `MODEL_SWITCH_FAILED`.
-   */
   async _setModelWithRetry(want, { reason = 'apply', force = false, refreshOnRetry = true } = {}) {
     if (!want || !this.sessionId) return false;
     const opt = this.configOptions?.find((o) => o.id === 'model');
     if (!force) {
-      if (!opt) return false; // CLI does not expose an ACP model option
+      if (!opt) return false;
       if (opt.currentValue === want) return false;
     }
 
@@ -205,7 +163,6 @@ export class Sessions {
     return applied;
   }
 
-  /** Remember which session is active, so a recycled process comes back to it. */
   noteActive() {
     if (!this.sessionId || this.preferSession === this.sessionId) return;
     this.preferSession = this.sessionId;
@@ -216,7 +173,6 @@ export class Sessions {
     }
   }
 
-  /** Enforce the session's remembered model, or apply the instance's preferred model if the session has none yet. */
   async applyPreferredModel() {
     if (!this.sessionId) return;
     const storedModel = saved(this.agent.name, this.sessionId)?.config?.model ?? null;
@@ -234,12 +190,11 @@ export class Sessions {
     log(`[${this.agent.name}] applied ${storedModel ? 'session' : 'instance'} model ${want}`);
   }
 
-  /** Give a session the instance's reasoning level, unless it has a choice of its own or the CLI has no such level. */
   async applyPreferredEffort() {
     const want = this.preferEffort;
     const opt = this.configOptions?.find(isEffortOption);
     if (!want || !opt || opt.currentValue === want || !this.sessionId) return;
-    if (!effortOf(this.configOptions)?.options.some((o) => o.value === want)) return; // a level this CLI does not have
+    if (!effortOf(this.configOptions)?.options.some((o) => o.value === want)) return;
     if (saved(this.agent.name, this.sessionId)?.config?.[opt.id]) return;
     try {
       const r = await this.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: want });
@@ -254,7 +209,6 @@ export class Sessions {
     }
   }
 
-  /** The instance's level was changed: it replaces the session's own choice and applies to the session it is in. */
   async chooseEffort(value) {
     this.preferEffort = value || null;
     const opt = this.configOptions?.find(isEffortOption);
@@ -281,7 +235,6 @@ export class Sessions {
     else await this.applyPreferredModel();
   }
 
-  /** Init + ensure an active session for `cwd`. */
   async ensureReady(cwd, { skipModel = false } = {}) {
     await this.init();
     const wantCwd = cwd || this.agent.spec.defaultCwd || this.cwd;
@@ -290,7 +243,6 @@ export class Sessions {
       return this.sessionId;
     }
 
-    // First use after a (re)start: go back to the chosen / last active session.
     if (!this.sessionId && this.preferSession) {
       try {
         await this.attach(this.preferSession, wantCwd, { skipModel });
@@ -305,7 +257,7 @@ export class Sessions {
     const t0 = Date.now();
     const servers = this.mcpServers();
     const sess = await this.request('session/new', { cwd: wantCwd, mcpServers: servers, ...this.rulesMeta() });
-    if (servers.length && this.agent.child) await new Promise((r) => setTimeout(r, 300)); // let newly spawned stdio MCP servers finish tools/list
+    if (servers.length && this.agent.child) await new Promise((r) => setTimeout(r, 300));
     this.sessionId = sess?.sessionId;
     this.cwd = wantCwd;
     if (this.sessionId) this.live.add(this.sessionId);
@@ -339,7 +291,6 @@ export class Sessions {
 
     let resumed = true;
     try {
-      // A CLI starts a session's MCP servers only if this very request names them, resume included.
       const res = await this.request('session/resume', { sessionId, cwd: wantCwd, mcpServers: this.mcpServers(), ...this.rulesMeta() });
       this.sessionId = res?.sessionId ?? sessionId;
       this.cwd = wantCwd;
@@ -348,7 +299,6 @@ export class Sessions {
       this.captureConfig(res);
       noteSession(this.agent.name, this.sessionId, { cwd: wantCwd, updatedAt: new Date().toISOString() });
     } catch (err) {
-      // Some agents report an already-active session instead of resuming it.
       if (!/already active/i.test(err.message)) throw err;
       resumed = false;
       this.sessionId = sessionId;
@@ -360,7 +310,6 @@ export class Sessions {
     return { sessionId: this.sessionId, cwd: wantCwd, resumed, live: true, reApplied };
   }
 
-  /** Set a config option (model, effort, permission) for a session and remember it. */
   async setConfigOption(configId, value, sessionId) {
     return this.enqueue(async () => {
       await this.init();
@@ -388,10 +337,7 @@ export class Sessions {
     });
   }
 
-  /** Describe the config options and their current values for a session. */
   async describeModels(sessionId) {
-    // While the agent works, its run holds the queue, so asking through it would wait for the whole run (and hold the
-    // dispatcher that called this): answer from what the session reported last.
     if (this.agent.busy && this.sessionId && this.configOptions && (!sessionId || sessionId === this.sessionId)) {
       return { sessionId: this.sessionId, configOptions: this.configOptions.map((opt) => ({ ...opt, options: flattenOptions(opt.options) })) };
     }
@@ -399,8 +345,6 @@ export class Sessions {
       await this.init();
       if (sessionId && sessionId !== this.sessionId) await this.attach(sessionId);
       else await this.ensureReady();
-      // Agents may nest options in provider groups (dsh). Normalise so every
-      // front end sees one flat list per config option.
       return {
         sessionId: this.sessionId,
         configOptions: this.configOptions.map((opt) => ({
@@ -411,14 +355,12 @@ export class Sessions {
     }, sessionId ? { session: { kind: 'other' } } : undefined);
   }
 
-  /** Reattach to an existing session. Requires cwd for both agents. */
   async useSession(sessionId, cwd) {
     return this.enqueue(
       async () => {
         await this.init();
         return this.attach(sessionId, cwd);
       },
-      // marked for the line: a task that follows runs in this conversation, and a copy of the switch can be made (see PromptQueue.promote)
       { session: { kind: 'use', id: sessionId } },
     );
   }
@@ -431,22 +373,16 @@ export class Sessions {
         this.preferSession = null; // an explicit "new" must not fall back to the remembered session
         return this.ensureReady(cwd);
       },
-      { session: { kind: 'other' } }, // a new conversation cannot be made twice
+      { session: { kind: 'other' } },
     );
   }
 
-  /**
-   * The conversations of this executor, from what agentd recorded: it knows every conversation it started and its labels, and
-   * reading it neither starts the process nor asks the CLI, so a CLI's other conversations (those agentd never saw) stay out of
-   * the list. `remote: true` also asks the CLI (`session/list`, which starts it): only for finding conversations to take over.
-   */
   async list({ remote: askCli = false } = {}) {
     let remote = [];
     let remoteError = null;
     if (askCli) {
       await this.init();
       try {
-        // While it works the CLI may answer late (or not at all until the run ends): ask briefly, and fall back to what is known.
         const res = await this.request('session/list', {}, { timeoutMs: this.agent.busy ? 5_000 : 60_000 });
         remote = res?.sessions ?? (Array.isArray(res) ? res : []);
       } catch (err) {
@@ -460,7 +396,6 @@ export class Sessions {
     const hidden = (id) => Boolean(local[id]?.hidden);
     for (const s of remote) {
       if (hidden(s.sessionId)) continue;
-      // A CLI lists every session it has. An instance only owns the ones in its own directory, so two instances of one CLI do not mix.
       if (s.cwd && normPath(s.cwd) !== normPath(this.agent.spec.defaultCwd)) continue;
       byId.set(s.sessionId, {
         sessionId: s.sessionId,
@@ -482,7 +417,6 @@ export class Sessions {
         source: 'local',
       });
     }
-    // Sessions created in this process may be too new for the agent's list.
     for (const id of this.live) {
       if (byId.has(id) || hidden(id)) continue;
       byId.set(id, {
@@ -494,7 +428,6 @@ export class Sessions {
         source: 'live',
       });
     }
-    // The active session may be too new to appear in the agent's list.
     if (this.sessionId && !byId.has(this.sessionId)) {
       byId.set(this.sessionId, {
         sessionId: this.sessionId,

@@ -1,18 +1,3 @@
-/**
- * Executor templates (markdown files with a header) and the executors made from them.
- *
- * Part 1, in this process (a temporary templates folder):
- *   1. a template is saved as a markdown file and read back; bad ids and directories are refused
- *   2. the executor rules are the common ones plus the template's prompt, without HTML comments
- *   3. an agent whose rules come from a function gets the new text after an edit, written to its rules file
- * Part 2, against the daemon (a temporary project; the test template is removed afterwards):
- *   4. an executor made from a template takes its role, directory and prompt; what the request says wins
- *   5. the executor remembers the template; the list says who uses it; the dispatcher may not edit templates
- *   6. an unknown template is refused, and a template can be removed
- *
- * Usage: node test/live/templates-test.mjs
- */
-
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +5,6 @@ import { join } from 'node:path';
 const tmp = mkdtempSync(join(tmpdir(), 'agentd-tpl-'));
 process.env.AGENTD_TEMPLATES_DIR = join(tmp, 'templates');
 const T = await import('../../core/prompts/templates.mjs');
-// The folder is read once, when the module loads. A daemon this test starts must not inherit it, or it would keep using the temporary folder.
 delete process.env.AGENTD_TEMPLATES_DIR;
 const { executorRules } = await import('../../core/prompts/rules.mjs');
 const { buildInstance } = await import('../../core/pool/index.mjs');
@@ -37,7 +21,6 @@ const fails = (fn, re, name) => {
   }
 };
 
-// 1
 check('no templates to begin with', T.listTemplates().length === 0);
 const saved = T.saveTemplate({ id: 'spec-x', name: 'spec-x', role: 'writes specs\nand contracts', dir: '', type: 'pi', model: '', prompt: '## Rules\n\n1. be exact\n\n<!-- a note for editors -->\n2. keep: colons: fine' });
 check('it is saved and read back', saved.id === 'spec-x' && saved.role === 'writes specs and contracts' && saved.type === 'pi' && saved.dir === '.', JSON.stringify(saved).slice(0, 120));
@@ -51,13 +34,11 @@ fails(() => T.saveTemplate({ id: 'ok', dir: 'C:/abs', prompt: 'x' }), /inside th
 check('a file without a header is all prompt', (() => { T.saveTemplate({ id: 'plain', prompt: 'just text' }); return T.getTemplate('plain').prompt === 'just text' && T.getTemplate('plain').name === 'plain'; })());
 check('unknown or malformed ids give nothing', T.getTemplate('nope') === null && T.getTemplate('../../x') === null);
 
-// 2
 const rules = T.executorRulesFor('spec-x');
 check('the rules are the common ones, then the template prompt', rules.startsWith(executorRules()) && rules.includes('1. be exact') && rules.indexOf(executorRules()) < rules.indexOf('1. be exact'));
 check('notes for editors do not reach the agent', !rules.includes('a note for editors'));
 check('without a template, or with a missing one, only the common rules', T.executorRulesFor(null) === executorRules() && T.executorRulesFor('gone') === executorRules());
 
-// 3
 const a = buildInstance({ id: 'tpl-test', type: 'dsh', cwd: tmp, systemPrompt: () => T.executorRulesFor('spec-x') });
 const first = a.status().rules;
 check('an agent made with a function for its rules has them', a.rules.includes('1. be exact') && first?.file && readFileSync(first.file, 'utf8').includes('1. be exact'));
@@ -69,7 +50,6 @@ T.removeTemplate('plain');
 fails(() => T.removeTemplate('plain'), /unknown template/, 'removing one that is gone is refused');
 await a.shutdown();
 
-// part 2
 const tag = Date.now().toString(36);
 const id = `zz-test-${tag}`;
 const proj = `tp${tag}`;

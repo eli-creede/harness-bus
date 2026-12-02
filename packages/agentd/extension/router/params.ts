@@ -1,5 +1,3 @@
-/** Parameters several tools share. */
-
 import { Type } from "@earendil-works/pi-ai";
 
 export const agentParam = Type.String({

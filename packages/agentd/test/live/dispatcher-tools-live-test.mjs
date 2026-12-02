@@ -1,17 +1,3 @@
-/**
- * The dispatcher's extension, live: a real pi loads it and a real model uses one of its tools. Run it with
- * scripts/run-isolated.mjs (a private daemon); a few hundred tokens.
- *
- * Checks:
- *   1. pi loads the extension (it is several files) with its tools
- *   2. the model calls agent_instances, and the answer comes from this project's executors (the call went through the
- *      daemon with the project attached)
- *   3. the model reports what the tool returned
- * The pure parts (failure text, metrics, the roster, the project scope) are in test/unit/router-test.mjs.
- *
- * Usage: node scripts/run-isolated.mjs test:extension-live
- */
-
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,7 +21,7 @@ try {
   await call('project.addInstance', { project, id: 'zebra-writer', type: 'dsh', dir: '.', role: 'writes things about zebras' });
 
   await call('dispatcher.state', { project });
-  await call('dispatcher.models', { project }); // starts pi
+  await call('dispatcher.models', { project });
   await call('dispatcher.prompt', { project, message: 'Call the agent_instances tool, then reply with only the ids of the executors it lists, separated by commas.' });
   for (let i = 0; i < 90; i++) {
     await sleep(2000);

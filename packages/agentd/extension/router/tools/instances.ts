@@ -1,5 +1,3 @@
-/** Tools to inspect available providers/templates, list this project's executors, and create a configured executor. */
-
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { daemon } from "../daemon.ts";

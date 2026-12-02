@@ -1,20 +1,3 @@
-/**
- * Project-as-configuration-unit regression.
- *
- * Checks:
- *   1. project.create validates id/root and instance dirs (.., outside, symlink)
- *   2. instances start lazily and are keyed <project>~<id>
- *   3. two projects may use the same instance id and stay separate
- *   4. scoped calls ({project, short}) show only that project's instances
- *   5. roles are listed
- *   6. an instance runs in its own directory under the project root
- *   7. project.stop / project.remove refuse while a job runs, and succeed with force
- *   8. projects survive a daemon restart
- *   9. the unscoped instance list holds only project executors (nothing exists outside a project)
- *
- * Usage: node test/live/projects-test.mjs [type]
- */
-
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,7 +26,6 @@ let s = await Scheduler.open();
 const call = (op, args) => s.c.call(op, args);
 
 try {
-  // 1. validation
   await fails(call('project.create', { id: 'Bad Id', root: rootA }), /must start with a letter/, 'invalid project id is rejected');
   await fails(call('project.create', { id: A, root: 'relative/path' }), /absolute/, 'relative root is rejected');
   await fails(call('project.create', { id: A, root: join(rootA, 'nope') }), /does not exist/, 'missing root is rejected');
@@ -68,7 +50,6 @@ try {
   await fails(call('project.addInstance', { project: A, id: 'a~b', type: TYPE, dir: '.' }), /must start with a letter/, 'id containing ~ is rejected');
   await fails(call('project.addInstance', { project: A, id: 'x', type: 'nope', dir: '.' }), /unknown type/, 'unknown type is rejected');
 
-  // 2. lazy start
   await call('project.addInstance', { project: A, id: 'srv', type: TYPE, dir: './server', role: 'backend service' });
   const guides = ['AGENTS.md', 'CLAUDE.md', '.agents', '.claude', '.opencode', '.minimax'];
   check('nothing is written into the project: no AGENTS.md, CLAUDE.md or skills', guides.every((f) => !existsSync(join(rootA, f)) && !existsSync(join(rootA, 'server', f))));
@@ -81,30 +62,25 @@ try {
   check('role is listed', row?.role === 'backend service', row?.role);
   await fails(call('project.addInstance', { project: A, id: 'srv', type: TYPE, dir: '.' }), /already exists/, 'duplicate instance id is rejected');
 
-  // a name may be in any language: letters (Chinese too), digits, - and _
   const cn = await call('project.addInstance', { project: A, id: '前端开发工程师', type: TYPE, dir: '.' });
   check('an executor can be named in Chinese', cn.key === `${A}~前端开发工程师`, cn.key);
   await fails(call('project.addInstance', { project: A, id: 'a b', type: TYPE, dir: '.' }), /must start with a letter/, 'a name with a space is still refused');
   await call('project.removeInstance', { project: A, id: '前端开发工程师' }).catch(() => {});
 
-  // 3. same id in another project
   await call('project.create', { id: B, root: rootB, instances: [{ id: 'srv', type: TYPE, dir: './server' }] });
   const all = (await call('projects')).projects;
   const keys = all.flatMap((p) => p.instances.map((i) => i.key));
   check('same instance id in two projects gives two keys', keys.includes(`${A}~srv`) && keys.includes(`${B}~srv`));
 
-  // 4. scoped view
   const scoped = await call('instances', { project: A, short: true });
   const names = (scoped.instances ?? scoped.agents ?? []).map((i) => i.id ?? i.name);
   check('scoped list shows only its own project', names.includes('srv') && !names.some((n) => String(n).includes('~')), names.join(','));
   await fails(call('status', { project: A, short: true, agent: `${B}~srv` }), /~|unknown|not found/i, 'scoped call cannot name another project');
 
-  // 9. the unscoped list: every executor belongs to a project (there are none outside one)
   const glob = await call('instances');
   const gp = glob.instances ?? [];
   check('every executor in the list belongs to a project, and both projects\' are there', gp.length >= 2 && gp.every((i) => i.project && String(i.id).includes('~')), `${gp.length} listed`);
 
-  // 6. runs in its own directory
   const r = await s.c.call('run', { agent: `${A}~srv`, prompt: 'Reply with exactly: PROJ' });
   check('project instance answers', /PROJ/i.test(r.text ?? ''), JSON.stringify(String(r.text ?? '').slice(0, 30)));
   const st = await s.status(`${A}~srv`);
@@ -114,7 +90,6 @@ try {
   const other = (await call('projects')).projects.find((p) => p.id === B);
   check('other project instance stayed stopped', other.instances.every((i) => i.alive === false));
 
-  // model and session choice at creation
   const cat = await call('project.models', { type: TYPE });
   check('project.models lists the models of a type', cat.models.length > 0, `${cat.models.length} models`);
   const pick = cat.models.find((m) => m.value !== cat.current) ?? cat.models[0];
@@ -122,7 +97,6 @@ try {
   const r2 = await s.c.call('run', { agent: `${A}~mdl`, prompt: 'Reply with exactly: MODEL' });
   const st2 = await s.status(`${A}~mdl`);
   check('instance uses the model chosen at creation', st2.model === pick.value, `${st2.model} (wanted ${pick.value})`);
-  // A running CLI writes its session out late, so stop it first: what is on disk is what can be picked.
   await call('project.stop', { project: A });
   const owned = await call('project.sessions', { project: A, type: TYPE, dir: './server' });
   check('a session another instance owns is not offered', !owned.sessions.some((x) => x.sessionId === r.sessionId));
@@ -134,14 +108,12 @@ try {
   const free = await call('project.sessions', { project: A, type: TYPE, dir: '.' });
   check('project.sessions offers existing sessions of that directory', free.sessions.some((x) => x.sessionId === r2.sessionId), `${free.sessions.length}`);
 
-  // editing an instance
   const upd = await call('project.updateInstance', { project: A, id: 'srv', role: 'changed role', model: pick.value });
   check('project.updateInstance changes role and model', upd.role === 'changed role' && upd.model === pick.value);
   const shown = (await call('projects')).projects.find((p) => p.id === A).instances.find((i) => i.id === 'srv');
   check('the change shows in the project listing', shown.role === 'changed role' && shown.preferModel === pick.value);
   await fails(call('project.updateInstance', { project: A, id: 'nope', role: 'x' }), /unknown instance/, 'updating an unknown instance is rejected');
 
-  // a model changed in the settings must reach the process that is already running
   const alt = cat.models.find((m) => m.value !== pick.value);
   if (alt) {
     await s.c.call('run', { agent: `${A}~srv`, prompt: 'Reply with exactly: ONE' });
@@ -153,7 +125,6 @@ try {
     check('and changing it back takes effect again', st4.model === pick.value, `${st4.model} (wanted ${pick.value})`);
   }
 
-  // rename; the directory is fixed once created
   await call('project.addInstance', { project: A, id: 'tmp', type: TYPE, dir: '.' });
   await fails(call('project.updateInstance', { project: A, id: 'tmp', dir: 'server' }), /cannot be changed/, 'changing the directory is refused');
   const mv = await call('project.updateInstance', { project: A, id: 'tmp', name: 'tmp2', dir: '.' });
@@ -176,7 +147,6 @@ try {
   check('open proposals are listed', (await call('handoff.list', { project: A })).handoffs.some((h) => h.id === prop.id));
   await call('handoff.cancel', { id: prop.id });
   check('a cancelled proposal leaves the list', !(await call('handoff.list', { project: A })).handoffs.some((h) => h.id === prop.id));
-  // the dispatcher: compaction setting and handoff
   const dsp = (await call('projects')).projects.find((p) => p.id === A).dispatcher;
   check('the dispatcher does not compact by default', dsp.compactAt === null, JSON.stringify(dsp.compactAt));
   const set = await call('project.updateDispatcher', { project: A, compactAt: 200000 });
@@ -189,7 +159,6 @@ try {
   await call('handoff.cancel', { id: dprop.id });
   await call('project.removeInstance', { project: A, id: 'tmp2' });
 
-  // 7. busy refusal
   const started = await call('run', { agent: `${A}~srv`, prompt: 'Count slowly from 1 to 200, one number per line.', async: true });
   await new Promise((res) => setTimeout(res, 1500));
   await fails(call('project.stop', { project: A }), /running/, 'project.stop refuses while a job runs');
@@ -201,7 +170,6 @@ try {
   check('instances are stopped, config kept', list.instances.length === 1 && list.alive === 0);
   void started;
 
-  // 8. restart persistence
   s.close();
   console.log('\n  restarting the daemon…');
   await stopDaemon();

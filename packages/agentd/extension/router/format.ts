@@ -1,6 +1,3 @@
-/** Text for people and for the dispatcher: metrics, health lines, durations. Pure functions, no pi and no daemon. */
-
-/** Compact one-line metric summary for the transcript. */
 export function metricsLine(m: any): string {
 	if (!m) return "";
 	const bits: string[] = [];
@@ -15,7 +12,6 @@ export function metricsLine(m: any): string {
 	return bits.join(" · ");
 }
 
-/** Health lines inferred by the scheduler (no agent cooperation needed). */
 export function attentionLines(m: any): string {
 	const list: any[] = m?.attention ?? [];
 	if (!list.length) return "";

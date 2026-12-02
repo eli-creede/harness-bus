@@ -1,15 +1,3 @@
-/**
- * The line work waits in, on its own (no process, no CLI).
- *
- * Checks:
- *   1. tasks run one at a time, in the order they were handed over, and say how many were ahead
- *   2. a waiting prompt cancelled by id is answered at once and never runs; the others are untouched
- *   3. the running one, one that is over, and an unknown id cannot be cancelled as waiting
- *   4. a task that fails does not stop the ones behind it; session operations share the same line
- *   5. a waiting prompt can be moved to the front; several keep the order they were promoted in; session operations keep their place
- *   6. everything is cleaned up afterwards
- */
-
 import '../lib/isolate.mjs';
 import { PromptQueue } from '../../core/pool/acp/prompt-queue.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -46,7 +34,6 @@ check('the others ran, in order, and the cancelled one never did', oa.ok && oc.o
 
 check('a running or finished prompt is not waiting', q.cancelWaiting('a') === false && q.cancelWaiting('nope') === false);
 
-// 4
 order.length = 0;
 const f = q.submit('f', 'fails', job('f', 5, true), gone);
 const s = q.enqueue(async () => order.push('session-op'));
@@ -57,21 +44,19 @@ const og = await settle(g.done);
 check('a failing task reports its error', !of.ok && /f failed/.test(of.e.message));
 check('the one behind it still runs, and a session operation waits its turn', og.ok && order.join() === 'start:f,end:f,session-op,start:g,end:g', order.join());
 
-// 5
 order.length = 0;
 const p1 = q.submit('p1', 'one', job('p1', 40), gone);
 const p2 = q.submit('p2', 'two', job('p2', 5), gone);
 const so = q.enqueue(async () => order.push('session-op'));
 const p3 = q.submit('p3', 'three', job('p3', 5), gone);
 const p4 = q.submit('p4', 'four', job('p4', 5), gone);
-await sleep(5); // p1 has started
+await sleep(5);
 check('promoting an unknown, running or finished prompt does nothing', q.promote('nope').promoted === false && q.promote('p1').promoted === false);
 check('a waiting prompt goes to the front, after the one that runs', q.promote('p4').promoted === true && q.waiting().map((j) => j.jobId).join() === 'p4,p2,p3', q.waiting().map((j) => j.jobId).join());
 check('a second one goes behind the first that was promoted, ahead of the rest', q.promote('p3').position === 2 && q.waiting().map((j) => j.jobId).join() === 'p4,p3,p2' && q.waiting()[0].priority === true);
 await Promise.all([p1.done, p2.done, so, p3.done, p4.done].map(settle));
 check('they ran in that order, and the session operation kept its place behind them', order.filter((x) => x.startsWith('start') || x === 'session-op').join() === 'start:p1,start:p4,start:p3,start:p2,session-op', order.join());
 
-// 6: moving a task up must not change the conversation it runs in, nor the one the tasks left behind expect
 {
   let cur = 'A';
   const seen = [];
@@ -107,7 +92,6 @@ check('they ran in that order, and the session operation kept its place behind t
   await Promise.all([making.done, after.done].map(settle));
 }
 
-// 7: clearWaiting drops all queued prompts & session ops immediately without running them when the active task finishes
 {
   order.length = 0;
   const unstarted = () => Object.assign(new Error('cancelled before start'), { kind: 'cancelled', neverStarted: true });

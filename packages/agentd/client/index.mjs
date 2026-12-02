@@ -1,15 +1,3 @@
-/**
- * agentd client.
- *
- * Connects to the scheduler daemon and starts it on first use. Deliberately
- * dependency-free so the pi extension, the daemon and test scripts can all
- * share it.
- *
- *   const c = await connect();          // auto-spawns agentd if needed
- *   await c.call('run', { agent:'dsh', prompt:'hi' });
- *   const off = c.on('progress', (ev) => ...);
- */
-
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { openSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
@@ -26,14 +14,6 @@ const PORT = process.env.AGENTD_PORT ? Number(process.env.AGENTD_PORT) : null;
 const ENDPOINT_FILE = join(DATA_DIR, 'agentd.endpoint.json');
 const PROTOCOL = 3;
 
-/**
- * Find the daemon the same way for every client.
- *
- * The endpoint file wins, so a daemon started from PowerShell is found by a
- * client launched from WSL (and vice versa). Env vars are only a fallback for
- * the very first start, which is what keeps a single daemon instead of one per
- * shell configuration.
- */
 function resolveEndpoint() {
   try {
     if (existsSync(ENDPOINT_FILE)) {
@@ -42,7 +22,6 @@ function resolveEndpoint() {
       if (ep?.transport === 'pipe' && ep.path) return { path: ep.path };
     }
   } catch {
-    /* stale or unreadable: fall through */
   }
   if (PORT) return { port: PORT };
   return { path: PIPE_NAME };
@@ -58,15 +37,11 @@ class AgentdClient {
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
-    /** Bounded per-type history, so a fast event cannot be missed. */
     this.recent = new Map();
-    /** Last durable event id seen, for resuming after a reconnect. */
     this.lastEventId = null;
     this.epoch = null;
     this.closed = false;
 
-    // Do not keep the host process alive just because the socket is open.
-    // In-flight calls are held open by their own timeout timers.
     socket.unref?.();
     socket.setEncoding('utf8');
     socket.on('data', (chunk) => {
@@ -134,21 +109,10 @@ class AgentdClient {
     });
   }
 
-  /**
-   * Durable events after `afterId` (defaults to the last one seen).
-   * Returns `{ reset, epoch, events }`; `reset: true` means the daemon restarted
-   * and the caller must reload history from receipts instead.
-   */
   eventsSince(afterId = this.lastEventId, limit = 500) {
     return this.call('events.since', { afterId, limit });
   }
 
-  /**
-   * Resolve with the first matching event, including one that already arrived.
-   *
-   * A run can finish between the `run` response and the caller installing a
-   * listener; the recent-event buffer closes that window.
-   */
   waitFor(event, predicate, timeoutMs = 300_000) {
     const already = (this.recent.get(event) ?? []).find(predicate);
     if (already) return Promise.resolve(already);
@@ -177,10 +141,6 @@ class AgentdClient {
     };
   }
 
-  /**
-   * Keep the host process alive only while something is actually waiting.
-   * An idle client must not stop pi from exiting; a pending event listener must.
-   */
   _refreshRef() {
     let waiting = this.pending.size;
     for (const set of this.listeners.values()) waiting += set.size;
@@ -193,7 +153,6 @@ class AgentdClient {
     try {
       this.socket.end();
     } catch {
-      /* ignore */
     }
     this.closed = true;
   }
@@ -226,13 +185,11 @@ function spawnDaemon() {
   try {
     mkdirSync(dirname(LOG), { recursive: true });
   } catch {
-    /* ignore */
   }
   let out = 'ignore';
   try {
     out = openSync(LOG, 'a');
   } catch {
-    /* fall back to silence */
   }
   log('starting agentd in the background');
   const child = spawn(NODE_BIN, [DAEMON], {
@@ -244,10 +201,6 @@ function spawnDaemon() {
   return child;
 }
 
-/**
- * Connect to the daemon, spawning it if it is not running.
- * `spawnOnDemand: false` makes this a pure probe.
- */
 export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150 } = {}) {
   let sock = await tryConnect();
   if (!sock && spawnOnDemand) {

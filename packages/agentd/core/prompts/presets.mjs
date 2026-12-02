@@ -1,14 +1,6 @@
-/**
- * Scene presets: reusable pairs of base system prompts (one for the project's dispatcher, one shared by its executors).
- *
- * Built-in presets live as read-only markdown files under `contexts/`; user edits to built-in presets and user-created
- * presets are stored in `data/global/presets.json`, so editing or adding a preset in Settings never dirties git and a
- * built-in preset can always be reset to its original text.
- */
-
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { GLOBAL_DIR } from '../base/index.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { GLOBAL_DIR, atomicWriteJson } from '../base/index.mjs';
 import { CONTEXTS, stripComments } from './rules.mjs';
 
 export const DEFAULT_PRESET_ID = 'software-dev';
@@ -69,11 +61,7 @@ function loadStore() {
 }
 
 function persistStore(data) {
-  const file = PRESETS_FILE();
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  renameSync(tmp, file);
+  atomicWriteJson(PRESETS_FILE(), data);
 }
 
 function buildBuiltIn(def, override = null) {
@@ -100,7 +88,6 @@ function buildBuiltIn(def, override = null) {
   };
 }
 
-/** All scene presets: built-ins first (with any user edits overlaid), then user-created presets sorted by id. */
 export function listPresets() {
   const store = loadStore();
   const builtIns = BUILTINS.map((def) => buildBuiltIn(def, store.presets[def.id] ?? null));
@@ -142,7 +129,6 @@ export function getPreset(id) {
 
 export const hasPreset = (id) => getPreset(id) !== null;
 
-/** Create or update a preset (built-in overrides and custom presets alike). */
 export function savePreset({ id, name, description, dispatcherPrompt, executorPrompt }) {
   const key = String(id ?? '').trim();
   if (!ID_RE.test(key)) {
@@ -164,7 +150,6 @@ export function savePreset({ id, name, description, dispatcherPrompt, executorPr
   return getPreset(key);
 }
 
-/** Restore a built-in preset to its original markdown files. */
 export function resetPreset(id) {
   const key = String(id ?? '').trim();
   if (!BUILTIN_MAP.has(key)) throw new Error(`"${key}" is not a built-in preset`);
@@ -174,7 +159,6 @@ export function resetPreset(id) {
   return getPreset(key);
 }
 
-/** Delete a user-created preset. Built-in presets cannot be deleted (reset them instead). */
 export function removePreset(id) {
   const key = String(id ?? '').trim();
   if (!ID_RE.test(key)) throw new Error(`unknown preset "${key}"`);
@@ -186,7 +170,6 @@ export function removePreset(id) {
   return { id: key, removed: true };
 }
 
-/** Validate and normalize a project's optional prompt overrides; returns null when everything inherits the preset. */
 export function cleanProjectPrompts(raw) {
   if (raw == null) return null;
   if (typeof raw !== 'object') throw new Error('prompts must be an object');
@@ -210,7 +193,6 @@ export function cleanProjectPrompts(raw) {
   return Object.keys(out).length ? out : null;
 }
 
-/** Normalized view returned to the UI so forms always see explicit modes and strings. */
 export function viewProjectPrompts(prompts) {
   return {
     dispatcherMode: prompts?.dispatcherMode || 'inherit',
@@ -220,7 +202,6 @@ export function viewProjectPrompts(prompts) {
   };
 }
 
-/** Final dispatcher system prompt for a project (preset + optional project append/override, HTML comments stripped). */
 export function resolveDispatcherRules({ presetId, prompts } = {}) {
   const preset = getPreset(presetId || DEFAULT_PRESET_ID) ?? getPreset(DEFAULT_PRESET_ID);
   const base = stripComments(preset?.dispatcherPrompt ?? '');
@@ -231,7 +212,6 @@ export function resolveDispatcherRules({ presetId, prompts } = {}) {
   return base;
 }
 
-/** Final shared executor base rules for a project (before template prompt and SpecLock role prompt are appended). */
 export function resolveExecutorBaseRules({ presetId, prompts } = {}) {
   const preset = getPreset(presetId || DEFAULT_PRESET_ID) ?? getPreset(DEFAULT_PRESET_ID);
   const base = stripComments(preset?.executorPrompt ?? '');

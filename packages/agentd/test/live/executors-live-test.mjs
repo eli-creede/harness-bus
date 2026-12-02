@@ -1,13 +1,3 @@
-/**
- * Live check of the newer CLI types (opencode, claude, codex, kimi, agy) as project executors.
- *
- * One project, one executor per type, each in its own folder. For each: the guide and skill files land where that
- * CLI reads them, the executor really writes a file in its own folder, the context figure shows up, the session
- * survives a daemon restart, and a second turn remembers the first.
- *
- * Usage: node test/live/executors-live-test.mjs [type ...]      (default: opencode claude codex kimi agy)
- */
-
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

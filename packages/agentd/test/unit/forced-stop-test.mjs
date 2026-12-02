@@ -1,14 +1,3 @@
-/**
- * An agent that ignores a cancel is killed, not waited for. Runs against a fake ACP agent, no real CLI involved.
- *
- * Checks:
- *   1. a silent agent that also ignores the cancel is stopped after the grace period, with everything it started
- *   2. the run ends as `timeout` with `forced` set, and the message tells what happened
- *   3. the stop is not reported as a crash
- *   4. the next task starts a fresh process and works
- *   5. killed three times in a row, the executor is marked unstable and refuses work until recovered
- */
-
 import '../lib/isolate.mjs';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

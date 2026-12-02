@@ -1,15 +1,8 @@
-/**
- * Does a model of the dispatchers (a provider in pi's models.json) answer? One small request straight to its address with
- * its key and its first model, the way pi will make it. The wire protocol decides how: the OpenAI ones and the Anthropic
- * one are tested; a provider that speaks something else says so instead of getting a wrong answer.
- */
-
 import { checkEndpoint } from '../pool/index.mjs';
 import { readPiProvider } from '../pi/index.mjs';
 
 const PROTOCOL = { 'openai-completions': 'openai', 'openai-responses': 'openai', 'anthropic-messages': 'anthropic' };
 
-/** @returns {Promise<{ provider: string, model: string|null, ok: boolean, status: number|null, detail: string, ms: number }>} */
 export async function testLlm(provider, { dir, fetchImpl, timeoutMs } = {}) {
   const p = readPiProvider(provider, dir);
   const model = p.models[0] ?? null;

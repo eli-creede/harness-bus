@@ -1,16 +1,3 @@
-/**
- * Health / attention regression.
- *
- * Verifies the signals the scheduler infers on its own, with no cooperation
- * from the agent:
- *   1. a normal run reports health=ok and no attention items
- *   2. cancellation is reported as an attention item
- *   3. a receipt is persisted for every finished run
- *   4. killing the agent process emits an exit event and flips liveness
- *
- * Usage: node test/live/health-test.mjs [agent]
- */
-
 import { execFileSync } from 'node:child_process';
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
@@ -21,13 +8,11 @@ const s = await Scheduler.open();
 const proj = await s.tempProject({ type: TYPE });
 const AG = proj.key;
 
-// --- 1. normal run --------------------------------------------------------
 const ok = await s.run(AG, 'Reply with exactly: OK');
 console.log(`  normal run: health=${ok.metrics.health} attention=${JSON.stringify(ok.metrics.attention)}`);
 check('normal run is healthy', ok.metrics.health === 'ok');
 check('normal run has no attention', (ok.metrics.attention ?? []).length === 0);
 
-// --- 2. cancellation ------------------------------------------------------
 const started = await s.c.call('run', {
   agent: AG,
   prompt: 'Write an extremely long 200 line essay about the history of rivers. Do not stop early.',
@@ -55,7 +40,6 @@ if (cancelled.timeout) {
   check('cancellation surfaces an attention item', codes.includes('cancelled') || Boolean(m.error));
 }
 
-// --- 3. receipts ----------------------------------------------------------
 const { receipts } = await s.receipts(10);
 console.log(`  receipts on disk: ${receipts.length}`);
 for (const r of receipts.slice(-3)) {
@@ -64,7 +48,6 @@ for (const r of receipts.slice(-3)) {
 check('receipts are persisted', receipts.length > 0);
 check('receipts carry health', receipts.every((r) => typeof r.health === 'string'));
 
-// --- 4. agent process exit ------------------------------------------------
 const before = await s.status(AG);
 console.log(`\n  killing agent pid ${before.pid} …`);
 
@@ -90,8 +73,6 @@ check('exit event emitted', Boolean(exitEvent), exitEvent ? JSON.stringify(exitE
 const after = await s.status(AG);
 check('agent no longer alive', after.alive === false);
 
-// --- 5. crash mid-run -----------------------------------------------------
-// The agent was killed in step 4; force a respawn so there is a live pid to kill.
 await s.models(AG);
 const s1 = await s.status(AG);
 check('agent respawned before crash test', typeof s1.pid === 'number', String(s1.pid));
@@ -108,7 +89,6 @@ try {
     timeout: 20_000,
   });
 } catch {
-  /* already gone */
 }
 
 const crash = await new Promise((resolve) => {
@@ -131,7 +111,6 @@ if (crash.timeout) {
   check('crash receipt keeps duration', typeof crash.receipt?.durationMs === 'number');
 }
 
-// Recovery: the next run must respawn automatically.
 const recovered = await s.run(AG, 'Reply with exactly: BACK');
 check('agent respawns after a crash', /BACK/i.test(recovered.text), recovered.text.trim().slice(0, 30));
 const post = await s.status(AG);

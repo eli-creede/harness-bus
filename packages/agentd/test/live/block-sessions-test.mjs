@@ -1,9 +1,3 @@
-/**
- * The dispatcher's session handling, as the three extension tools use it: open a conversation named after a block,
- * switch back to it by name, rename it. Deleting one is still refused.
- *
- *   node test/live/block-sessions-test.mjs [type]
- */
 import { Scheduler } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'dsh';
@@ -15,7 +9,6 @@ console.log(`\n=== block sessions: ${TYPE} ===\n`);
 
 const s = await Scheduler.open();
 const proj = await s.tempProject({ type: TYPE, id: 'w' });
-// what the extension sends: the short name, inside the project, as the dispatcher
 const call = (op, args = {}) => s.c.call(op, { agent: 'w', project: proj.project, caller: 'dispatcher', ...args }, { timeoutMs: 120_000 });
 
 try {

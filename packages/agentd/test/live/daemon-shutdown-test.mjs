@@ -1,14 +1,3 @@
-/**
- * Ending the daemon cleanly, and the script that restarts it. Run against a private daemon (scripts/run-isolated.mjs);
- * with the shared one it would restart it, so it refuses to run there.
- *
- * Checks:
- *   1. the dispatcher may not ask for it
- *   2. while an executor works the daemon refuses, keeps running, and the task finishes
- *   3. when idle it stops, and its process is gone
- *   4. the restart script starts a new daemon (a different process), and reports a busy daemon without touching it
- */
-
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,12 +26,10 @@ let s = await Scheduler.open();
 const pid1 = (await s.hello()).pid;
 const proj = await s.tempProject({ type: 'dsh' });
 
-// 1
 const denied = await s.c.call('daemon.shutdown', { caller: 'dispatcher', project: 'whatever' }).then(() => 'allowed', (e) => e.message);
 check('the dispatcher cannot ask for it', /the dispatcher cannot do "daemon.shutdown"/.test(denied), denied);
 check('and the daemon is still there', alive(pid1));
 
-// 2: busy
 const job = s.c.call('run', { agent: proj.key, prompt: 'Run the PowerShell command Start-Sleep -Seconds 12 with your shell tool, then reply DONE', timeoutMs: 120000 }, { timeoutMs: 180000 });
 await sleep(4000);
 const refused = await s.c.call('daemon.shutdown').then(() => 'stopped', (e) => e.message);
@@ -54,13 +41,11 @@ const r = await job;
 check('and the task it was running finishes', /DONE/i.test(r.text), JSON.stringify(r.text.slice(0, 30)));
 await sleep(1500);
 
-// 3: idle
 s.close();
 const stop = restart('--stop-only');
 check('when idle the script stops it', stop.status === 0 && /stopped the daemon/.test(stop.stdout), `${stop.status} ${stop.stdout.trim().slice(0, 100)}`);
 check('its process is gone', !alive(pid1));
 
-// 4: restart
 s = await Scheduler.open();
 const pid2 = (await s.hello()).pid;
 s.close();

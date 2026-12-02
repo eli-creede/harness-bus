@@ -1,16 +1,3 @@
-/**
- * An executor created with `mcpServers` can call the tool of that server. (Calls a real model.)
- *
- *   1. project.addInstance validates `mcpServers` and the dispatcher may not use it
- *   2. a status row shows the server's name, not its environment
- *   3. the executor calls the tool (the probes' fake-mcp.mjs) and the token comes back
- *   4. after the process is stopped and started again, it still can (session/resume hands the servers over again)
- *   5. project.updateInstance changes the servers, and an instance without any has no such tool
- *
- * Usage: node test/live/mcp-live-test.mjs [type]       (default: dsh; mcode, claude, codex, opencode, pi work too)
- * Run it against a private daemon: node scripts/run-isolated.mjs  (or set AGENTD_DATA_DIR / AGENTD_PIPE yourself)
- */
-
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,7 +48,6 @@ try {
   const r2 = await call('run', { agent: KEY, prompt: ASK });
   check('after a restart (session resumed) it still can', /PONG-T-A/.test(r2.text ?? ''), JSON.stringify(String(r2.text ?? '').slice(0, 100)));
 
-  // Change the servers: a new token. A CLI takes them with the next session/resume, pi with its next start.
   await call('project.updateInstance', { project: P, id: 'exec', mcpServers: [server('T-B')] });
   await call('project.stop', { project: P, force: true });
   const r3 = await call('run', { agent: KEY, prompt: ASK });

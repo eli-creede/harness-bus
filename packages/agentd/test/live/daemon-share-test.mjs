@@ -1,13 +1,3 @@
-/**
- * The point of the daemon: independent clients share one set of agents.
- *
- * Opens two separate client connections (like two pi sessions would), runs on
- * both, then checks that the daemon reports one spawn, one agent pid and one
- * active session, and that it survives both clients disconnecting.
- *
- * Usage: node test/live/daemon-share-test.mjs [agent]
- */
-
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'dsh';
@@ -46,7 +36,6 @@ check(
 A.close();
 B.close();
 
-// The daemon must outlive its clients.
 await new Promise((r) => setTimeout(r, 800));
 const C = await Scheduler.open();
 const hello2 = await C.hello();

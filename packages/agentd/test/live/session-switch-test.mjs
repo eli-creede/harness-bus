@@ -1,10 +1,3 @@
-/**
- * Session switching regression: two sessions in one agent, switch back and forth,
- * verify each keeps its own conversation.
- *
- * Usage: node test/live/session-switch-test.mjs [agent]
- */
-
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'dsh';

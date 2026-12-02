@@ -1,5 +1,3 @@
-/** `propose_handoff`: the dispatcher may only propose; a person confirms. */
-
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { daemon } from "../daemon.ts";

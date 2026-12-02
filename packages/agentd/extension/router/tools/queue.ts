@@ -1,5 +1,3 @@
-/** Tools for an executor's line of waiting tasks: look at it, take a task back, move one to the front. */
-
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { daemon, agentNames } from "../daemon.ts";

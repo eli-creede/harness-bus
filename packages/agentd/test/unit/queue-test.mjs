@@ -1,20 +1,8 @@
-/**
- * Prompts waiting behind another, and cancelling by run. Fake ACP agent, no real CLI.
- *
- * Checks:
- *   1. the first prompt has nothing ahead and starts at once; the second is told one is ahead and starts only after
- *   2. the "really started" notice comes once per prompt, in order; nothing stays in flight afterwards
- *   3. cancelling a waiting run drops it before it reaches the CLI, and leaves the others alone
- *   4. cancelling the running one asks the CLI to stop it; one that is already over is left alone
- *   5. a stop the CLI ignores is not waited for for ever: after a grace period its process is ended, as for a timeout
- *   6. a failure says where it comes from: the CLI's own error is passed on as it came, a timeout is agentd's
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-process.env.AGENTD_CANCEL_GRACE_MS = '600'; // read when the pool loads
+process.env.AGENTD_CANCEL_GRACE_MS = '600';
 const { buildInstance } = await import('../../core/pool/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
@@ -62,7 +50,6 @@ const started = [];
 a.onRunStart = ({ jobId }) => started.push({ jobId, at: Date.now() });
 const outcome = (p) => p.done.then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
 
-// 1, 2
 const t0 = Date.now();
 const p1 = a.startPrompt('slow-1');
 const p2 = a.startPrompt('second');
@@ -78,7 +65,6 @@ check('the second really started only after the first finished', started[1].at >
 check('the first started at once', started[0].at - t0 < 1000, `${started[0].at - t0} ms`);
 check('nothing is in flight afterwards', a.inflight === 0, String(a.inflight));
 
-// 3: a waiting run is cancelled by its id
 const q1 = a.startPrompt('slow-2');
 const q2 = a.startPrompt('cancel-me');
 const q3 = a.startPrompt('third');
@@ -94,7 +80,6 @@ check('the one behind it still ran', (await outcome(q3)).ok);
 check('the cancelled prompt never reached the CLI', !prompts().includes('cancel-me'), prompts().join(','));
 check('and nothing is left in flight', a.inflight === 0 && a.waitingJobs().length === 0);
 
-// 4: the running one, and one that is over
 const s1 = a.startPrompt('slow-3');
 await new Promise((r) => setTimeout(r, 300));
 const stop = a.cancel(s1.jobId);
@@ -109,7 +94,6 @@ const wrong = a.cancel('not-this-one');
 check('a run id that is not running does not stop the running one', wrong.cancelled === false);
 check('which then finishes normally', (await outcome(other)).ok);
 
-// 5: a stop that is ignored
 const stub = a.startPrompt('stubborn', { timeoutMs: 60_000 });
 await new Promise((r) => setTimeout(r, 300));
 const pid = a.child?.pid;
@@ -122,7 +106,6 @@ check('the stuck process is gone', a.child === null && pid !== a.child?.pid);
 const again = await outcome(a.startPrompt('after-stop'));
 check('the next prompt works on a fresh process', again.ok && again.r.text === 'after-stop');
 
-// 6: where a failure comes from
 const bad = await outcome(a.startPrompt('boom'));
 check('the CLI\'s own error is passed on as it came', !bad.ok && bad.e.message === 'quota exceeded for this plan (429)' && bad.e.metrics?.failureSource === 'cli', JSON.stringify([bad.e?.message, bad.e?.metrics?.failureSource]));
 const quiet = await outcome(a.startPrompt('silent', { timeoutMs: 600 }));

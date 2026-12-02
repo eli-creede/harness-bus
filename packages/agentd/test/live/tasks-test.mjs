@@ -1,18 +1,3 @@
-/**
- * Attempts at the same task are linked, and a task is not retried for ever.
- *
- * Checks, on the lineage module:
- *   1. the same prompt after a failure is the next attempt of the same task (whitespace does not matter)
- *   2. another prompt, or another executor, is a new task
- *   3. naming an earlier run (`retryOf`) joins its task whatever the prompt says
- *   4. a task that failed three times is refused for the dispatcher, by prompt and by name; a person starts over
- *   5. finished and cancelled runs end the task; a refused (`unstable`) run does not count as a failure
- *   6. all of it survives a restart
- * and on a real daemon with seeded files (a data directory and a daemon of its own, removed at the end):
- *   7. a task cut off by a daemon stop shows up as an interrupted attempt, and the next resend is attempt 3
- *   8. a task that already failed three times is refused before anything starts
- */
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,7 +44,6 @@ check('after three failures the same prompt is refused', e1?.kind === 'retry-lim
 const e2 = refused(() => T.planRun({ agent: 'coder', prompt: 'reworded', retryOf: 'j3' }));
 check('and so is naming it', e2?.kind === 'retry-limit');
 
-// the limit is for the dispatcher: a person sending the same thing again starts over
 run('coder', 'Task H', 'h1', 'failed');
 run('coder', 'Task H', 'h2', 'failed');
 run('coder', 'Task H', 'h3', 'timeout');
@@ -79,13 +63,11 @@ run('coder', 'Task D', 'd2', 'unstable');
 run('coder', 'Task D', 'd3', 'unstable');
 check('refused runs do not count as failures', !refused(() => T.planRun({ agent: 'coder', prompt: 'Task D' })));
 
-// restart: the same file, read again
 const T2 = await import('../../core/records/tasks.mjs?again');
 const e3 = refused(() => T2.planRun({ agent: 'coder', prompt: 'Build the login page' }));
 check('the limit survives a restart', e3?.kind === 'retry-limit');
 check('a run can be looked up by its id', T2.taskOf('j2')?.id === a1.taskId);
 
-// -- a real daemon -------------------------------------------------------------
 const P1 = 'Reply with exactly: OK';
 const P2 = 'Reply with exactly: NOPE';
 const now = Date.now();
@@ -98,7 +80,6 @@ writeFileSync(
   }),
 );
 writeFileSync(join(projectDir('tk'), 'journal.jsonl'), JSON.stringify({ ts: new Date().toISOString(), kind: 'start', jobId: 'a2', agent: 'tk~e', project: 'tk', prompt: P1, taskId: 'tA', attempt: 2, retryOf: 'a1' }) + '\n');
-// the executor lives in a project: executors only exist inside one
 writeFileSync(
   join(projectDir('tk'), 'project.json'),
   JSON.stringify({ id: 'tk', name: 'tk', root: dir, createdAt: new Date().toISOString(), instances: [{ id: 'e', type: 'dsh', dir: '.', role: null }] }),
@@ -126,12 +107,11 @@ const rec = (await receipts()).find((x) => x.jobId === r.jobId);
 check('its receipt carries the task', rec?.taskId === 'tA' && rec.attempt === 3 && rec.status === 'done', JSON.stringify(rec));
 
 s.close();
-await stopDaemon(); // the daemon of this test only: its pipe and data directory are its own
+await stopDaemon();
 await new Promise((r) => setTimeout(r, 500));
 try {
   rmSync(dir, { recursive: true, force: true });
 } catch {
-  /* left in the temp folder */
 }
 console.log(process.exitCode ? '\n=> ✗ TASK ATTEMPTS BROKEN' : '\n=> ✓ TASK ATTEMPTS OK');
 process.exit(process.exitCode ?? 0);

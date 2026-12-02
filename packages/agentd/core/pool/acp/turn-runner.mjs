@@ -1,0 +1,303 @@
+import { appendEntry } from '../../records/index.mjs';
+import { COMPACT_PROMPT } from '../compaction.mjs';
+import { MAX_RUN_MS, log } from '../config.mjs';
+import { noteSession } from '../store.mjs';
+import { refusedRun } from './runs.mjs';
+
+const MAX_NUDGES = 2;
+const MAX_NET_RETRIES = 2;
+const QUIET_MS = 20_000;
+
+const NUDGE = {
+  no_final: '【系统提示】你的上一轮停在了中途，没有给出结果。任务还没做完就继续做下去；已经做完，请直接给出报告（第一句话先说结果）。',
+  tool_as_text:
+    '【系统提示】你上一条回复把工具调用写成了普通文字（出现了 <｜DSML｜、<function=…> 或 <parameter=…> 这样的标记），这样不会真正执行。请直接发起真正的工具调用，文字保持简短，接着做刚才没做完的事。',
+};
+const NET_CONTINUE =
+  '【系统提示】刚才流式连接发生了一次网络闪断。你之前的进度和工具修改都在，请不要重复已经完成的步骤，直接接着刚才中断的位置继续完成并给出结果。';
+
+const BUSY_CONFLICT_RE =
+  /already in[- ]flight|another (?:turn|prompt|request)|still (?:running|in progress)|agent[_ ]busy|turn\.agent_busy|\bbusy\b|正在进行|进行中/i;
+const TRANSIENT_NET_RE =
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
+
+async function prepareTurn(client, run, { sessionId, reset, cwd }) {
+  if (sessionId && sessionId !== client.sessionId) {
+    await client._init();
+    await client.sessions.attach(sessionId, cwd);
+  } else if (reset) {
+    client.sessionId = null;
+    client.preferSession = null;
+  }
+  await client.ensureReady(cwd);
+  if (client.modelDirty) {
+    await client.sessions.applyPreferredModel();
+    client.modelDirty = false;
+  }
+  client.tracker.streamedText = '';
+  client.tracker.lastKind = null;
+  client.tracker.textMark = 0;
+  run.sessionId = client.sessionId;
+  run.model = client.currentModel();
+  run.spawnsAtStart = client.spawnCount;
+}
+
+async function restartProcessForRecovery(client, sessionId, cwd) {
+  if (client.child) {
+    client.stopping = true;
+    client.initPromise = null;
+    client.sessions.forgetProcess();
+    try {
+      await client.transport.stop();
+    } finally {
+      client.stopping = false;
+    }
+  } else {
+    client.initPromise = null;
+    client.sessions.forgetProcess();
+  }
+  client.preferSession = sessionId;
+  await client._init();
+  await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
+  if (client.modelDirty) {
+    await client.sessions.applyPreferredModel();
+    client.modelDirty = false;
+  }
+}
+
+async function promptTurn(client, promptText, timeoutMs, run = client.run) {
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return await client._request(
+        'session/prompt',
+        { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
+        { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+      );
+    } catch (err) {
+      lastErr = err;
+      if (!client.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message)) throw err;
+      if (attempt === 3) {
+        // Recover wedged turn lock (e.g. after a silent stall) by restarting once and reattaching the same session.
+        const sid = client.sessionId ?? run?.sessionId;
+        if (sid && !run?.lockRecovered && !run?.cancelRequested) {
+          if (run) run.lockRecovered = true;
+          log(`[${client.name}] session lock stayed wedged (${err.message}); restarting process and reattaching ${sid}`);
+          await restartProcessForRecovery(client, sid, client.cwd);
+          return await client._request(
+            'session/prompt',
+            { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
+            { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+          );
+        }
+        throw err;
+      }
+      const waitMs = Math.min(1200 * 2 ** attempt, Math.max(60, Math.floor(timeoutMs / 4)));
+      log(`[${client.name}] session still releasing lock (${err.message}); retrying in ${waitMs}ms (${attempt + 1}/3)`);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+  throw lastErr;
+}
+
+async function promptWithRecovery(client, run, promptText, { timeoutMs, meta }) {
+  let currentPrompt = promptText;
+  for (;;) {
+    try {
+      return await promptTurn(client, currentPrompt, timeoutMs, run);
+    } catch (err) {
+      const retries = run.netRetries ?? 0;
+      const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0);
+      const canRecover =
+        retries < MAX_NET_RETRIES &&
+        client.run === run &&
+        !run.cancelRequested &&
+        !client._shuttingDown &&
+        !err.forced &&
+        err.kind !== 'timeout' &&
+        (TRANSIENT_NET_RE.test(err.message) || diedMidStream);
+      if (!canRecover) throw err;
+      run.netRetries = retries + 1;
+      run.netRetried = true;
+      const baseWait = retries === 0 ? 2000 : 5000;
+      const waitMs = Math.min(baseWait, Math.max(60, Math.floor(timeoutMs / 5)));
+      log(`[${client.name}] transient stream drop (${err.message}); continuing (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
+      client.tracker.flushPieces(run);
+      client.tracker.closeOpenTools(run, err.message);
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (client.run !== run || run.cancelRequested || client._shuttingDown) throw err;
+      if (!client.child) {
+        const sid = client.sessionId ?? run.sessionId;
+        if (!sid) throw err;
+        await restartProcessForRecovery(client, sid, client.cwd);
+      }
+      appendEntry(client.name, client.sessionId, {
+        role: 'user',
+        jobId: run.jobId,
+        ...meta,
+        text: `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`,
+        model: run.model,
+      });
+      client.tracker.lastKind = null;
+      client.tracker.textMark = client.tracker.streamedText.length;
+      currentPrompt = NET_CONTINUE;
+    }
+  }
+}
+
+// Some CLIs reply without stopReason while tools are still executing; wait until stream and open tools go quiet.
+export async function waitUntilQuiet(client, run, idleMs) {
+  const started = Date.now();
+  while (client.child && client.run === run && !run.cancelRequested && Date.now() - started < MAX_RUN_MS) {
+    const q = client.tracker.quiet();
+    if (q.forMs >= (q.waitingOnTool ? idleMs : QUIET_MS)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
+  run.promptSent = true;
+  appendEntry(client.name, client.sessionId, {
+    role: 'user',
+    jobId: run.jobId,
+    ...meta,
+    text: display ?? text,
+    model: run.model,
+  });
+  let res = await promptWithRecovery(client, run, text, { timeoutMs, meta });
+  if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs);
+  if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
+    const cliErr = client.spec.driver.turnError({ sessionId: client.sessionId, env: client.spawnedEnv, sinceMs: run.startedAt });
+    if (cliErr) {
+      const err = new Error(cliErr);
+      err.source = 'cli';
+      throw err;
+    }
+  }
+
+  // Skip auto-nudge for slash commands (e.g. /compact legitimately ends without text).
+  const nudgeable = text !== COMPACT_PROMPT[client.type] && !String(text).trim().startsWith('/');
+  for (let n = 0; n < MAX_NUDGES; n += 1) {
+    const why = nudgeable && client.child && client.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
+    if (!why) break;
+    const settleDeadline = Date.now() + (res?.stopReason ? 250 : Math.min(3000, Math.max(100, Math.floor(timeoutMs / 2))));
+    while (client.openTools.size > 0 && client.child && client.run === run && !run.cancelRequested && Date.now() < settleDeadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    client.openTools.clear();
+    const settleMs = Number(process.env.AGENTD_NUDGE_SETTLE_MS ?? Math.min(600, Math.max(20, Math.floor(timeoutMs / 30))));
+    if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+    if (!client.child || client.run !== run || run.cancelRequested) break;
+    const whyAfterSettle = client.tracker.unfinished();
+    if (!whyAfterSettle) break;
+    run.nudges = n + 1;
+    log(`[${client.name}] the turn ended without a result (${whyAfterSettle}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
+    appendEntry(client.name, client.sessionId, {
+      role: 'user',
+      jobId: run.jobId,
+      ...meta,
+      text: `（自动提醒）${NUDGE[whyAfterSettle].replace(/^【系统提示】/, '')}`,
+      model: run.model,
+    });
+    client.tracker.lastKind = null;
+    client.tracker.textMark = client.tracker.streamedText.length;
+    try {
+      res = await promptWithRecovery(client, run, NUDGE[whyAfterSettle], { timeoutMs, meta });
+    } catch (err) {
+      if (BUSY_CONFLICT_RE.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0)) {
+        log(`[${client.name}] session stayed busy on nudge (${err.message}); preserving partial work`);
+        break;
+      }
+      throw err;
+    }
+    if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs);
+  }
+  run.unfinished = nudgeable && client.child && client.run === run && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
+  return res;
+}
+
+function completeTurn(client, run, text, res, meta) {
+  client._syncDriverUsage();
+  const jobId = run.jobId;
+  run.stopReason = res?.stopReason ?? null;
+  noteSession(client.name, client.sessionId, { updatedAt: new Date().toISOString() });
+  const restThought = run.thought.slice(run.flushedThought).trim();
+  if (restThought) {
+    appendEntry(client.name, client.sessionId, {
+      role: 'thought',
+      jobId,
+      ...meta,
+      text: restThought.slice(0, 12_000),
+      chars: restThought.length,
+      startedAt: run.thoughtAt ? new Date(run.thoughtAt).toISOString() : undefined,
+    });
+  }
+  appendEntry(client.name, client.sessionId, {
+    role: 'assistant',
+    jobId,
+    ...meta,
+    text: run.text.slice(run.flushed).trim(),
+    startedAt: run.segAt ? new Date(run.segAt).toISOString() : undefined,
+    stopReason: run.stopReason,
+    model: run.model,
+  });
+  const out = {
+    text: client.tracker.streamedText.trim(),
+    stopReason: res?.stopReason,
+    sessionId: client.sessionId,
+    metrics: client._finishRun(run),
+  };
+  if (text !== COMPACT_PROMPT[client.type]) setTimeout(() => void client._maybeCompact(), 0);
+  return out;
+}
+
+function failTurn(client, run, err, meta) {
+  client._syncDriverUsage();
+  if (err.stopped || run.cancelRequested) {
+    err.kind = 'cancelled';
+    if (!run.promptSent) err.neverStarted = true;
+  }
+  run.error = err.message;
+  run.errorKind = err.kind ?? null;
+  run.errorSource = err.source ?? 'agentd';
+  run.forced = Boolean(err.forced);
+  client.tracker.flushPieces(run);
+  client.tracker.closeOpenTools(run, err.message);
+  if (!err.neverStarted) {
+    appendEntry(client.name, run.sessionId, {
+      role: 'error',
+      jobId: run.jobId,
+      ...meta,
+      text: null,
+      error: err.message,
+    });
+  }
+  err.metrics = client._finishRun(run);
+  err.sessionId = run.sessionId;
+  return err;
+}
+
+export async function executeTurn(client, jobId, text, opts) {
+  if (client._shuttingDown) {
+    throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
+      health: 'warn',
+      text: 'the run was cancelled while stopping the process',
+      neverStarted: true,
+    });
+  }
+  if (client.unstable) {
+    const message =
+      `${client.name} is marked unstable: its process had to be killed ${client.health.count} times in the last ${client.health.windowMinutes} min. ` +
+      'It gets no more tasks until a person has looked at it and recovered it.';
+    throw refusedRun(jobId, 'unstable', message, { health: 'error', text: message });
+  }
+  const run = client._beginRun(jobId, opts);
+  try {
+    client.onRunStart?.({ jobId });
+    await prepareTurn(client, run, opts);
+    const res = await sendTurn(client, run, text, opts);
+    return completeTurn(client, run, text, res, opts.meta);
+  } catch (err) {
+    throw failTurn(client, run, err, opts.meta);
+  }
+}

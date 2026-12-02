@@ -1,19 +1,3 @@
-/**
- * Dispatcher: the pi that decides which agent does the work.
- *
- * The dispatcher is a resident `pi --mode rpc` process with the agent-router
- * extension loaded. Its LLM reads the user's request and calls the extension's
- * tools (`agent_run` and the others), and the tools talk back to agentd.
- * This is different from the `pi` agent in the pool: that one runs with
- * `--no-extensions` and is only a worker.
- *
- * agentd owns the process, so a dashboard can drive the dispatcher without a TUI:
- * send a prompt, watch the events, change its model, add a new LLM.
- *
- * pi keeps the conversation history on disk. agentd does not copy it; the
- * `messages` method reads it from pi.
- */
-
 import { PiRpc } from '../pi/index.mjs';
 import { dispatcherRules } from '../prompts/index.mjs';
 import { nodeBin, piMcpServers, piPaths } from '../pool/index.mjs';
@@ -29,7 +13,6 @@ import { SessionStore } from './sessions.mjs';
 import { TurnQueue } from './turn-queue.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-// Where node and pi's cli.js are is worked out at each start (pool/install.mjs): the environment first, then the preflight's manifest.
 const nodeForPi = () => process.env.PI_NODE_BIN || nodeBin();
 const piCli = () => {
   if (process.env.PI_CLI) return process.env.PI_CLI;
@@ -48,47 +31,31 @@ const LEAK_CORRECTION =
 
 const log = (...a) => process.stderr.write(`[dispatcher] ${a.join(' ')}\n`);
 
-/** Dialog methods wait for a reply. Nobody is at a TUI, so we cancel them. */
 const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
 
-/** Largest event we forward whole. Bigger ones are cut to a marker. */
 const MAX_EVENT_BYTES = 20_000;
 
 export class Dispatcher {
-  /**
-   * @param {{ cwd: string, project?: string|null, sessionDir?: string, onEvent?: (ev: object) => void }} opts
-   *
-   * With `project` set, the extension runs scoped: every tool call it makes carries
-   * that project, and agentd refuses anything outside it.
-   */
   constructor({ cwd, project = null, sessionDir = SESSION_DIR ?? projectPath(project ?? '_', 'dispatcher-sessions'), onEvent, compactAt = null, provider = null, mcpServers = null, systemPrompt = null }) {
-    /** System prompt text (or a function returning it, read at every start); defaults to the global dispatcher rules. */
     this.systemPrompt = systemPrompt;
-    /** MCP servers (ACP's shape) it starts with, or a function giving them; read at every start. SpecLock Core is one of them. */
     this.mcpServers = mcpServers;
-    /** Whether the process now running was started with servers (a change in what it should have is applied by a restart). */
     this.startedWithMcp = false;
-    /** { id, model } of the device provider it starts with, or a function giving it; null: pi's own models. */
     this.provider = provider;
     this.cwd = cwd;
     this.project = project;
     this.sessionDir = sessionDir;
-    /** The conversations on disk. */
     this.store = new SessionStore(sessionDir);
     this.lastActive = Date.now();
     this.onEvent = onEvent ?? (() => {});
-    /** The pi process and how to talk to it: the one shared client. */
     this.pi = new PiRpc({ label: 'dispatcher', log });
     this.pi.onClose = (code) => this._onClose(code);
     this.pi.addListener((rec) => this._onRecord(rec));
     this.spawnCount = 0;
-    /** Whether a turn runs and the messages that wait for it (see turn-queue.mjs). */
     this.turns = new TurnQueue({
       send: (message) => this.command('prompt', { message }, 120_000),
       onChange: (queued) => this.onEvent({ type: 'dispatcher_queue', queued }),
       log,
     });
-    /** How full the conversation is, and compacting it (see context.mjs). */
     this.ctx = new ContextTracker({
       sessionDir,
       name: this.recordName,
@@ -99,11 +66,8 @@ export class Dispatcher {
       onCompact: (info) => this.onCompact?.({ ...info, project: this.project }),
       sessionFile: { get: () => this.resumeFile, set: (f) => (this.resumeFile = f) },
     });
-    /** Compact the conversation once it holds this many tokens (null: never), checked when a turn ends. */
     this.compactAt = compactAt;
-    /** Called after a compaction, like an executor's. */
     this.onCompact = null;
-    /** Session file to return to after a restart. */
     this.resumeFile = null;
   }
 
@@ -111,17 +75,14 @@ export class Dispatcher {
     return this.turns.busy;
   }
 
-  /** The same, under the names the daemon and the tests use. */
   get streaming() {
     return this.turns.busy;
   }
 
-  /** Messages waiting for the turn to end, oldest first. */
   get queue() {
     return this.turns.items;
   }
 
-  /** The process, while it runs. */
   get child() {
     return this.pi.child;
   }
@@ -134,12 +95,6 @@ export class Dispatcher {
     return this.pi.stderrTail;
   }
 
-  // -- process ------------------------------------------------------------
-
-  /**
-   * Resolves when the process is up AND back on its previous conversation. Callers that arrive while it is still
-   * starting wait for the same start, so none of them reads the empty default conversation.
-   */
   ensureStarted() {
     if (this._starting) return this._starting;
     if (this.child) return Promise.resolve();
@@ -153,9 +108,6 @@ export class Dispatcher {
     mkdirSync(this.cwd, { recursive: true });
     mkdirSync(this.sessionDir, { recursive: true });
 
-    // --no-extensions plus -e: load exactly one extension, whatever the user
-    // installed globally. --no-mcp avoids loading a project's MCP servers.
-    // With servers to give it, the built-in MCP client and the bridge are loaded and nothing else: the same way an executor on pi gets its servers.
     const servers = piMcpServers((typeof this.mcpServers === 'function' ? this.mcpServers() : this.mcpServers) ?? []);
     this.startedWithMcp = Object.keys(servers).length > 0;
     const args = [
@@ -169,7 +121,6 @@ export class Dispatcher {
       '--session-dir',
       this.sessionDir,
     ];
-    // The project's rules for the dispatcher go in as extra system instructions, not as a file in the project.
     if (this.project) {
       const text = typeof this.systemPrompt === 'function' ? this.systemPrompt() : (this.systemPrompt ?? dispatcherRules());
       const rules = injectionFor('pi', text, `dispatcher-${this.project}`);
@@ -190,7 +141,6 @@ export class Dispatcher {
     }
     this.pi.start({ cmd: nodeForPi(), args, cwd: this.cwd, env });
 
-    // After a daemon restart nothing is remembered in memory: go back to the newest conversation.
     if (!this.resumeFile) this.resumeFile = this.store.list().sessions[0]?.file ?? null;
     if (this.resumeFile && existsSync(this.resumeFile)) {
       try {
@@ -221,12 +171,6 @@ export class Dispatcher {
     this.onEvent(compact(rec));
   }
 
-  /**
-   * A model that cannot make a real tool call sometimes writes the call out as plain text (`<｜DSML｜…`, `<function=…>`,
-   * `<parameter=…>`) and goes on to ramble: nothing is executed, and the turn fills with garbage. Seen with a DeepSeek endpoint.
-   * The moment the text shows it the turn is stopped, and the model is told once or twice (not more: a model that keeps
-   * doing it will not stop because it was asked) to make the call for real.
-   */
   _watchForLeak(rec) {
     if (rec.type === 'message_start') this._said = '';
     else if (rec.type === 'message_update' && rec.assistantMessageEvent?.type === 'text_delta') {
@@ -240,7 +184,6 @@ export class Dispatcher {
     }
   }
 
-  /** The turn ended: if it was stopped for that, say so to the model (a few times in a row at most). */
   _afterLeak() {
     if (!this._leaked) {
       this._leakRetries = 0;
@@ -257,32 +200,24 @@ export class Dispatcher {
     this.turns.submit(LEAK_CORRECTION).catch((err) => log(`could not send the correction: ${err.message}`));
   }
 
-  /** The process ended (pi's client already failed what was pending). */
   _onClose(code) {
     const wasStreaming = this.turns.busy;
     this.turns.closed();
     this.onEvent({ type: 'dispatcher_exit', code, wasStreaming, spawns: this.spawnCount });
   }
 
-  /** How full the conversation is: `{ used, size, percent }` or null. */
   get context() {
     return this.ctx.value;
   }
 
-  /** The name this conversation is recorded under (compactions, last size), next to the executors'. */
   get recordName() {
     return `dispatcher:${this.project ?? ''}`;
   }
 
-  /** How many times the current conversation was compacted. */
   compactions() {
     return this.ctx.compactions();
   }
 
-  /**
-   * The dispatcher seen as something a handoff can move to a fresh conversation (core/projects/handoff.mjs asks for exactly
-   * this much): it can be busy, take a prompt and return its reply, start a new conversation and name it.
-   */
   asHandoffTarget() {
     const d = this;
     return {
@@ -309,7 +244,6 @@ export class Dispatcher {
     };
   }
 
-  /** Send a prompt as a turn of its own, and give back what the dispatcher answered: `{ jobId, done }`. */
   _promptAndWait(text, { timeoutMs = 300_000 } = {}) {
     const done = (async () => {
       await this.ensureStarted();
@@ -329,8 +263,6 @@ export class Dispatcher {
     this.lastActive = Date.now();
     return this.pi.command(type, params, timeoutMs);
   }
-
-  // -- state --------------------------------------------------------------
 
   async state() {
     if (!this.child) {
@@ -354,10 +286,6 @@ export class Dispatcher {
     };
   }
 
-  // -- models -------------------------------------------------------------
-
-  /** Models the dispatcher can use now, with the current choice. */
-  /** pi reads models.json and auth.json once, at start. True when either changed after that. */
   _configChanged() {
     if (!this.child || !this.startedAt) return false;
     return ['models.json', 'auth.json'].some((n) => {
@@ -370,7 +298,6 @@ export class Dispatcher {
   }
 
   async models() {
-    // A provider added to pi outside agentd shows up here: restart (when idle) so pi reloads its files.
     if (this._configChanged() && !this.turns.busy) {
       log('pi config changed since start, restarting the dispatcher to pick it up');
       await this.restart().catch((err) => log(`restart for new config failed: ${err.message}`));
@@ -381,10 +308,8 @@ export class Dispatcher {
     try {
       levels = (await this.command('get_available_thinking_levels'))?.levels ?? null;
     } catch {
-      /* optional */
     }
     const cur = st?.model ? `${st.model.provider}/${st.model.id}` : null;
-    // pi lists every model it knows. Only the ones with credentials can answer.
     const usable = usablePiProviders();
     const all = list?.models ?? [];
     const shown = all.filter((m) => usable.has(m.provider) || `${m.provider}/${m.id}` === cur);
@@ -421,27 +346,20 @@ export class Dispatcher {
     return this.state();
   }
 
-  // -- conversation -------------------------------------------------------
-
-  /** Start a turn. Returns at once; progress arrives through onEvent. */
   async prompt(message) {
     await this.ensureStarted();
     if (typeof message !== 'string' || !message.trim()) throw new Error('message is required');
-    // A turn is running: the message waits its turn (first come, first served).
     return this.turns.submit(message);
   }
 
-  /** Take a waiting message back (a person changed their mind). */
   dequeue(index) {
     return this.turns.take(index);
   }
 
-  /** Move a waiting message to the front (it goes next, when the turn ends). */
   promote(index) {
     return this.turns.promote(index);
   }
 
-  /** Drop every queued message waiting behind the active turn. */
   clearQueue() {
     const cleared = this.turns.items.length;
     this.turns.clear();
@@ -450,7 +368,6 @@ export class Dispatcher {
 
   async abort() {
     if (!this.child) return { aborted: false, reason: 'not running' };
-    // Stop means stop: what was waiting behind the turn is dropped too.
     this.turns.clear();
     await this.command('abort');
     return { aborted: true };
@@ -469,14 +386,12 @@ export class Dispatcher {
     return this.state();
   }
 
-  /** Full history, as pi stores it. */
   async messages() {
     await this.ensureStarted();
     const data = await this.command('get_messages', {}, 60_000);
     return { messages: data?.messages ?? [], turns: await this._turns() };
   }
 
-  /** How long each turn of the conversation in use took (see SessionStore.turns). */
   async _turns() {
     try {
       const file = (await this.state())?.sessionFile;
@@ -486,25 +401,18 @@ export class Dispatcher {
     }
   }
 
-  /** Name a conversation (pi has no rename of its own); an empty label removes the name. */
   renameSession(file, label, opts) {
     return this.store.rename(file, label, opts);
   }
 
-  /** Delete a conversation and its name. The one in use cannot be deleted. */
   deleteSession(file) {
     return this.store.remove(file, this.resumeFile);
   }
 
-  /** Conversation files of the dispatcher, newest first. */
   sessions() {
     return this.store.list(this.resumeFile);
   }
 
-  /**
-   * Restart the process. Used after models.json changes, because pi reads that
-   * file when it starts. The conversation returns through the session file.
-   */
   async restart() {
     if (this.turns.busy) throw new Error('dispatcher is working on a prompt; abort it first');
     if (this.child) {
@@ -512,7 +420,6 @@ export class Dispatcher {
         const st = await this.command('get_state');
         if (st?.sessionFile) this.resumeFile = st.sessionFile;
       } catch {
-        /* keep the last known file */
       }
     }
     await this.shutdown();
@@ -527,10 +434,8 @@ export class Dispatcher {
     try {
       child.stdin.end();
     } catch {
-      /* ignore */
     }
     const timer = setTimeout(() => killTree(child), 3000);
-    // bounded: a process that will not go cannot hold whoever waits for this (the idle sweep, the daemon's own exit) for good
     let giveUp;
     await Promise.race([closed, new Promise((resolve) => (giveUp = setTimeout(resolve, 8000)))]);
     clearTimeout(timer);
@@ -542,10 +447,6 @@ function modelRef(m) {
   return { value: `${m.provider}/${m.id}`, provider: m.provider, id: m.id, name: m.name ?? m.id };
 }
 
-/**
- * Keep events small. Streaming text is cut down to the delta, and any other
- * event over the size limit is replaced by a marker.
- */
 function compact(rec) {
   if (rec.type === 'message_update') {
     const ev = rec.assistantMessageEvent;
@@ -556,8 +457,6 @@ function compact(rec) {
   }
   const size = JSON.stringify(rec).length;
   if (size > MAX_EVENT_BYTES) {
-    // A tool's end is how a page learns that a task came back: keep who, whether it failed and the start of the text,
-    // so a long reply does not leave the dispatch showing "in progress" until the whole turn is over.
     if (rec.type === 'tool_execution_end') {
       const parts = Array.isArray(rec.result?.content) ? rec.result.content : [];
       const text = parts.map((c) => (c?.type === 'text' ? String(c.text ?? '') : '')).join('\n').slice(0, 6000);

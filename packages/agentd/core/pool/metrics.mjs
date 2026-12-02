@@ -1,9 +1,6 @@
-/** What a finished run looks like in numbers, and the health signals the scheduler infers from it. */
-
 import { flattenOptions } from './config.mjs';
 import { noteSession } from './store.mjs';
 
-/** Numeric view of a run. Token counts are only present when the agent reports them. */
 export function runMetrics(agent, run) {
   const ended = run.endedAt ?? Date.now();
   const durationMs = ended - run.startedAt;
@@ -47,14 +44,11 @@ export function runMetrics(agent, run) {
     cost: run.cost,
     logFile: run.logFile,
     error: run.error,
-    // How the run ended: done, failed, timeout, cancelled. `forced`: the process had to be killed to end it.
     outcome,
-    // Who the failure comes from: 'cli' (its own error, forwarded as it came) or 'agentd' (we report it).
     failureSource: run.error ? (run.errorSource ?? 'agentd') : null,
     forced: Boolean(run.forced),
   };
 
-  // Kept per session, so an idle executor still shows how full its conversation is.
   if (run.context && run.sessionId) noteSession(agent.name, run.sessionId, { context: run.context });
 
   const attention = deriveAttention(agent, run, metrics);
@@ -73,14 +67,6 @@ function outcomeOf(run) {
   return run.stopReason === 'cancelled' ? 'cancelled' : 'done';
 }
 
-/**
- * Health signals the scheduler can infer on its own.
- *
- * These deliberately need no cooperation from the agent: they come from the
- * protocol result, our own timers and the context usage the agent reports.
- * `source: 'system'` marks them as inferred, so a future agent-reported signal
- * can be told apart from these.
- */
 function deriveAttention(agent, run, m) {
   const out = [];
   const add = (code, severity, text) => out.push({ code, severity, source: 'system', text });

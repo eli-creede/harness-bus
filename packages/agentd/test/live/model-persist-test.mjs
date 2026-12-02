@@ -1,15 +1,3 @@
-/**
- * Model behaviour regression.
- *
- * 1. per-session isolation: two sessions keep different models at the same time
- * 2. persistence: the model survives the agent process being restarted
- *
- * dsh and pi reset a resumed session to the default model, so the pool keeps its
- * own copy and re-applies it. mcode stores it natively.
- *
- * Usage: node test/live/model-persist-test.mjs [agent]
- */
-
 import { execFileSync } from 'node:child_process';
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
@@ -18,7 +6,6 @@ const CLIENT_URL = new URL('../../client/index.mjs', import.meta.url).href;
 const TYPE = process.argv[2] || 'dsh';
 console.log(`\n=== model isolation + persistence: ${TYPE} ===\n`);
 
-// --- per-session isolation ------------------------------------------------
 const s = await Scheduler.open();
 const proj = await s.tempProject({ type: TYPE });
 const AG = proj.key;
@@ -26,7 +13,6 @@ const AG = proj.key;
 const models = await s.models(AG);
 const modelOpt = models.configOptions.find((o) => o.id === 'model');
 const values = modelOpt.options.map((o) => o.value);
-// mcode rejects one advertised option with "Internal error", so use the tail.
 const mB = values[values.length - 1];
 const mA = values[values.length - 2] ?? values[0];
 
@@ -49,7 +35,6 @@ check('model survives a prompt', stillA === mA);
 
 s.close();
 
-// --- persistence across a process restart ---------------------------------
 console.log('\n  restarting the daemon…');
 const stopped = stopDaemon();
 console.log(`  ${stopped ? 'daemon stopped' : 'no daemon was running'}`);
@@ -70,7 +55,6 @@ console.log(
     : '\n=> ✓ MODELS ARE PER-SESSION AND SURVIVE RESTART',
 );
 
-/** Kill the daemon (Windows) so the next connect spawns a fresh one. */
 function stopDaemon() {
   stopDaemonViaPowerShell();
   const deadline = Date.now() + 8000;
@@ -104,6 +88,5 @@ function stopDaemonViaPowerShell() {
       { stdio: 'ignore', timeout: 20_000 },
     );
   } catch {
-    /* nothing running */
   }
 }

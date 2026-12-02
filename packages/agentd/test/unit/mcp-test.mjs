@@ -1,8 +1,3 @@
-/**
- * MCP servers handed to executors: validation, the pi form, what a status row shows, and that sessions pass them on
- * (new and resume). No process, no model.
- */
-
 import '../lib/isolate.mjs';
 import { cleanMcpServers, describeMcpServers, mcpServersOf } from '../../core/pool/mcp.mjs';
 import { piMcpServers } from '@harness-bus/drivers';
@@ -50,7 +45,6 @@ check('pi form: http becomes url/headers', pi.h.url === 'https://e.com/mcp' && p
 const shown = JSON.stringify(describeMcpServers([stdio]));
 check('a status row shows names and kinds only', shown === '[{"name":"speclock","kind":"stdio"}]' && !shown.includes('SPECLOCK_HOME') && !shown.includes('.key'));
 
-// Sessions put the servers in session/new and in session/resume.
 const calls = [];
 const agent = { name: 't', type: 'dsh', custom: true, spec: { mcpServers: () => [stdio], defaultCwd: 'C:/w', type: 'dsh' }, child: {}, busy: false };
 const request = async (method, params) => {

@@ -1,12 +1,3 @@
-/**
- * Streaming + metrics regression, straight against the daemon.
- *
- * Verifies that progress events arrive while a run is in flight, that `tail`
- * exposes partial output, and that metrics are populated.
- *
- * Usage: node test/live/stream-test.mjs [agent]
- */
-
 import { Scheduler, check } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'pi';
@@ -30,7 +21,6 @@ const off = s.c.on('progress', (ev) => {
 
 const startedAt = Date.now();
 
-// Poll mid-flight.
 for (const wait of [1200, 2000]) {
   await new Promise((r) => setTimeout(r, wait));
   const snap = await s.tail(AG, started.jobId);
@@ -39,8 +29,6 @@ for (const wait of [1200, 2000]) {
   );
 }
 
-// waitFor checks already-delivered events too, so a run that finished while we
-// were polling its tail is not missed.
 const doneEvent = await s.c.waitFor('job.done', (ev) => ev.jobId === started.jobId, 180_000);
 if (doneEvent.error) throw new Error(doneEvent.error);
 const final = doneEvent.result;

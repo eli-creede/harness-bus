@@ -1,12 +1,3 @@
-/**
- * Stopping a pi executor works: the turn and its running tool end, and the run is recorded as cancelled.
- * (The pi adapter used to ignore session/cancel, so stopping a pi executor did nothing.) Real pi and a real model,
- * in-process: the shared daemon is not involved.
- *
- * Checks: a long tool call is under way; cancel by run id; the run ends within seconds, not at the end of the tool
- * (40 s); it ends as cancelled and not forced; the same process then takes the next prompt.
- */
-
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

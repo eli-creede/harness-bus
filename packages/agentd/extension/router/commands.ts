@@ -1,5 +1,3 @@
-/** The slash commands: interactive pickers that cannot be expressed as a tool call. */
-
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { agentNames, daemon } from "./daemon.ts";
 import { flatten, fullMetrics } from "./format.ts";

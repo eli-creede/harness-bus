@@ -1,19 +1,8 @@
-/**
- * A tool call that never ends (a dev server run in the foreground) is cancelled after a while. Fake ACP agent, no real CLI.
- *
- * Checks:
- *   1. a tool call that ends within the limit is left alone, whatever the idle limit
- *   2. a tool call that stays open with the agent saying nothing is cancelled once the stuck limit has passed, and the
- *      agent is told to cancel
- *   3. the error names the command and says it is most likely one that never ends, and that a process may be left
- *   4. while it is stuck, the executor's row says how long it has been quiet
- */
-
 import '../lib/isolate.mjs';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-process.env.AGENTD_STUCK_TOOL_MS = '1500'; // read when the pool loads
+process.env.AGENTD_STUCK_TOOL_MS = '1500';
 process.env.AGENTD_CANCEL_GRACE_MS = '500';
 const { buildInstance } = await import('../../core/pool/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
@@ -102,7 +91,7 @@ const permSnap = a.tail(permRun.metrics?.jobId);
 check('permission auto-grant is recorded on the run snapshot', permSnap?.permissionsGranted === 1, JSON.stringify(permSnap));
 
 const t0 = Date.now();
-const pending = run('stuck', 4000); // the idle limit sets how often the run is looked at
+const pending = run('stuck', 4000);
 await new Promise((r) => setTimeout(r, 900));
 const quiet = a.quietMs;
 check('while a tool call is open the executor says how long it has been quiet', quiet > 0 && quiet < 1500, `${quiet} ms`);

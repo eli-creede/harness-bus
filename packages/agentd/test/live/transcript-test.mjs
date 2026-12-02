@@ -1,20 +1,3 @@
-/**
- * Transcript regression.
- *
- * agentd records each conversation it carries, so a dashboard can show the content
- * of a session without asking the agent for its history.
- *
- * Checks:
- *   1. a run writes a user entry and an assistant entry
- *   2. entries have increasing seq numbers and the right text
- *   3. afterSeq returns only newer entries
- *   4. a second run extends the same session
- *   5. a session that agentd never ran reports recorded:false
- *   6. the record is still there after a daemon restart
- *
- * Usage: node test/live/transcript-test.mjs [agent]
- */
-
 import { Scheduler, check, stopDaemon } from '../lib/scheduler.mjs';
 
 const TYPE = process.argv[2] || 'dsh';
@@ -53,7 +36,6 @@ check('new entries are the second turn', t2.entries.some((e) => /BETA/i.test(e.t
 const tail = await s.c.call('transcript', { agent: AG, sessionId: r1.sessionId, tail: true, limit: 1 });
 check('tail returns the last entry', tail.entries.length === 1 && tail.entries[0].seq === tail.total);
 
-// Without sessionId the active session is used.
 const active = await s.c.call('transcript', { agent: AG });
 check('default is the active session', active.sessionId === r1.sessionId);
 

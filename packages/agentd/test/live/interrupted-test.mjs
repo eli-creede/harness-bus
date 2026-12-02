@@ -1,18 +1,3 @@
-/**
- * A task the daemon never finished leaves a trace.
- *
- * Checks, on the journal itself:
- *   1. a task that started and ended is not reported; one that only started is
- *   2. a half-written last line does not break the pass
- *   3. each lost task is reported once, and the executor keeps a notice until it gets new work
- * and on a real daemon killed while a task was on the books:
- *   4. at startup it writes an `interrupted` receipt and shows the notice on the executor
- *   5. a second restart does not report or record it again
- *
- * No agent runs, so no CLI and no tokens are involved. It makes a data directory and a daemon of its own, so it does not
- * touch the shared ones, and removes both at the end.
- */
-
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,13 +11,12 @@ const J = await import('../../core/records/journal.mjs');
 
 console.log('\n=== interrupted tasks ===\n');
 
-// -- the journal ---------------------------------------------------------------
 const journalOf = (project) => join(projectDir(project), 'journal.jsonl');
 J.journalStart({ jobId: 'j1', agent: 'p~a', project: 'p', prompt: 'first' });
 J.journalStart({ jobId: 'j2', agent: 'p~b', project: 'p', prompt: 'second' });
 J.journalStart({ jobId: 'j3', agent: 'p~a', project: 'p', prompt: 'third' });
 J.journalEnd('j2');
-appendFileSync(journalOf('p'), '{"kind":"start","jobId":"j4","age'); // cut off mid-write
+appendFileSync(journalOf('p'), '{"kind":"start","jobId":"j4","age');
 
 const lost = J.reconcileJournal();
 check('only tasks without an end are reported', lost.map((j) => j.jobId).sort().join() === 'j1,j3', lost.map((j) => j.jobId).join());
@@ -42,7 +26,6 @@ check('the journal is empty afterwards, so nothing is reported twice', readFileS
 J.clearInterrupted('p~a');
 check('new work for the executor clears the notice', J.interruptedOf('p~a') === null);
 
-// -- a real daemon -------------------------------------------------------------
 mkdirSync(projectDir('ip'), { recursive: true });
 writeFileSync(
   journalOf('ip'),
@@ -54,13 +37,11 @@ writeFileSync(
     .map((r) => JSON.stringify({ ts: new Date().toISOString(), ...r }))
     .join('\n') + '\n',
 );
-// the executor's conversation, where the lost task's prompt was written before the daemon died
 mkdirSync(join(projectDir('ip'), 'transcripts', 'e'), { recursive: true });
 writeFileSync(
   join(projectDir('ip'), 'transcripts', 'e', 'S1.jsonl'),
   JSON.stringify({ ts: new Date().toISOString(), role: 'user', jobId: 'lost-1', text: 'rebuild the login module' }) + '\n',
 );
-// the project the executor lives in: executors only exist inside one
 writeFileSync(
   join(projectDir('ip'), 'project.json'),
   JSON.stringify({ id: 'ip', name: 'ip', root: dir, createdAt: new Date().toISOString(), instances: [{ id: 'e', type: 'dsh', dir: '.', role: null }] }),
@@ -80,7 +61,7 @@ check('the executor conversation says the task was interrupted', err.length === 
 
 const { pid } = await s.hello();
 s.close();
-process.kill(pid); // an unclean stop
+process.kill(pid);
 await new Promise((r) => setTimeout(r, 1500));
 s = await Scheduler.open();
 rs = await receipts();
@@ -89,12 +70,11 @@ check('the notice survives the restart', (await row())?.interrupted?.jobId === '
 check('the conversation gets the message once, not on every restart', (await convo()).filter((e) => e.role === 'error').length === 1);
 
 s.close();
-await stopDaemon(); // the daemon of this test only: its pipe and data directory are its own
+await stopDaemon();
 await new Promise((r) => setTimeout(r, 500));
 try {
   rmSync(dir, { recursive: true, force: true });
 } catch {
-  /* left in the temp folder */
 }
 console.log(process.exitCode ? '\n=> ✗ INTERRUPTED TASKS BROKEN' : '\n=> ✓ INTERRUPTED TASKS OK');
 process.exit(process.exitCode ?? 0);

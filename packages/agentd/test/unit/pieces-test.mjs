@@ -1,16 +1,3 @@
-/**
- * What an agent says and thinks is written into the transcript in the order it happened, between its tool calls.
- * Fake ACP agent, no real CLI.
- *
- * Checks:
- *   1. text and reasoning said before a tool call come out as pieces ahead of it; what is said afterwards, after it
- *   2. the final entry holds only what was left, and carries how the run ended
- *   3. the reply handed back to the caller is still the whole text
- *   4. while the run goes on, the live tail offers only what is not in the transcript yet
- *   5. a run that ends on a tool call still gets its final entry (empty text); a run with no tool calls is one entry
- *   6. a failed run keeps what was said so far as pieces
- */
-
 import '../lib/isolate.mjs';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,7 +72,6 @@ const run = (t) => a.startPrompt(t, { timeoutMs: 20_000 }).done.then((r) => r, (
 const entries = (sid) => readTranscript('pieces-test', sid, { limit: 200 }).entries;
 const brief = (es) => es.map((e) => (e.role === 'assistant' ? `a${e.piece ? '~' : ''}:${e.text}` : e.role === 'tool' ? `tool:${e.status}` : e.role === 'thought' ? `th:${e.text}` : e.role)).join(' | ');
 
-// 1, 2, 3
 const r = await run('steps');
 const es = entries(r.sessionId).filter((e) => e.role !== 'user');
 console.log('  ', brief(es));
@@ -97,7 +83,6 @@ check('the final entry holds only what was left, and how the run ended', last.ro
 check('every piece says when it began', es.filter((e) => e.role === 'assistant').every((e) => Date.parse(e.startedAt) > 0));
 check('the caller still gets the whole reply', r.text === "I'll start by looking around. Now step two. All done.", JSON.stringify(r.text));
 
-// 4: the live tail during the run
 const p = a.startPrompt('slow', { timeoutMs: 20_000 });
 await new Promise((res) => setTimeout(res, 400));
 const tail = a.tail(p.jobId);
@@ -105,7 +90,6 @@ await p.done;
 const doneTail = a.tail(p.jobId);
 check('the live tail offers only what is not in the transcript yet (full text only once finished)', tail.pendingText === 'second part so far' && !('text' in tail) && doneTail.text === 'first part. second part so far', JSON.stringify(tail.pendingText));
 
-// 5
 const e1 = await run('ends-on-tool');
 const f1 = entries(e1.sessionId).filter((e) => e.role !== 'user' && e.text !== 'first part.' ).slice(-3);
 check('a run that ends on a tool call still gets its final entry, with no text', f1.at(-1).role === 'assistant' && !f1.at(-1).piece && f1.at(-1).text === '' && f1.at(-1).stopReason === 'end_turn', brief(f1));
@@ -113,7 +97,6 @@ const e2 = await run('plain');
 const f2 = entries(e2.sessionId).filter((e) => e.role !== 'user').slice(-1)[0];
 check('a run with no tool calls is one entry with the whole text', f2.role === 'assistant' && !f2.piece && f2.text === 'just an answer');
 
-// 6
 const bad = await run('dies');
 const f3 = entries(a.sessionId).filter((e) => e.role !== 'user').slice(-5);
 check('a failed run keeps what was said so far, in order', f3.map((e) => e.role).join() === 'assistant,tool,tool,assistant,error' && f3[0].text === 'half an answer.' && f3[3].text === 'and then', brief(f3));

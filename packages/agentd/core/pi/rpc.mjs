@@ -1,28 +1,9 @@
-/**
- * Talking to pi in RPC mode: the one place that knows how.
- *
- * pi runs as `pi --mode rpc`: JSON lines on stdin and stdout. We send `{ id, type, ...params }`, pi answers with
- * `{ type: 'response', id, success, data | error }` and pushes events (`agent_start`, `message_update`,
- * `tool_execution_*`, `agent_settled`, ...) in between.
- *
- * Two things use it: the project dispatcher (core/dispatcher/index.mjs) and the adapter that makes a pi look like an ACP
- * agent (pi-adapter/acp-adapter.mjs, a separate process). Both used to carry their own copy of this, and the copies
- * drifted: one read the context figure wrongly, one did not implement cancel, only one could compact. Everything
- * that is the same for both lives here; what differs (session files, queues, ACP) stays with them.
- *
- * Node built-ins only, because the adapter loads this too.
- */
-
 import { spawn } from 'node:child_process';
 import { killTree } from '../base/index.mjs';
 
 const defaultLog = (...a) => process.stderr.write(`[pi-rpc] ${a.join(' ')}\n`);
 
 export class PiRpc {
-  /**
-   * @param {{ label?: string, log?: (...a: any[]) => void }} [opts]
-   *   label: how errors name pi ("dispatcher", "pi"), e.g. `dispatcher get_state failed: ...`
-   */
   constructor({ label = 'pi', log = defaultLog } = {}) {
     this.label = label;
     this.log = log;
@@ -32,11 +13,9 @@ export class PiRpc {
     this.pending = new Map();
     this.listeners = new Set();
     this.settledWaiters = [];
-    /** A turn is running: from `agent_start` to `agent_settled` (and while pi is gone: false). */
     this.streaming = false;
     this.stderrTail = '';
     this.lastError = null;
-    /** Called when the process ends, after its pending requests were failed. */
     this.onClose = null;
   }
 
@@ -44,9 +23,6 @@ export class PiRpc {
     return Boolean(this.child);
   }
 
-  // -- process --------------------------------------------------------------
-
-  /** Start `cmd args...`. The caller decides every flag: pi is started differently for a dispatcher and an executor. */
   start({ cmd, args, cwd, env }) {
     if (this.child) throw new Error(`${this.label} is already running`);
     const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
@@ -82,24 +58,16 @@ export class PiRpc {
     return child;
   }
 
-  /** End the process: close its input, then kill it. */
   stop() {
     const child = this.child;
     if (!child) return;
     try {
       child.stdin.end();
-      killTree(child); // with what it started: its tools, and the MCP servers it loaded
+      killTree(child);
     } catch {
-      /* already gone */
     }
   }
 
-  // -- messages -------------------------------------------------------------
-
-  /**
-   * Every record that is not the answer to a command goes to these, as the parsed object. A listener runs for the
-   * life of the process; call the function this returns to remove it.
-   */
   addListener(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -115,7 +83,6 @@ export class PiRpc {
     this.handle(rec);
   }
 
-  /** One parsed record from pi (also the entry point for a test that plays pi). */
   handle(rec) {
     if (rec.type === 'response' && rec.id != null && this.pending.has(rec.id)) {
       const { resolve } = this.pending.get(rec.id);
@@ -145,7 +112,6 @@ export class PiRpc {
     }
   }
 
-  /** Send a command; resolves with the `data` of pi's answer, rejects when it fails, times out or pi exits. */
   command(type, params = {}, timeoutMs = 60_000) {
     if (!this.child) return Promise.reject(new Error(`${this.label} is not running`));
     const id = `rpc-${this.nextId++}`;
@@ -169,7 +135,6 @@ export class PiRpc {
     });
   }
 
-  /** Resolves at the next `agent_settled`. Rejects after `timeoutMs` (0: never), or when pi exits first. */
   waitSettled(timeoutMs = 600_000) {
     return new Promise((resolve, reject) => {
       const timer = !timeoutMs ? null : setTimeout(() => {
@@ -186,18 +151,14 @@ export class PiRpc {
     });
   }
 
-  // -- what pi can do, by name ---------------------------------------------------
-
   state() {
     return this.command('get_state', {}, 60_000);
   }
 
-  /** pi's own statistics: `{ contextUsage, tokens, cost, ... }`. */
   stats(timeoutMs = 30_000) {
     return this.command('get_session_stats', {}, timeoutMs);
   }
 
-  /** How full the conversation is: `{ used, size, percent }`, or null when pi does not say. */
   async context() {
     return PiRpc.contextOf(await this.stats());
   }
@@ -207,12 +168,10 @@ export class PiRpc {
     return c && c.percent != null ? { used: c.tokens ?? null, size: c.contextWindow ?? null, percent: +c.percent.toFixed(1) } : null;
   }
 
-  /** Ask pi to compact the conversation (summarise the older part). */
   compact(timeoutMs = 600_000) {
     return this.command('compact', {}, timeoutMs);
   }
 
-  /** Stop the turn that is running, and its running tool. */
   abort(timeoutMs = 30_000) {
     return this.command('abort', {}, timeoutMs);
   }

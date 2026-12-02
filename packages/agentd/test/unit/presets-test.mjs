@@ -1,12 +1,3 @@
-/**
- * Scene presets and project-level prompt switching/overrides:
- *   1. built-in presets ("software-dev", "multi-agent-arena") load cleanly from contexts/
- *   2. editing a built-in preset writes only to presets.json (modified=true), and resetPreset restores the built-in text
- *   3. custom presets can be created and removed; built-in presets cannot be removed
- *   4. project creation & switching apply preset + append/override rules to both dispatcher and executors immediately
- *   5. the dispatcher is denied preset.save, preset.reset and preset.remove
- */
-
 import '../lib/isolate.mjs';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,7 +32,6 @@ const throws = (fn) => {
   }
 };
 
-// 1. Built-in presets
 const initial = listPresets();
 check('four built-in presets exist by default (software-dev, multi-agent-arena, media-studio, benchmark-evolution)', initial.map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio,benchmark-evolution');
 check('built-ins start unmodified with full dispatcher & executor rules', initial.every((p) => p.builtIn && !p.modified && p.dispatcherPrompt.length > 200 && p.executorPrompt.length > 200));
@@ -49,7 +39,6 @@ check('arena preset carries anti-cheat sandbox and omniscient commentary rules',
 check('media-studio preset carries editorial pipeline and fact-checking anti-AI-cliche rules', /执行主编/.test(getPreset('media-studio').dispatcherPrompt) && /事实可溯源/.test(getPreset('media-studio').executorPrompt));
 check('benchmark-evolution preset carries generational loop, blind review and discrimination diagnosis rules', /评测进化总控/.test(getPreset('benchmark-evolution').dispatcherPrompt) && /区分度/.test(getPreset('benchmark-evolution').dispatcherPrompt) && /信任域/.test(getPreset('benchmark-evolution').executorPrompt));
 
-// 2. Editing & resetting a built-in preset
 const edited = savePreset({
   id: 'multi-agent-arena',
   name: '多智能体竞技博弈（改）',
@@ -63,7 +52,6 @@ check('built-in preset cannot be deleted', /built-in preset/.test(throws(() => r
 const restored = resetPreset('multi-agent-arena');
 check('resetPreset restores original built-in text and clears modified flag', restored.builtIn && !restored.modified && restored.name === '多智能体竞技博弈' && /赛事总导演/.test(restored.dispatcherPrompt));
 
-// 3. Custom preset lifecycle & validation
 check('invalid preset id is refused', /preset id/.test(throws(() => savePreset({ id: 'Bad Id', name: 'x', dispatcherPrompt: 'a', executorPrompt: 'b' })) ?? ''));
 check('empty prompt is refused', /dispatcherPrompt/.test(throws(() => savePreset({ id: 'custom-1', name: 'x', dispatcherPrompt: '  ', executorPrompt: 'b' })) ?? ''));
 const custom = savePreset({
@@ -75,7 +63,6 @@ const custom = savePreset({
 });
 check('custom preset is listed after built-ins', !custom.builtIn && listPresets().map((p) => p.id).join() === 'software-dev,multi-agent-arena,media-studio,benchmark-evolution,debate-club');
 
-// 4. Project-level switching, append & override
 const workA = join(root, 'work-a');
 const workB = join(root, 'work-b');
 mkdirSync(workA, { recursive: true });
@@ -113,7 +100,6 @@ projects.addInstance('bench', { id: 'cleaner', type: 'dsh', dir: '.', template: 
 const benchAgents = Object.fromEntries(projects.instancesOf('bench').map((a) => [a.shortId, a]));
 check('benchmark-evolution executors assemble base trust-domain rules with all 4 role templates cleanly', /基准架构师的工作方式/.test(benchAgents.designer.rules) && /受测模型选手的工作方式/.test(benchAgents.contestant.rules) && /评测主审官的工作方式/.test(benchAgents.judge.rules) && /换代清场员的工作方式/.test(benchAgents.cleaner.rules) && /信任域边界/.test(benchAgents.contestant.rules));
 
-// Live switch of project preset + override mode updates both dispatcher rules and existing executor rules immediately
 projects.setProjectPrompts('arena', {
   preset: 'debate-club',
   prompts: { dispatcherMode: 'override', dispatcherPrompt: '# 本项目独立主席规则', executorMode: 'append', executorPrompt: '发言限 500 字。' },
@@ -125,7 +111,6 @@ check('presetUsers tracks projects using a preset', projects.presetUsers('debate
 projects.setProjectPrompts('arena', { preset: 'software-dev', prompts: null });
 check('custom preset can be removed once unused', removePreset('debate-club').removed && listPresets().length === 4);
 
-// 5. Security: dispatcher may not touch presets
 for (const op of ['preset.save', 'preset.reset', 'preset.remove']) {
   check(`dispatcher is denied ${op}`, /dispatcher cannot do/.test(throws(() => scopeArgs(op, { caller: 'dispatcher', project: 'soft', id: 'x' })) ?? ''));
 }

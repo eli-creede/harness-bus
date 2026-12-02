@@ -1,17 +1,3 @@
-/**
- * MCP servers an executor is given. agentd does not know what the servers are for (SpecLock Core is one of them): an
- * instance carries a list in ACP's own shape and agentd hands it to the CLI each time a session starts or is resumed.
- * Nothing is written into the project or into the CLI's own configuration.
- *
- *   stdio  { name, command, args: [], env: [{ name, value }] }
- *   http   { type: "http", name, url, headers: [{ name, value }] }
- *
- * A CLI starts the servers of a session only if it was handed them in that very request (`session/resume` included),
- * which the drivers' probes (packages/drivers/probes) check for mcode, dsh, opencode, claude, codex, kimi and agy. pi has no such parameter: its
- * driver turns the servers into AGENTD_MCP_SERVERS and the adapter loads them through `pi-adapter/mcp-bridge.ts`.
- */
-
-/** ACP's server list in pi's own mcp.json shape (for a pi process that is not an executor: the dispatcher). */
 export { piMcpServers } from '@harness-bus/drivers';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -25,7 +11,6 @@ const pairs = (v, what) => {
   });
 };
 
-/** Check a list from a request or a saved file and return it in ACP's shape. Throws a readable error. */
 export function cleanMcpServers(list) {
   if (list == null || (Array.isArray(list) && !list.length)) return [];
   if (!Array.isArray(list)) throw new Error('mcpServers must be a list');
@@ -47,12 +32,9 @@ export function cleanMcpServers(list) {
   });
 }
 
-/** An instance's servers: a list, or a function giving it (read again each time, so an edit applies at once). */
 export const mcpServersOf = (spec) => cleanMcpServers(typeof spec?.mcpServers === 'function' ? spec.mcpServers() : spec?.mcpServers);
 
-/** For `session/new` and `session/resume`. */
 export const acpMcpServers = mcpServersOf;
 
-/** What a status row may show: names and kinds, never an environment or a header (they can hold keys). */
 export const describeMcpServers = (list) =>
   cleanMcpServers(list).map((s) => ({ name: s.name, kind: s.type === 'http' ? 'http' : 'stdio' }));

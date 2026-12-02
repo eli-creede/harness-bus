@@ -1,14 +1,3 @@
-/**
- * A project's dispatcher can start with a provider kept on this device. A small local server stands in for the provider,
- * so no real key or model is needed (the dispatcher's pi does call it).
- *
- *   1. the choice is stored and shown in the project list
- *   2. the provider is "in use" and cannot be removed
- *   3. the dispatcher's request reaches the provider's address with its key, and its model is the chosen one
- *
- * Usage: node test/live/dispatcher-provider-test.mjs      (against a private daemon: scripts/run-isolated.mjs)
- */
-
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,7 +43,6 @@ try {
   try {
     rmSync(root, { recursive: true, force: true });
   } catch {
-    /* left in the temp folder */
   }
   server.close();
   s.close();

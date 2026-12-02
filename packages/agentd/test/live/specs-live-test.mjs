@@ -1,17 +1,3 @@
-/**
- * An executor's role in SpecLock Core, against the real Core (set up and started by agentd in a folder of its own, on a
- * port of its own). Skipped when there is no Core checkout with its environment built next to this repository.
- *
- * Checks:
- *   1. nothing is started or set up until a role is picked
- *   2. creating an executor with a role makes a project in Core, a key bound to it, and puts the MCP server in the executor
- *      (the entry names the key file, never the key) and the role's rules in its prompt
- *   3. the key works and is the role and the project that were asked for; another project's executor has another project
- *   4. a role that is not one is refused before anything is made; a duplicate name leaves no key behind
- *   5. changing the role replaces the key; "none" takes it away and the executor is left without the server
- *   6. removing an executor revokes its key
- */
-
 import '../lib/isolate.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
@@ -19,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 process.env.AGENTD_SPECLOCK_PORT = '47833';
-// The test runs in a data folder of its own, so the Core the scaffold fetched (or one next to the repository) is looked for in the real places and handed over by name.
 {
   const here = dirname(fileURLToPath(import.meta.url));
   const real = [join(here, '..', '..', 'data', 'global', 'tools', 'speclock-core'), join(here, '..', '..', '..', '..', '..', 'speclock-core')].find((d) => existsSync(join(d, 'pyproject.toml')) && existsSync(join(d, '.venv')));
@@ -44,7 +29,6 @@ const keysDir = join(GLOBAL_DIR, '.speclock', 'keys');
 const keyFiles = () => (existsSync(keysDir) ? readdirSync(keysDir).filter((f) => f.endsWith('.key') && !f.startsWith('viewer--')).sort() : []);
 
 try {
-  // 1
   check('before a role is picked nothing is set up', !s0.setUp && !s0.running && !existsSync(join(GLOBAL_DIR, '.speclock')));
 
   const rootA = mkdtempSync(join(tmpdir(), 'specs-a-'));
@@ -53,13 +37,11 @@ try {
   await ops['project.create']({ id: 'shop', name: 'Shop', root: rootA });
   await ops['project.create']({ id: 'blog', name: 'Blog', root: rootB });
 
-  // 4 (first, before any key exists)
   let refused = '';
   await ops['project.addInstance']({ project: 'shop', id: 'x', type: 'dsh', dir: '.', spec: 'god' }).catch((e) => (refused = e.message));
   check('a role that is not one is refused', /unknown SpecLock role/.test(refused), refused);
   check('…and nothing was made for it', !pool.has('shop~x') && !existsSync(join(GLOBAL_DIR, '.speclock')));
 
-  // 2
   const made = await ops['project.addInstance']({ project: 'shop', id: 'backend', type: 'dsh', dir: './server', spec: 'executor' });
   check('the executor says which role it has', made.spec === 'executor', JSON.stringify(made.spec));
   const up = await specs.status();
@@ -84,7 +66,6 @@ try {
   const shown = (await ops.projects()).projects.find((p) => p.id === 'shop').instances.find((i) => i.id === 'backend');
   check('the project list shows the role and no key', shown.spec === 'executor' && !JSON.stringify(shown).includes(keyText));
 
-  // 3
   const url = up.url;
   const me = async (key) => (await fetch(`${url}/api/v1/me`, { headers: { 'X-API-Key': key } })).json();
   const mine = await me(keyText);
@@ -94,14 +75,12 @@ try {
   check('another project’s executor is in another Core project', other.role === 'tester-agent' && other.project_id !== mine.project_id, JSON.stringify(other));
   check('each project has one place in Core', JSON.parse(readFileSync(projectPath('shop', 'specs.json'), 'utf8')).coreProjectId === mine.project_id);
 
-  // 4 (a duplicate name)
   const before = keyFiles().join();
   let dup = '';
   await ops['project.addInstance']({ project: 'shop', id: 'backend', type: 'dsh', dir: '.', spec: 'tester' }).catch((e) => (dup = e.message));
   check('a duplicate name is refused', /already exists/.test(dup), dup);
   check('…and leaves no key behind', keyFiles().join() === before, keyFiles().join());
 
-  // 5
   await ops['project.updateInstance']({ project: 'shop', id: 'backend', spec: 'tester' });
   check('a new role replaces the key', keyFiles().includes('tester-agent--shop-backend.key') && !keyFiles().includes('executor-agent--shop-backend.key'), keyFiles().join());
   check('the old key no longer works', (await fetch(`${url}/api/v1/me`, { headers: { 'X-API-Key': keyText } })).status === 401);
@@ -111,7 +90,6 @@ try {
   await ops['project.updateInstance']({ project: 'shop', id: 'backend', spec: 'none' });
   check('"none" takes the key and the server away', !keyFiles().some((f) => f.includes('shop-backend')) && pool.get('shop~backend').spec.mcpServers().length === 0, keyFiles().join());
 
-  // 7: a template suggests a role; the request can overrule it
   const fromTpl = await ops['project.addInstance']({ project: 'shop', id: 'pm', type: 'dsh', template: 'business-agent' });
   check('a template’s suggested role applies when the request says nothing', fromTpl.spec === 'requirements', String(fromTpl.spec));
   const overruled = await ops['project.addInstance']({ project: 'shop', id: 'pm2', type: 'dsh', template: 'business-agent', spec: 'none' });
@@ -121,7 +99,6 @@ try {
   const roster = (await ops.instances({ project: 'shop' })).instances;
   check('the instances the dispatcher reads carry the role', roster.find((r) => r.shortId === 'pm')?.spec === 'requirements' && roster.find((r) => r.shortId === 'pm2')?.spec === null);
 
-  // 8: the dispatcher gets Core with the project admin key, from a file
   const entryD = specs.dispatcherServer('shop');
   const adminFile = projectPath('shop', 'specs-admin.key');
   const adminKey = readFileSync(adminFile, 'utf8').trim();
@@ -155,7 +132,6 @@ try {
   const who = JSON.parse(JSON.parse(answers.get(2)?.result?.content?.[0]?.text ?? '{}').body ? answers.get(2).result.content[0].text : '{}');
   check('it acts as the project’s admin, bound to the project', who.body?.role === 'project-admin' && who.body?.project_id === mine.project_id, JSON.stringify(who).slice(0, 200));
 
-  // the dispatcher process starts with the bridge and the servers (only where pi is installed)
   const { getDispatcher, dispatchers } = await import('../../daemon/dispatchers.mjs');
   const disp = getDispatcher('shop');
   try {
@@ -169,7 +145,6 @@ try {
     dispatchers.delete('shop');
   }
 
-  // 6
   await ops['project.removeInstance']({ project: 'blog', id: 'qa' });
   check('removing an executor revokes its key', !keyFiles().some((f) => f.includes('blog-qa')), keyFiles().join());
 } finally {

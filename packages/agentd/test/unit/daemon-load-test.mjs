@@ -1,13 +1,3 @@
-/**
- * What keeps the daemon's one thread free, on its own (no CLI, no model).
- *
- * Checks:
- *   1. the transcript reader returns what a full read would, for every way of asking, while only reading what is new
- *   2. the session store is written once for changes that come close together, and not at all for a figure that did not change
- *   3. a run's log file gets its pieces together, complete when the run is over, and a running run's poll carries no whole text
- *   4. a connection that fails is counted once, so the daemon never thinks nobody is connected while a client still is
- */
-
 import '../lib/isolate.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
@@ -17,13 +7,11 @@ import { check } from '../lib/scheduler.mjs';
 console.log('\n=== daemon load ===\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 1
 const { appendEntry, readTranscript } = await import('../../core/records/transcripts.mjs');
 const { projectPath, projectDir } = await import('../../core/base/index.mjs');
 const inst = 'demo~worker';
 const sid = 's1';
 const file = join(projectPath(inst, 'transcripts', 'worker'), `${sid}.jsonl`);
-/** What the old reader did: every line, parsed, numbered by the lines that are not blank. */
 const naive = (afterSeq = 0, limit = 200, tail = false) => {
   const max = Math.min(Math.max(Number(limit) || 200, 1), 1000);
   const all = [];
@@ -34,7 +22,6 @@ const naive = (afterSeq = 0, limit = 200, tail = false) => {
     try {
       all.push({ seq, ...JSON.parse(line) });
     } catch {
-      /* damaged */
     }
   }
   const pool = all.filter((e) => e.seq > Math.max(Number(afterSeq) || 0, 0));
@@ -72,7 +59,6 @@ check('a file that was replaced by a shorter one is read again from the start', 
 })());
 check('an unknown session says it was not recorded', readTranscript(inst, 'nope').recorded === false);
 
-// 2
 const store = await import('../../core/pool/store.mjs');
 const path = join(projectDir('demo'), 'session-labels.json');
 store.noteSession(inst, 'probe', { label: 'p' });
@@ -91,7 +77,6 @@ store.noteSession(inst, 's1', { label: 'Talk' });
 await sleep(700);
 check('a change is written by itself a little later', existsSync(path) && JSON.parse(readFileSync(path, 'utf8'))[inst].s1.label === 'Talk');
 
-// 3
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
 const log = join(projectPath(inst, 'runs'), 'job.log');
 mkdirSync(dirname(log), { recursive: true });
@@ -116,7 +101,6 @@ appendLog(run.logFile, 'tail of the log');
 runs.finish(run, () => ({ durationMs: 1 }));
 check('when it is over it carries the whole text, and its log is complete', runs.tail('job-1', () => ({})).text === 'hello' && readFileSync(run.logFile, 'utf8').endsWith('tail of the log'));
 
-// 4
 const { startServer } = await import('../../daemon/server.mjs');
 const PORT = 47900 + Math.floor(Math.random() * 90);
 const { stats } = startServer({ ops: { ping: () => 'pong' }, scopeArgs: (_op, a) => a, pipe: 'unused', port: PORT, endpointFile: join(dirname(file), 'endpoint.json'), info: {}, onListening: () => {}, log: () => {} });
@@ -130,7 +114,7 @@ const a = await connect();
 const b = await connect();
 await sleep(100);
 check('two clients are counted', stats.connections === 2, String(stats.connections));
-a.resetAndDestroy(); // the server sees an error and then a close
+a.resetAndDestroy();
 await sleep(300);
 check('one that failed is subtracted once: the other is still counted', stats.connections === 1, String(stats.connections));
 b.destroy();

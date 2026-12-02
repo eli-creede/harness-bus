@@ -1,13 +1,3 @@
-/**
- * A prompt is abandoned after the agent has been silent for a while, not after a fixed time.
- * Runs against a fake ACP agent, no real CLI involved.
- *
- * Checks:
- *   1. an agent that keeps reporting progress is not cut off, even when the run is longer than the limit
- *   2. a long-running tool call is not silence
- *   3. a silent agent is told to cancel, and the error says so
- */
-
 import '../lib/isolate.mjs';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -59,7 +49,6 @@ a.spec.launch = () => ({ cmd: process.execPath, args: [script], env: {}, missing
 
 const run = (text, idleMs) => a.startPrompt(text, { timeoutMs: idleMs }).done.then((r) => r, (e) => e);
 
-// the idle limit is 1.5 s, the chatty run lasts 3.2 s
 const t0 = Date.now();
 const chatty = await run('chatty', 1500);
 check('a run that keeps reporting progress outlives the idle limit', !(chatty instanceof Error) && Date.now() - t0 > 3000, chatty.message ?? `${Date.now() - t0} ms`);

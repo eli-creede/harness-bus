@@ -1,5 +1,3 @@
-/** Stopping a child process for good. */
-
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
@@ -19,12 +17,10 @@ function readPosixProcesses() {
           const pgid = Number(fields[2]);
           if (pid > 0 && Number.isFinite(ppid)) rows.push({ pid, ppid, pgid });
         } catch {
-          /* process exited while scanning */
         }
       }
       if (rows.length > 0) return rows;
     } catch {
-      /* fall back to ps */
     }
   }
   try {
@@ -37,7 +33,6 @@ function readPosixProcesses() {
         .map(([pid, ppid, pgid]) => ({ pid, ppid, pgid }));
     }
   } catch {
-    /* ignore */
   }
   return [];
 }
@@ -47,7 +42,6 @@ function killPosixTree(pid, child) {
   try {
     process.kill(pid, 'SIGSTOP');
   } catch {
-    /* already gone */
   }
   const rows = readPosixProcesses();
   const targets = new Set([pid]);
@@ -66,7 +60,6 @@ function killPosixTree(pid, child) {
         try {
           process.kill(row.pid, 'SIGSTOP');
         } catch {
-          /* already gone */
         }
         changed = true;
       }
@@ -76,28 +69,20 @@ function killPosixTree(pid, child) {
     try {
       process.kill(-g, 'SIGKILL');
     } catch {
-      /* already gone */
     }
   }
   for (const p of [...targets].reverse()) {
     try {
       process.kill(p, 'SIGKILL');
     } catch {
-      /* already gone */
     }
   }
   try {
     child.kill('SIGKILL');
   } catch {
-    /* already gone */
   }
 }
 
-/**
- * Kill a child and everything it started. `child.kill()` alone ends only the direct child on both Windows and POSIX,
- * and most of the CLIs here are an adapter that starts the real CLI, which starts its tools: a hung build or detached
- * subprocess would otherwise survive its parent.
- */
 export function killTree(child) {
   const pid = child?.pid;
   if (!pid) return;
@@ -107,12 +92,10 @@ export function killTree(child) {
       k.on('error', () => child.kill());
       return;
     } catch {
-      /* fall through */
     }
     try {
       child.kill('SIGKILL');
     } catch {
-      /* already gone */
     }
     return;
   }

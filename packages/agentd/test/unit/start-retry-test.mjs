@@ -1,13 +1,3 @@
-/**
- * Start-up resilience, with no real CLI involved.
- *
- * Checks:
- *   1. a process that dies while starting is retried, then fails with a message that names
- *      the reason and carries the tail of its stderr
- *   2. a process that fails once and then works is started on the retry
- *   3. a later use tries again (a failed start does not poison the instance)
- */
-
 import '../lib/isolate.mjs';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +11,6 @@ const dir = mkdtempSync(join(tmpdir(), 'agentd-retry-'));
 const counter = join(dir, 'count');
 writeFileSync(counter, '0');
 
-// A fake ACP agent: dies on the first N starts, answers `initialize` afterwards.
 const script = join(dir, 'fake.mjs');
 writeFileSync(
   script,
@@ -47,7 +36,6 @@ const make = (id, failFirst) => {
   return a;
 };
 
-// 1. always dies
 const dead = make('retry-dead', 99);
 await dead._init().then(
   () => check('a process that never starts fails', false),
@@ -58,7 +46,6 @@ await dead._init().then(
 );
 check('it was tried three times', dead.spawnCount === 3, `${dead.spawnCount}`);
 
-// 2. dies once, then works
 writeFileSync(counter, '0');
 const flaky = make('retry-flaky', 1);
 const caps = await flaky._init().then(() => 'ok', (e) => e.message);
@@ -66,7 +53,6 @@ check('a process that dies once starts on the retry', caps === 'ok', String(caps
 check('it took two spawns', flaky.spawnCount === 2, `${flaky.spawnCount}`);
 await flaky.shutdown();
 
-// 3. a later use tries again
 writeFileSync(counter, '0');
 const later = make('retry-later', 3);
 await later._init().catch(() => {});

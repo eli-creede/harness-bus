@@ -1,14 +1,7 @@
-/**
- * What the dispatcher is told when a task ends badly: where the failure comes from, which task and attempt it was,
- * and that what happens next is for the user to decide. Pure functions.
- */
-
-/** Printed after every result and error, so a retry can name what it retries. */
 export function taskTag(started: { taskId: string; attempt: number; maxAttempts: number; jobId: string }): string {
 	return `[task ${started.taskId}, attempt ${started.attempt} of ${started.maxAttempts}, job ${started.jobId}]`;
 }
 
-/** Say where a failure comes from, and that it is for the user to decide what happens next. */
 export function failureMessage(message: string, source: string | undefined, tag: string): string {
 	const from =
 		source === "cli"
