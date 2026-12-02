@@ -48,8 +48,8 @@ const DEPS = {
   'core/projects': ['core/base', 'core/prompts', 'core/records', 'core/env', 'core/providers', 'core/pool'],
 };
 const GROUPS = [...Object.keys(DEPS), 'core/pool/support', 'core/pool/acp', 'pi-adapter'];
-const EXTENSION_MAY_REACH = ['core/records/reply.mjs'];
 const DRIVERS_ALLOWED = ['core/env/', 'core/providers/', 'core/pool/'];
+const DAEMON_FS_ALLOWED = new Set(['daemon/server.mjs', 'daemon/lifecycle.mjs']);
 
 const groupOf = (f) => [...GROUPS].sort((a, b) => b.length - a.length).find((g) => f.startsWith(`${g}/`)) ?? null;
 const topGroupOf = (f) => Object.keys(DEPS).find((g) => f.startsWith(`${g}/`)) ?? null;
@@ -68,8 +68,7 @@ const violations = (rule, test) => {
 
 violations('outside a group, only its index.mjs is imported', (from, to) => {
   const g = groupOf(to);
-  if (!g || from.startsWith(`${g}/`) || to === entryOf(g)) return false;
-  return !(from.startsWith('extension/') && EXTENSION_MAY_REACH.includes(to));
+  return Boolean(g && !from.startsWith(`${g}/`) && to !== entryOf(g));
 });
 
 violations('a group only reaches the groups listed for it', (from, to) => {
@@ -94,8 +93,15 @@ violations('pi-adapter only reaches core/pi', (from, to) =>
 );
 
 violations('core imports nothing from the daemon, the client, the extension or the adapter', (from, to) => from.startsWith('core/') && !to.startsWith('core/'));
+violations('mcp and extension import nothing from core', (from, to) => (from.startsWith('mcp/') || from.startsWith('extension/')) && to.startsWith('core/'));
 violations('nothing imports the daemon from outside it', (from, to) => !from.startsWith('daemon/') && to.startsWith('daemon/'));
 violations('the operation files do not import each other', (from, to) => from.startsWith('daemon/ops/') && to.startsWith('daemon/ops/') && from !== 'daemon/ops/index.mjs');
+
+const daemonFs = files
+  .map(rel)
+  .filter((f) => f.startsWith('daemon/') && !DAEMON_FS_ALLOWED.has(f))
+  .filter((f) => /\b(?:from|import)\s*\(?\s*['"](?:node:)?fs(?:\/promises)?['"]/.test(stripComments(readFileSync(join(ROOT, f), 'utf8'))));
+check('daemon has no direct fs imports outside endpoint discovery files', daemonFs.length === 0, daemonFs.join(', '));
 
 const entryProblems = [];
 for (const g of GROUPS) {
