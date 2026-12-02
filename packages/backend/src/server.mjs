@@ -1,19 +1,6 @@
-/**
- * Backend: a thin HTTP + SSE gateway in front of agentd.
- *
- * It holds no state and makes no decisions. Every route maps to one agentd
- * operation, so anything the dashboard shows can also be reached with the same
- * client the tests use.
- *
- * Safety: the API can run agents and edit pi's models.json, so it binds to
- * 127.0.0.1 only and refuses requests whose Host or Origin is not local.
- *
- * Env: BACKEND_PORT (default 8787), BACKEND_HOST (default 127.0.0.1)
- */
-
 import http from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { call, onLive } from './daemon.mjs';
 
@@ -61,7 +48,6 @@ async function readBody(req) {
   }
 }
 
-/** Reject non-local Host (DNS rebinding) and cross-site writes (CSRF), unless explicitly allowlisted for H5/CORS. */
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'host not allowed');
   const origin = req.headers.origin;
@@ -82,9 +68,6 @@ function guard(req, res) {
     if (!LOCAL_HOST.test(o.host)) throw new HttpError(403, 'origin not allowed');
   }
 }
-
-// -- routes ---------------------------------------------------------------
-// Each handler gets ({ params, query, body }) and returns the JSON to send.
 
 const num = (v) => (v == null || v === '' ? undefined : Number(v));
 
@@ -117,8 +100,6 @@ const routes = [
   ['POST', '/api/agents/:id/cancel', ({ params, body }) => call('cancel', { agent: params.id, jobId: body?.jobId })],
   ['POST', '/api/agents/:id/queue/clear', ({ params }) => call('queue.clear', { agent: params.id })],
 
-  // Projects. Everything belongs to one: the dispatcher routes need `?project=<id>`, and executors are created under
-  // `/api/projects/:id/instances`.
   ['GET', '/api/specs', ({ query }) => call('specs.status', { project: query.project })],
   ['GET', '/api/projects', () => call('projects')],
   ['POST', '/api/projects', ({ body }) => call('project.create', body)],
@@ -197,7 +178,6 @@ const routes = [
   ],
 ];
 
-/** Start a run and return at once; progress and the result arrive on /api/events. */
 async function startRun(agent, body) {
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) throw new HttpError(400, 'prompt is required');
   return call('run', { agent, prompt: body.prompt, sessionId: body.sessionId, async: true, subscribe: true });
@@ -225,18 +205,28 @@ function match(method, path) {
   return null;
 }
 
-// -- live events (SSE) ----------------------------------------------------
-
 const sseClients = new Set();
+
+function writeSse(res, frame) {
+  if (res.destroyed || res.writableEnded) {
+    sseClients.delete(res);
+    return;
+  }
+  try {
+    res.write(frame);
+  } catch {
+    sseClients.delete(res);
+  }
+}
 
 onLive((name, payload) => {
   if (!sseClients.size) return;
   const frame = `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients) res.write(frame);
+  for (const res of [...sseClients]) writeSse(res, frame);
 });
 
 async function events(req, res) {
-  await call('hello'); // makes sure agentd is up and the live subscription exists
+  await call('hello');
   res.writeHead(200, {
     'content-type': 'text/event-stream',
     'cache-control': 'no-store',
@@ -244,14 +234,12 @@ async function events(req, res) {
   });
   res.write('retry: 2000\n\n');
   sseClients.add(res);
-  const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+  const ping = setInterval(() => writeSse(res, ': ping\n\n'), 20_000);
   req.on('close', () => {
     clearInterval(ping);
     sseClients.delete(res);
   });
 }
-
-// -- server ---------------------------------------------------------------
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -263,13 +251,21 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+function isInsideDist(target) {
+  const rel = relative(WEB_DIST, target);
+  if (rel.startsWith('..') || isAbsolute(rel)) return false;
+  if (!existsSync(target)) return true;
+  const realRel = relative(realpathSync(WEB_DIST), realpathSync(target));
+  return !realRel.startsWith('..') && !isAbsolute(realRel);
+}
+
 function tryServeStatic(pathname, res) {
   if (!WEB_DIST || pathname.startsWith('/api/') || pathname === '/api') return false;
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let target = resolve(WEB_DIST, rel);
-  if (!target.startsWith(WEB_DIST)) return false;
+  if (!isInsideDist(target)) return false;
   if (!existsSync(target) || statSync(target).isDirectory()) target = join(WEB_DIST, 'index.html');
-  if (!existsSync(target)) return false;
+  if (!existsSync(target) || !isInsideDist(target)) return false;
   res.writeHead(200, { 'content-type': MIME[extname(target)] || 'application/octet-stream' });
   res.end(readFileSync(target));
   return true;

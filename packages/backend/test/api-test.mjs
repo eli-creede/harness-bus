@@ -1,12 +1,3 @@
-/**
- * Backend API regression. Starts the server on a spare port and talks to it
- * over HTTP, the way the dashboard does. Everything belongs to a project, so it makes one with an executor. One `dsh` run is
- * made for the run -> SSE -> transcript path; the dispatcher is only queried, not prompted.
- *
- * Usage: npm test            (on a private daemon: nothing is left in the real data folder)
- *        npm run test:raw     (against the shared daemon; leaves the project it makes in its data)
- */
-
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -49,7 +40,6 @@ try {
     }
   }
 
-  // read routes
   const agents = await api('GET', '/api/agents');
   check('GET /api/agents answers (executors only exist inside projects)', agents.status === 200 && Array.isArray(agents.body.agents));
   const health = await api('GET', '/api/health');
@@ -57,7 +47,6 @@ try {
   const unknown = await api('GET', '/api/nope');
   check('unknown route is 404', unknown.status === 404);
 
-  // guard
   const badHost = await new Promise((resolve) => {
     http.get({ host: '127.0.0.1', port: PORT, path: '/api/agents', headers: { host: 'evil.example.com' } }, (r) => {
       r.resume();
@@ -68,7 +57,6 @@ try {
   const badOrigin = await api('POST', '/api/dispatcher/abort', {}, { origin: 'https://evil.example.com' });
   check('cross-site POST is refused', badOrigin.status === 403);
 
-  // a project with one executor: nothing works outside one
   const pid = `p${Date.now().toString(36)}`;
   const proot = mkdtempSync(join(tmpdir(), 'backend-proj-'));
   const pc = await api('POST', '/api/projects', { id: pid, root: proot });
@@ -81,7 +69,6 @@ try {
   check('there is no way to create an executor outside a project', gone.status === 404);
   const id = `${pid}~one`;
 
-  // SSE + run + transcript
   const events = [];
   const ac = new AbortController();
   const sse = await fetch(BASE + '/api/events', { signal: ac.signal });
@@ -102,7 +89,6 @@ try {
         }
       }
     } catch {
-      /* aborted */
     }
   })();
 
@@ -127,7 +113,6 @@ check('afterSeq passes through', after.body.entries.length >= 1 && after.body.en
   const ss = await api('GET', `/api/agents/${id}/sessions`);
   check('sessions route lists the session', ss.body.sessions.some((s) => s.sessionId === sid));
 
-  // dispatcher (no LLM call)
   const dm = await api('GET', '/api/dispatcher/models');
   check('a dispatcher without a project is refused', dm.status >= 400 && /project is required/.test(dm.body.error), JSON.stringify(dm.body).slice(0, 80));
   const llms = await api('GET', '/api/dispatcher/llms');
@@ -135,7 +120,6 @@ check('afterSeq passes through', after.body.entries.length >= 1 && after.body.en
   const badLlm = await api('POST', '/api/dispatcher/llms', { provider: 'x', baseUrl: 'https://x.test', apiKey: '!rm -rf', models: [{ id: 'm' }] });
   check('apiKey starting with ! is refused', badLlm.status === 400 && /shell command/.test(badLlm.body.error));
 
-  // projects
   const esc = await api('POST', `/api/projects/${pid}/instances`, { id: 'two', type: AG, dir: '..' });
   check('dir escaping the root is a 4xx', esc.status === 400 && /outside/.test(esc.body.error));
   const st = await api('POST', `/api/agents/${pid}~one/start`);
@@ -156,7 +140,6 @@ check('afterSeq passes through', after.body.entries.length >= 1 && after.body.en
   const pdel = await api('DELETE', `/api/projects/${pid}`);
   check('DELETE /api/projects/:id removes it', pdel.status === 200);
 
-  // providers: kept on the device, the key goes in and never comes out
   const KEY = 'sk-api-test-0123456789';
   const provId = `api${Date.now().toString(36)}`;
   const saved = await api('POST', '/api/providers', { id: provId, name: 'api test', apiKey: KEY, endpoints: { openai: 'https://api.example.test/v1' }, models: ['m1'] });
