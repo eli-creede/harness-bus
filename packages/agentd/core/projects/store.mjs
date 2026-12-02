@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROJECT_SEP, atomicWriteJson, projectDir, projectIdsOnDisk } from '../base/index.mjs';
-import { AGENTS } from '../pool/index.mjs';
+import { AGENTS } from '../env/index.mjs';
 
 export const SEP = PROJECT_SEP;
 export const keyOf = (project, id) => `${project}${SEP}${id}`;

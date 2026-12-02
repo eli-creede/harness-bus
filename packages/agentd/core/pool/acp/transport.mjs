@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { CANCEL_GRACE_MS, STUCK_TOOL_MS, log } from '../config.mjs';
+import { CANCEL_GRACE_MS, STUCK_TOOL_MS, log } from '../../env/index.mjs';
 import { killTree } from '../../base/index.mjs';
 
 export class AcpTransport {

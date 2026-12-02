@@ -1,7 +1,6 @@
+import { MAX_RUN_MS, log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
-import { COMPACT_PROMPT } from '../compaction.mjs';
-import { MAX_RUN_MS, log } from '../config.mjs';
-import { noteSession } from '../store.mjs';
+import { COMPACT_PROMPT, noteSession } from '../support/index.mjs';
 import { refusedRun } from './runs.mjs';
 
 const MAX_NUDGES = 2;

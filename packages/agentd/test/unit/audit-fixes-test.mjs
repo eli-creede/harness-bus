@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { PROJECTS_DIR } = await import('../../core/base/index.mjs');
-const { AGENTS, pool, probeModels, saveProvider, providerForDispatcher } = await import('../../core/pool/index.mjs');
+const { AGENTS } = await import('../../core/env/index.mjs');
+const { pool, probeModels } = await import('../../core/pool/index.mjs');
+const { saveProvider, providerForDispatcher } = await import('../../core/providers/index.mjs');
 const { addInstance, clearSeatReservation, createProject, provisionSeat, removeProject, updateInstance } = await import('../../core/projects/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');

@@ -9,7 +9,7 @@ process.env.AGENTD_PROVIDERS_FILE = join(dir, 'providers.json');
 process.env.AGENTD_DATA_DIR = dir;
 
 const { check } = await import('../lib/scheduler.mjs');
-const { cleanInstanceProvider, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/pool/providers.mjs');
+const { cleanInstanceProvider, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
 const { buildInstance, contextOf } = await import('../../core/pool/index.mjs');
 const { checkEndpoint, discoverModels, getDriver } = await import('@harness-bus/drivers');
 

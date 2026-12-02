@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
-const { saved } = await import('../../core/pool/store.mjs');
+const { saved } = await import('../../core/pool/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== executor client: sessions and models ===\n');

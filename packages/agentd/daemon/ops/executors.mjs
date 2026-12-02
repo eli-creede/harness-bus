@@ -1,4 +1,5 @@
-import { AGENTS, getAgent, listInstances, pool } from '../../core/pool/index.mjs';
+import { AGENTS } from '../../core/env/index.mjs';
+import { getAgent, listInstances, pool } from '../../core/pool/index.mjs';
 import { readTranscript } from '../../core/records/index.mjs';
 import * as projects from '../../core/projects/index.mjs';
 import { resetSessionHealth, wireAgent } from '../dispatchers.mjs';

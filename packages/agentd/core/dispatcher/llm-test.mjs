@@ -1,4 +1,4 @@
-import { checkEndpoint } from '../pool/index.mjs';
+import { checkEndpoint } from '../providers/index.mjs';
 import { readPiProvider } from '../pi/index.mjs';
 
 const PROTOCOL = { 'openai-completions': 'openai', 'openai-responses': 'openai', 'anthropic-messages': 'anthropic' };

@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
-import { AGENTS, listInstances, listProviders } from '../pool/index.mjs';
+import { AGENTS } from '../env/index.mjs';
+import { listInstances } from '../pool/index.mjs';
+import { listProviders } from '../providers/index.mjs';
 import { addInstance, updateInstance } from './instances.mjs';
 import { createProject, listProjects } from './manager.mjs';
 import { resolveInside } from './paths.mjs';

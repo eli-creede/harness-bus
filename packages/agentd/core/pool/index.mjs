@@ -1,13 +1,5 @@
-export { checkEndpoint } from './endpoint.mjs';
-export { canCompact, compactIfNeeded, contextOf } from './compaction.mjs';
-export { effortOf } from './effort.mjs';
-export { AGENTS, CONFIG, IDLE_RUN_MS, driverOf, flattenOptions } from './config.mjs';
-export { nodeBin, piPaths } from './install.mjs';
+export { AcpClient } from './acp/index.mjs';
 export { buildInstance, listInstances } from './instances.mjs';
-export { cleanMcpServers, describeMcpServers, piMcpServers } from './mcp.mjs';
-export { formatMetrics } from './metrics.mjs';
-export { cleanInstanceProvider, discoverProviderModels, getProvider, providerForDispatcher, listProviders, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from './providers.mjs';
 export { probeEffort, probeModels } from './probe.mjs';
-export { MAX_PROCESSES, aliveCount, defaultModelFor, getAgent, pool } from './registry.mjs';
-export { forgetProject, saved, seedContexts, unmarkEphemeral } from './store.mjs';
-export { injectionFor } from './system-prompt.mjs';
+export { MAX_PROCESSES, aliveCount, assertProcessLimit, getAgent, pool, withStartLock } from './registry.mjs';
+export { canCompact, compactIfNeeded, contextOf, forgetProject, formatMetrics, injectionFor, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';

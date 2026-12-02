@@ -1,4 +1,5 @@
-import { AGENTS, getAgent, pool } from '../../core/pool/index.mjs';
+import { AGENTS } from '../../core/env/index.mjs';
+import { getAgent, pool } from '../../core/pool/index.mjs';
 import { dispatchers } from '../dispatchers.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
 import { readAudits, readReceipts } from '../receipts.mjs';

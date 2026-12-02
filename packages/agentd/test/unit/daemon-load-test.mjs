@@ -59,7 +59,7 @@ check('a file that was replaced by a shorter one is read again from the start', 
 })());
 check('an unknown session says it was not recorded', readTranscript(inst, 'nope').recorded === false);
 
-const store = await import('../../core/pool/store.mjs');
+const store = await import('../../core/pool/support/index.mjs');
 const path = join(projectDir('demo'), 'session-labels.json');
 store.noteSession(inst, 'probe', { label: 'p' });
 store.flushStore();

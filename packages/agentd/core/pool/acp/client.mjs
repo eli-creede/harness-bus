@@ -1,11 +1,8 @@
-import { maybeCompact } from '../compaction.mjs';
-import { CANCEL_GRACE_MS, CONFIG, IDLE_RUN_MS, log } from '../config.mjs';
-import { mcpServersOf } from '../mcp.mjs';
-import { modelName, runMetrics } from '../metrics.mjs';
-import { getProvider, providerForSpawn } from '../providers.mjs';
-import { MAX_PROCESSES, START_ATTEMPTS, aliveCount, withStartLock } from '../registry.mjs';
-import { entry, noteSession, saved } from '../store.mjs';
+import { CANCEL_GRACE_MS, CONFIG, IDLE_RUN_MS } from '../../env/index.mjs';
+import { getProvider } from '../../providers/index.mjs';
+import { entry, maybeCompact, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
+import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
 import { RulesChannel } from './rules-channel.mjs';
 import { RunTracker } from './run-tracker.mjs';
@@ -15,7 +12,7 @@ import { AcpTransport } from './transport.mjs';
 import { executeTurn, waitUntilQuiet } from './turn-runner.mjs';
 
 export class AcpClient {
-  constructor(name, spec) {
+  constructor(name, spec, opts = {}) {
     this.name = name;
     this.spec = spec;
     this.type = spec.type ?? name;
@@ -24,6 +21,8 @@ export class AcpClient {
     this.role = spec.role ?? CONFIG?.roles?.[spec.type ?? name] ?? null;
     this.onSession = spec.onSession ?? null;
     this.compactAt = spec.compactAt ?? null;
+    this.assertProcessLimit = opts.assertProcessLimit ?? spec.assertProcessLimit ?? (() => {});
+    this.withStartLock = opts.withStartLock ?? spec.withStartLock ?? ((_key, fn) => fn());
     this.onCompact = null;
     this._compacting = false;
     this.lastActive = Date.now();
@@ -56,7 +55,7 @@ export class AcpClient {
 
     this.sessions = new Sessions({
       agent: this,
-      request: (method, params, opts) => this._request(method, params, opts),
+      request: (method, params, reqOpts) => this._request(method, params, reqOpts),
       init: () => this._init(),
       enqueue: (fn, meta) => this._enqueue(fn, meta),
       rulesMeta: () => this.rulesChannel.meta(),
@@ -103,41 +102,7 @@ export class AcpClient {
   }
 
   _spawn() {
-    if (this.child) return;
-    if (aliveCount() >= MAX_PROCESSES) {
-      throw new Error(
-        `process limit reached (${MAX_PROCESSES} agent processes are running); stop an idle instance or raise limits.maxProcesses`,
-      );
-    }
-    this.spawnCount += 1;
-    log(`[${this.name}] spawning (spawn #${this.spawnCount})`);
-
-    const l = this.spec.launch();
-    if (l.missing?.length) {
-      throw new Error(`${this.type} is not installed: ${l.missing.join(', ')} not found. Run the preflight (npm run preflight) to see what is missing and where it looks.`);
-    }
-    const inj = this._inj();
-    const driver = this.spec.driver;
-    let env = {
-      ...process.env,
-      ...l.env,
-      ...(this.spec.env ?? {}),
-      ...(this.spec.envFn?.() ?? {}),
-      ...(driver.spawnEnv?.({ cwd: this.spec.defaultCwd, mcpServers: mcpServersOf(this.spec), model: this.preferModel }) ?? {}),
-      ...inj.env,
-      // Marks managed child processes so global Harness Bus MCP enforces delegation depth/cycle guards.
-      HARNESS_BUS_MANAGED_AGENT: this.name,
-    };
-    const choice = typeof this.spec.provider === 'function' ? this.spec.provider() : this.spec.provider;
-    let extraArgs = [];
-    if (choice) {
-      const prov = providerForSpawn({ driver, name: this.name, choice, env });
-      env = { ...env, ...prov.env };
-      extraArgs = prov.args;
-      if (prov.model) this.preferModel = prov.model;
-    }
-    this.spawnedEnv = env;
-    this.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
+    spawnProcess(this);
   }
 
   get child() {
@@ -153,22 +118,8 @@ export class AcpClient {
     this.transport.lastError = v;
   }
 
-  _onClose({ code, replaced }) {
-    if (replaced) {
-      this.stopping = false;
-      return;
-    }
-    const wasRunning = Boolean(this.run);
-    this.initPromise = null;
-    this.sessions.forgetProcess();
-    if (this.stopping) {
-      this.stopping = false;
-      return;
-    }
-    try {
-      this.onExit?.({ agent: this.name, code, wasRunning, spawns: this.spawnCount });
-    } catch {
-    }
+  _onClose(ev) {
+    handleProcessClose(this, ev);
   }
 
   _onNotification(msg) {
@@ -205,22 +156,7 @@ export class AcpClient {
   }
 
   _forceStop(reason) {
-    if (!this.child) return false;
-    log(`[${this.name}] stopping the process: ${reason}`);
-    this.initPromise = null;
-    this.sessions.forgetProcess();
-    this.transport.abandon(() => {
-      const err = new Error(`${this.name} process was stopped`);
-      err.forced = true;
-      if (this.run?.cancelRequested) err.kind = 'cancelled';
-      return err;
-    });
-    this.health.note(Date.now());
-    try {
-      this.onForcedStop?.({ agent: this.name, reason, forcedStops: this.health.count, unstable: this.unstable });
-    } catch {
-    }
-    return true;
+    return forceStopProcess(this, reason);
   }
 
   get unstable() {
@@ -367,36 +303,8 @@ export class AcpClient {
     return this._enqueue(fn);
   }
 
-  async _init() {
-    if (this.child && this.initPromise) return this.initPromise;
-    // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
-    this.initPromise = withStartLock(this.type, async () => {
-      let lastErr;
-      for (let attempt = 1; attempt <= START_ATTEMPTS; attempt += 1) {
-        try {
-          this._spawn();
-          const init = await this._request('initialize', {
-            protocolVersion: 1,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-          });
-          this.agentInfo = init?.agentInfo ?? null;
-          this.capabilities = init?.agentCapabilities ?? null;
-          return this.capabilities;
-        } catch (err) {
-          lastErr = err;
-          if (!/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
-          log(`[${this.name}] died while starting (attempt ${attempt}/${START_ATTEMPTS}); retrying`);
-          await new Promise((r) => setTimeout(r, attempt * 1500));
-        }
-      }
-      const tail = (this.stderrTail ?? []).join(' | ');
-      throw new Error(`${this.name} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
-    }).catch((err) => {
-      this.initPromise = null;
-      this.lastError = err.message;
-      throw err;
-    });
-    return this.initPromise;
+  _init() {
+    return initProcess(this);
   }
 
   prompt(text, opts = {}) {
@@ -530,20 +438,7 @@ export class AcpClient {
     return id ? (saved(this.name, id)?.label ?? null) : null;
   }
 
-  async shutdown({ clearQueue = false } = {}) {
-    if (clearQueue) this.line.clearWaiting();
-    if (!this.child) return;
-    this.stopping = true;
-    this._shuttingDown = true;
-    if (this.run) this.run.cancelRequested = true;
-    // Reset process pointers immediately so a concurrent restart never reuses stale session state.
-    this.initPromise = null;
-    this.sessions.forgetProcess();
-    try {
-      await this.transport.stop();
-    } finally {
-      this.stopping = false;
-      this._shuttingDown = false;
-    }
+  shutdown(opts) {
+    return shutdownProcess(this, opts);
   }
 }

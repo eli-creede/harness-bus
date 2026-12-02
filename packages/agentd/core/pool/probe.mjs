@@ -1,12 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GLOBAL_DIR } from '../base/index.mjs';
-import { AGENTS } from './config.mjs';
-import { effortOf } from './effort.mjs';
+import { AGENTS, defaultModelFor, effortOf } from '../env/index.mjs';
+import { cleanInstanceProvider } from '../providers/index.mjs';
 import { buildInstance } from './instances.mjs';
-import { cleanInstanceProvider } from './providers.mjs';
-import { defaultModelFor } from './registry.mjs';
-import { unmarkEphemeral } from './store.mjs';
+import { unmarkEphemeral } from './support/index.mjs';
 
 const PROBE_DIR = join(GLOBAL_DIR, 'probe');
 const modelCache = new Map();

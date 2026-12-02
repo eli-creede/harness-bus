@@ -1,4 +1,4 @@
-import { FORCED_STOP_LIMIT, FORCED_STOP_WINDOW_MS } from '../config.mjs';
+import { FORCED_STOP_LIMIT, FORCED_STOP_WINDOW_MS } from '../../env/index.mjs';
 
 export class StopHealth {
   constructor({ limit = FORCED_STOP_LIMIT, windowMs = FORCED_STOP_WINDOW_MS } = {}) {

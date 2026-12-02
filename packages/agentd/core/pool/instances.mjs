@@ -1,17 +1,23 @@
 import { join } from 'node:path';
-import { AcpClient } from './acp/index.mjs';
-import { canCompact, contextOf } from './compaction.mjs';
 import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
-import { AGENTS } from './config.mjs';
-import { pool } from './registry.mjs';
-import { markEphemeral, saved, savedAll } from './store.mjs';
+import { AGENTS } from '../env/index.mjs';
+import { AcpClient } from './acp/index.mjs';
+import { assertProcessLimit, pool, withStartLock } from './registry.mjs';
+import { canCompact, contextOf, markEphemeral, saved, savedAll } from './support/index.mjs';
 
 export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, compactAt = null, systemPrompt = null, mcpServers = [], provider = null, ephemeral = false }) {
   const base = AGENTS[type];
   if (!base) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (!cwd || typeof cwd !== 'string') throw new Error('an instance needs a directory (cwd)');
   if (ephemeral) markEphemeral(id);
-  const sessionsDir = ephemeral ? join(GLOBAL_DIR, 'probe', 'pi-sessions', id) : projectPath(id, 'pi-sessions', instanceIdOf(id));
+  const env = base.driver.instanceEnv
+    ? base.driver.instanceEnv({
+        id,
+        sessionsDir: ephemeral
+          ? join(GLOBAL_DIR, 'probe', `${type}-sessions`, id)
+          : projectPath(id, `${type}-sessions`, instanceIdOf(id)),
+      })
+    : {};
   const spec = {
     ...base,
     type,
@@ -28,9 +34,9 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     role,
     label: `${base.label} (${shortId})`,
     defaultCwd: cwd,
-    env: base.driver.instanceEnv?.({ id, sessionsDir }) ?? {},
+    env,
   };
-  return new AcpClient(id, spec);
+  return new AcpClient(id, spec, { assertProcessLimit, withStartLock });
 }
 
 export function listInstances() {

@@ -1,14 +1,9 @@
-import { CONFIG } from './config.mjs';
+import { CONFIG } from '../env/index.mjs';
 
 export const pool = new Map();
 
 export const MAX_PROCESSES = Number(process.env.AGENTD_MAX_PROCESSES) || CONFIG?.limits?.maxProcesses || 12;
 
-export function defaultModelFor(type) {
-  return CONFIG?.defaultModels?.[type] ?? null;
-}
-
-export const START_ATTEMPTS = 3;
 const startChains = new Map();
 
 export function withStartLock(key, fn) {
@@ -22,6 +17,14 @@ export function aliveCount(filter = () => true) {
   let n = 0;
   for (const a of pool.values()) if (a.child && filter(a)) n += 1;
   return n;
+}
+
+export function assertProcessLimit() {
+  if (aliveCount() >= MAX_PROCESSES) {
+    throw new Error(
+      `process limit reached (${MAX_PROCESSES} agent processes are running); stop an idle instance or raise limits.maxProcesses`,
+    );
+  }
 }
 
 export function getAgent(name) {

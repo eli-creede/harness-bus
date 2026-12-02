@@ -68,8 +68,7 @@ t.onUpdate({ sessionUpdate: 'usage_update', used: 0, size: 100_000 }, 'S1');
 check('intermediate 0-usage updates do not overwrite a positive context figure', run.context.used === 25_000 && t.lastUsage.used === 25_000, JSON.stringify(t.lastUsage));
 
 {
-  const { saved } = await import('../../core/pool/store.mjs');
-  const { runMetrics } = await import('../../core/pool/metrics.mjs');
+  const { runMetrics, saved } = await import('../../core/pool/support/index.mjs');
   const { appendReceipt } = await import('../../daemon/receipts.mjs');
   const { createHandoffs } = await import('../../core/projects/handoff.mjs');
   let autoCompactInfo = null;

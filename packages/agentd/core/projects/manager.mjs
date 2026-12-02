@@ -1,7 +1,9 @@
 import { rmSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { projectDir } from '../base/index.mjs';
-import { cleanInstanceProvider, describeMcpServers, forgetProject as forgetSessions, listInstances, pool } from '../pool/index.mjs';
+import { describeMcpServers } from '../env/index.mjs';
+import { forgetProject as forgetSessions, listInstances, pool } from '../pool/index.mjs';
+import { cleanInstanceProvider } from '../providers/index.mjs';
 import { DEFAULT_PRESET_ID, cleanProjectPrompts, hasPreset, resolveDispatcherRules, viewProjectPrompts } from '../prompts/index.mjs';
 import { forgetProject as forgetRecords } from '../records/index.mjs';
 import { addInstance, instancesOf, registerInstance, stopInstances } from './instances.mjs';

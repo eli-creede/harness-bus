@@ -1,4 +1,4 @@
-import { flattenOptions } from './config.mjs';
+import { flattenOptions } from '../../env/index.mjs';
 import { noteSession } from './store.mjs';
 
 export function runMetrics(agent, run) {

@@ -1,5 +1,5 @@
 import { driverTypes, getDriver } from '@harness-bus/drivers';
-import { log } from './config.mjs';
+import { log } from '../../env/index.mjs';
 import { entry, noteSession, saved } from './store.mjs';
 
 export const COMPACT_PROMPT = Object.fromEntries(driverTypes.map((t) => [t, getDriver(t).capabilities.compact]).filter(([, c]) => c));

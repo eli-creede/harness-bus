@@ -40,13 +40,16 @@ const DEPS = {
   'core/records': ['core/base'],
   'core/prompts': ['core/base'],
   'core/pi': ['core/base'],
-  'core/pool': ['core/base', 'core/records'],
   'core/specs': ['core/base'],
-  'core/dispatcher': ['core/base', 'core/pi', 'core/prompts', 'core/pool'],
-  'core/projects': ['core/base', 'core/prompts', 'core/pool', 'core/records'],
+  'core/env': ['core/base'],
+  'core/providers': ['core/base', 'core/env'],
+  'core/pool': ['core/base', 'core/records', 'core/env', 'core/providers'],
+  'core/dispatcher': ['core/base', 'core/pi', 'core/prompts', 'core/env', 'core/providers', 'core/pool'],
+  'core/projects': ['core/base', 'core/prompts', 'core/records', 'core/env', 'core/providers', 'core/pool'],
 };
-const GROUPS = [...Object.keys(DEPS), 'core/pool/acp'];
+const GROUPS = [...Object.keys(DEPS), 'core/pool/support', 'core/pool/acp', 'pi-adapter'];
 const EXTENSION_MAY_REACH = ['core/records/reply.mjs'];
+const DRIVERS_ALLOWED = ['core/env/', 'core/providers/', 'core/pool/'];
 
 const groupOf = (f) => [...GROUPS].sort((a, b) => b.length - a.length).find((g) => f.startsWith(`${g}/`)) ?? null;
 const topGroupOf = (f) => Object.keys(DEPS).find((g) => f.startsWith(`${g}/`)) ?? null;
@@ -75,6 +78,21 @@ violations('a group only reaches the groups listed for it', (from, to) => {
   return a && b && a !== b && !DEPS[a].includes(b);
 });
 
+violations('core/pool/support does not reach acp or top-level pool', (from, to) =>
+  from.startsWith('core/pool/support/') && to.startsWith('core/pool/') && !to.startsWith('core/pool/support/'),
+);
+violations('core/pool/support only reaches base and env outside pool', (from, to) => {
+  if (!from.startsWith('core/pool/support/')) return false;
+  const b = topGroupOf(to);
+  return b && b !== 'core/pool' && !['core/base', 'core/env'].includes(b);
+});
+violations('core/pool/acp does not reach top-level pool', (from, to) =>
+  from.startsWith('core/pool/acp/') && to.startsWith('core/pool/') && !to.startsWith('core/pool/acp/') && !to.startsWith('core/pool/support/'),
+);
+violations('pi-adapter only reaches core/pi', (from, to) =>
+  from.startsWith('pi-adapter/') && !to.startsWith('pi-adapter/') && to !== 'core/pi/index.mjs',
+);
+
 violations('core imports nothing from the daemon, the client, the extension or the adapter', (from, to) => from.startsWith('core/') && !to.startsWith('core/'));
 violations('nothing imports the daemon from outside it', (from, to) => !from.startsWith('daemon/') && to.startsWith('daemon/'));
 violations('the operation files do not import each other', (from, to) => from.startsWith('daemon/ops/') && to.startsWith('daemon/ops/') && from !== 'daemon/ops/index.mjs');
@@ -91,7 +109,11 @@ for (const g of GROUPS) {
 check('an index.mjs only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
 
 const usesDrivers = files.filter((f) => packagesOf(f).includes('@harness-bus/drivers')).map(rel);
-check('only the pool uses the drivers package', usesDrivers.every((f) => f.startsWith('core/pool/')), usesDrivers.filter((f) => !f.startsWith('core/pool/')).join(', '));
+check(
+  'only env, providers, and pool use the drivers package',
+  usesDrivers.every((f) => DRIVERS_ALLOWED.some((p) => f.startsWith(p))),
+  usesDrivers.filter((f) => !DRIVERS_ALLOWED.some((p) => f.startsWith(p))).join(', '),
+);
 function driverSources() {
   const dir = join(ROOT, '..', 'drivers');
   return sources(dir)

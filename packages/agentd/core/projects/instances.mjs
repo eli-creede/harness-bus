@@ -1,5 +1,7 @@
 import { relative, resolve, sep } from 'node:path';
-import { AGENTS, buildInstance, cleanInstanceProvider, cleanMcpServers, describeMcpServers, driverOf, pool, unmarkEphemeral } from '../pool/index.mjs';
+import { AGENTS, cleanMcpServers, describeMcpServers, driverOf } from '../env/index.mjs';
+import { buildInstance, pool, unmarkEphemeral } from '../pool/index.mjs';
+import { cleanInstanceProvider } from '../providers/index.mjs';
 import { executorRulesFor, getTemplate, resolveExecutorBaseRules } from '../prompts/index.mjs';
 import { ensureInside, resolveInside } from './paths.mjs';
 import { checkId, cleanCompactAt, findProject, keyOf, resolveSpecMcp, saveProject } from './store.mjs';

@@ -36,8 +36,8 @@ fitReply(`${agent}-j2`, 'x'.repeat(100), 10);
 check('a long reply is saved in results/ of the project', readdirSync(join(projectDir('shop'), 'results')).length === 1);
 check('and nothing was written at the top of the data directory except the folders', readdirSync(DATA_DIR).every((n) => ['global', 'projects'].includes(n)), readdirSync(DATA_DIR).join());
 
-const { PROVIDERS_FILE } = await import('../../core/pool/providers.mjs');
-const { CLIS_FILE } = await import('../../core/pool/install.mjs');
+const { PROVIDERS_FILE } = await import('../../core/providers/index.mjs');
+const { CLIS_FILE } = await import('../../core/env/index.mjs');
 check('their files are named in global/', PROVIDERS_FILE === join(GLOBAL_DIR, 'providers.json') && CLIS_FILE === join(GLOBAL_DIR, 'clis.json'));
 
 check('a project folder is listed', base.projectIdsOnDisk().join() === 'shop');

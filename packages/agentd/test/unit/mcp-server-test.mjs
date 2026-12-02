@@ -26,7 +26,7 @@ console.log('\n=== MCP orchestration server ===\n');
 
 process.env.AGENTD_DATA_DIR = dataDir;
 process.env.AGENTD_PROVIDERS_FILE = env.AGENTD_PROVIDERS_FILE;
-const { saveProvider } = await import('../../core/pool/providers.mjs');
+const { saveProvider } = await import('../../core/providers/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const SECRET_KEY = 'sk-test-benchmark-key-998877';
 saveProvider({

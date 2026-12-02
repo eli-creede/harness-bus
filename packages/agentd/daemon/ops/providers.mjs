@@ -1,6 +1,7 @@
 import * as projects from '../../core/projects/index.mjs';
 import { getDispatcher } from '../dispatchers.mjs';
-import { discoverProviderModels, getProvider, listProviders, pool, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from '../../core/pool/index.mjs';
+import { pool } from '../../core/pool/index.mjs';
+import { discoverProviderModels, getProvider, listProviders, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from '../../core/providers/index.mjs';
 
 function usedBy(id, type) {
   return [...pool.values()]

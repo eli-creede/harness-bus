@@ -15,7 +15,9 @@ import {
   testProvider,
 } from '@harness-bus/drivers';
 import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, projectPath } from '../base/index.mjs';
-import { currentInstall, piPaths } from './install.mjs';
+import { currentInstall, piPaths } from '../env/index.mjs';
+
+export { checkEndpoint };
 
 export const PROVIDERS_FILE = process.env.AGENTD_PROVIDERS_FILE || join(GLOBAL_DIR, 'providers.json');
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -211,4 +213,3 @@ export async function testProviderAll(id, { model, types } = {}) {
   );
   return { id, model: testModel, at: new Date().toISOString(), endpoints, results: results.map((r) => ({ ...r, detail: scrub(r.detail, secrets) })) };
 }
-

@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { AGENTS, probeModels, probeEffort } = await import('../../core/pool/index.mjs');
+const { AGENTS } = await import('../../core/env/index.mjs');
+const { probeModels, probeEffort } = await import('../../core/pool/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== probe cache ===\n');

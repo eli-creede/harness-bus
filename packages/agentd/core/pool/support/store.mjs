@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteJson, projectDir, projectIdOf } from '../base/index.mjs';
-import { log } from './config.mjs';
+import { atomicWriteJson, projectDir, projectIdOf } from '../../base/index.mjs';
+import { log } from '../../env/index.mjs';
 
 const fileOf = (project) => join(projectDir(project), 'session-labels.json');
 

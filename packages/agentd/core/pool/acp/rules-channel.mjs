@@ -1,4 +1,4 @@
-import { injectionFor } from '../system-prompt.mjs';
+import { injectionFor } from '../support/index.mjs';
 
 export class RulesChannel {
   constructor({ type, name, spec }) {

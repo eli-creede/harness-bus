@@ -1,8 +1,5 @@
-import { CONFIG, flattenOptions, log, normPath } from '../config.mjs';
-import { acpMcpServers } from '../mcp.mjs';
-import { effortOf, isEffortOption } from '../effort.mjs';
-import { defaultModelFor } from '../registry.mjs';
-import { entry, noteSession, saveStore, saved, savedAll } from '../store.mjs';
+import { CONFIG, acpMcpServers, defaultModelFor, effortOf, flattenOptions, isEffortOption, log, normPath } from '../../env/index.mjs';
+import { entry, noteSession, saveStore, saved, savedAll } from '../support/index.mjs';
 
 const DEFAULT_MODEL_RETRY_DELAYS_MS = [500, 1500, 3000];
 

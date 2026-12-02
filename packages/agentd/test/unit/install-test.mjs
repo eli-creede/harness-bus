@@ -15,8 +15,7 @@ process.env.AGENTD_DATA_DIR = join(base, 'data');
 delete process.env.MCODE_NODE_BIN;
 delete process.env.AGY_BIN;
 
-const { currentInstall, nodeBin, readManifest, piPaths } = await import('../../core/pool/install.mjs');
-const { AGENTS } = await import('../../core/pool/config.mjs');
+const { AGENTS, currentInstall, nodeBin, readManifest, piPaths } = await import('../../core/env/index.mjs');
 
 let failed = 0;
 const check = (name, ok, extra = '') => {

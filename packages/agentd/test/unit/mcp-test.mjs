@@ -1,5 +1,5 @@
 import '../lib/isolate.mjs';
-import { cleanMcpServers, describeMcpServers, mcpServersOf } from '../../core/pool/mcp.mjs';
+import { cleanMcpServers, describeMcpServers, mcpServersOf } from '../../core/env/index.mjs';
 import { piMcpServers } from '@harness-bus/drivers';
 import { Sessions } from '../../core/pool/acp/sessions.mjs';
 
