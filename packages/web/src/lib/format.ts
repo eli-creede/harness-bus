@@ -1,4 +1,4 @@
-import type { Member, ModelCatalog } from './types';
+import type { ModelCatalog, ThreadItem } from './types';
 
 export function relDir(value: string | null | undefined, root?: string): string {
   const fwd = (x: string) => x.trim().split(String.fromCharCode(92)).join('/');
@@ -18,6 +18,19 @@ export function when(iso?: string | null): string {
   if (Number.isNaN(+d)) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function shortAgo(iso?: string | null, busy = false): string {
+  if (busy) return 'now';
+  if (!iso) return '';
+  const diff = Math.max(0, Date.now() - Date.parse(iso));
+  if (!Number.isFinite(diff)) return '';
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return '刚刚';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
 }
 
 export function clock(ms: number | null | undefined): string {
@@ -75,21 +88,11 @@ export function modelName(catalog: ModelCatalog | undefined, value: string | nul
   return found ? modelLabel(found.value, found.name) : (value.split(':')[2] ?? value);
 }
 
-export function memberLlm(m: Member, catalog?: ModelCatalog, providerName?: (id: string) => string) {
-  if (m.provider) return { text: `${providerName?.(m.provider.id) ?? m.provider.id} · ${m.provider.model}`, faint: false };
-  const value = m.model ?? m.preferModel ?? catalog?.default ?? null;
-  return { text: modelName(catalog, value), faint: !m.model };
+export function threadLlm(t: ThreadItem, catalog?: ModelCatalog, providerName?: (id: string) => string) {
+  if (t.provider) return { text: `${providerName?.(t.provider.id) ?? t.provider.id} · ${t.provider.model}`, faint: false };
+  const value = t.model ?? t.preferModel ?? catalog?.default ?? null;
+  return { text: modelName(catalog, value), faint: !t.model };
 }
-
-export const SPEC_ROLE_OPTIONS = [
-  { value: '', label: '不接入规格库' },
-  { value: 'requirements', label: '需求：整理并维护规格' },
-  { value: 'executor', label: '执行：按规格实现' },
-  { value: 'tester', label: '测试：独立验收' },
-  { value: 'scanner', label: '扫描：只读，提建议' },
-];
-
-export const specRoleName = (role?: string | null) => SPEC_ROLE_OPTIONS.find((o) => o.value === role)?.label.split('：')[0] ?? null;
 
 export function effortOptions(levels: { value: string; name: string }[] | undefined | null, current: string | null | undefined, saved = ''): { value: string; label: string }[] {
   const out = [{ value: '', label: current ? `默认（${current}）` : '默认' }, ...(levels ?? []).filter((l) => l.value !== 'default').map((l) => ({ value: l.value, label: l.name || l.value }))];

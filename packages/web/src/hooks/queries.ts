@@ -1,29 +1,37 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@/components/ui/toast';
-import { api, enc, pq } from '@/lib/api';
-import type { DispatcherModels, DispatcherSession, Llm, ModelCatalog, Preset, Project, ProjectsResponse, Provider, ProviderCli, Session, Template } from '@/lib/types';
-import { DISPATCHER, useUi } from '@/store';
+import { api, enc } from '@/lib/api';
+import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, Session, ThreadItem, ThreadsResponse } from '@/lib/types';
+import { useUi } from '@/store';
 
-export const useProjectsQuery = () => useQuery({ queryKey: ['projects'], queryFn: () => api<ProjectsResponse>('GET', '/api/projects') });
+export const useThreadsQuery = () =>
+  useQuery({
+    queryKey: ['threads'],
+    queryFn: () => api<ThreadsResponse>('GET', '/api/threads'),
+  });
 
-export function useProject(): Project | undefined {
-  const { data } = useProjectsQuery();
-  const id = useUi((s) => s.project);
-  const setProject = useUi((s) => s.setProject);
-  const found = data?.projects.find((p) => p.id === id);
-  useEffect(() => {
-    if (data && !found && id !== (data.projects[0]?.id ?? '')) setProject(data.projects[0]?.id ?? '');
-  }, [data, found, id, setProject]);
-  return found;
-}
-
-export function useSelectedMember() {
-  const project = useProject();
+export function useSelectedThread(): { thread: ThreadItem | undefined; sel: string } {
+  const { data } = useThreadsQuery();
   const sel = useUi((s) => s.sel);
-  const member = sel === DISPATCHER ? undefined : project?.instances.find((i) => i.key === sel);
-  return { project, sel, member, isDispatcher: sel === DISPATCHER };
+  const select = useUi((s) => s.select);
+  const found = data?.threads.find((t) => t.key === sel);
+
+  useEffect(() => {
+    if (!data) return;
+    if (!found) {
+      const fallback = data.threads[0]?.key ?? '';
+      if (sel !== fallback) select(fallback);
+    }
+  }, [data, found, sel, select]);
+
+  return { thread: found, sel: found?.key ?? sel };
 }
+
+export const useCliTypes = () => {
+  const { data } = useThreadsQuery();
+  return data?.types ?? [];
+};
 
 export const useCatalog = (type: string | undefined) =>
   useQuery({
@@ -35,8 +43,8 @@ export const useCatalog = (type: string | undefined) =>
     },
     enabled: Boolean(type),
     staleTime: (query) => ((query.state.data?.models?.length ?? 0) > 0 ? Infinity : 0),
-    retry: 3,
-    retryDelay: 30_000,
+    retry: 2,
+    retryDelay: 15_000,
   });
 
 export function useRefreshCatalog(type: string | undefined) {
@@ -59,62 +67,42 @@ export function useRefreshCatalog(type: string | undefined) {
   return { refresh, refreshing };
 }
 
-export const useDispatcherModels = (project: string, enabled = true) =>
-  useQuery({ queryKey: ['dispatcher-models', project], queryFn: () => api<DispatcherModels>('GET', `/api/dispatcher/models${pq(project)}`), enabled: enabled && Boolean(project) });
-
-export const useInstanceTypes = () => useQuery({ queryKey: ['instance-types'], queryFn: async () => (await api<{ types: string[] }>('GET', '/api/instances')).types, staleTime: Infinity });
-
-export const useDirs = (project: string, enabled: boolean) =>
-  useQuery({ queryKey: ['dirs', project], queryFn: async () => (await api<{ dirs: string[] }>('GET', `/api/projects/${enc(project)}/dirs`)).dirs, enabled, staleTime: 0 });
-
-export const useExecutorSessions = (key: string, enabled = true) =>
-  useQuery({ queryKey: ['sessions', key], queryFn: async () => (await api<{ sessions: Session[] }>('GET', `/api/agents/${enc(key)}/sessions`)).sessions, enabled, gcTime: 0 });
-
-export const useDispatcherSessions = (project: string, enabled = true) =>
-  useQuery({ queryKey: ['dispatcher-sessions', project], queryFn: async () => (await api<{ sessions: DispatcherSession[] }>('GET', `/api/dispatcher/sessions${pq(project)}`)).sessions, enabled, gcTime: 0 });
-
-export const useProbeSessions = (project: string, type: string, dir: string, enabled: boolean) =>
+export const useThreadSessions = (key: string, enabled = true) =>
   useQuery({
-    queryKey: ['probe-sessions', project, type, dir],
-    queryFn: async () => (await api<{ sessions: Session[] }>('GET', `/api/projects/${enc(project)}/sessions?type=${enc(type)}&dir=${enc(dir)}`)).sessions,
-    enabled: enabled && Boolean(type),
-    retry: false,
-    staleTime: 60_000,
+    queryKey: ['sessions', key],
+    queryFn: async () => (await api<{ sessions: Session[] }>('GET', `/api/threads/${enc(key)}/sessions`)).sessions,
+    enabled: enabled && Boolean(key),
+    gcTime: 0,
   });
 
-export const useLlms = () => useQuery({ queryKey: ['llms'], queryFn: async () => (await api<{ providers: Llm[] }>('GET', '/api/dispatcher/llms')).providers });
+export const useProviders = (enabled = true) =>
+  useQuery({
+    queryKey: ['providers'],
+    queryFn: () => api<{ providers: Provider[]; clis: ProviderCli[] }>('GET', '/api/providers'),
+    enabled,
+  });
 
-export const useProviders = (enabled = true) => useQuery({ queryKey: ['providers'], queryFn: () => api<{ providers: Provider[]; clis: ProviderCli[] }>('GET', '/api/providers'), enabled });
 export function useProviderName() {
   const list = useProviders().data?.providers ?? [];
   return (id: string) => list.find((p) => p.id === id)?.name ?? id;
 }
-export const useTemplates = (enabled = true) => useQuery({ queryKey: ['templates'], queryFn: async () => (await api<{ templates: Template[] }>('GET', '/api/templates')).templates, enabled });
-export const usePresets = (enabled = true) => useQuery({ queryKey: ['presets'], queryFn: async () => (await api<{ presets: Preset[] }>('GET', '/api/presets')).presets, enabled });
+
+export const useRoles = (enabled = true) =>
+  useQuery({
+    queryKey: ['roles'],
+    queryFn: async () => (await api<{ roles: RoleTemplate[] }>('GET', '/api/roles')).roles,
+    enabled,
+  });
 
 export const useModelEffort = (type: string | undefined, model: string, provider = '', providerModel = '', enabled = true) =>
   useQuery({
     queryKey: ['effort', type, model, provider, providerModel],
-    queryFn: () => api<ModelCatalog['effort']>('GET', `/api/effort?type=${enc(type ?? '')}&model=${enc(model)}${provider ? `&provider=${enc(provider)}&providerModel=${enc(providerModel)}` : ''}`),
+    queryFn: () =>
+      api<ModelCatalog['effort']>(
+        'GET',
+        `/api/effort?type=${enc(type ?? '')}&model=${enc(model)}${provider ? `&provider=${enc(provider)}&providerModel=${enc(providerModel)}` : ''}`,
+      ),
     enabled: enabled && Boolean(type) && (Boolean(model) || Boolean(provider)),
     staleTime: (query) => ((query.state.data?.options?.length ?? 0) > 0 ? Infinity : 0),
     retry: 1,
-  });
-
-export interface SpecsStatus {
-  found: boolean;
-  built: boolean;
-  setUp: boolean;
-  running: boolean;
-  version: string | null;
-  url: string;
-  coreProjectId: number | null;
-}
-
-export const useSpecsStatus = (enabled: boolean, project: string) =>
-  useQuery({
-    queryKey: ['specs', project],
-    queryFn: () => api<SpecsStatus>('GET', `/api/specs?project=${enc(project)}`),
-    enabled,
-    refetchInterval: (q) => (q.state.data?.running && (q.state.data.coreProjectId != null || !project) ? false : 4000),
   });

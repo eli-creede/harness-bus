@@ -1,8 +1,7 @@
 import * as RD from '@radix-ui/react-dialog';
-import { FileText, KeyRound, ScrollText, X } from 'lucide-react';
+import { FileText, KeyRound, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { PresetsPanel } from './PresetsPanel';
 import { ProvidersPanel } from './ProvidersPanel';
 import { TemplatesPanel } from './TemplatesPanel';
 
@@ -14,9 +13,8 @@ interface Section {
 }
 
 const SECTIONS: Section[] = [
-  { id: 'providers', label: '供应商', icon: <KeyRound className="size-4" />, panel: ProvidersPanel },
-  { id: 'presets', label: '场景预设', icon: <ScrollText className="size-4" />, panel: PresetsPanel },
-  { id: 'templates', label: '执行者模板', icon: <FileText className="size-4" />, panel: TemplatesPanel },
+  { id: 'providers', label: '第三方渠道', icon: <KeyRound className="size-4" />, panel: ProvidersPanel },
+  { id: 'roles', label: '角色模板', icon: <FileText className="size-4" />, panel: TemplatesPanel },
 ];
 
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -27,11 +25,19 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
         <RD.Overlay className="fixed inset-0 z-50 bg-black/40" />
-        <RD.Content className="fixed top-1/2 left-1/2 z-50 grid h-[min(760px,92vh)] w-[min(1000px,94vw)] -translate-x-1/2 -translate-y-1/2 grid-cols-[200px_minmax(0,1fr)] overflow-hidden surface p-0 max-[620px]:grid-cols-[120px_minmax(0,1fr)]">
+        <RD.Content className="fixed top-1/2 left-1/2 z-50 grid h-[min(740px,92vh)] w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 grid-cols-[190px_minmax(0,1fr)] overflow-hidden surface p-0 max-[620px]:grid-cols-[120px_minmax(0,1fr)]">
           <nav className="flex min-h-0 flex-col gap-0.5 border-r border-line bg-side p-3">
             <RD.Title className="m-0 mb-2 px-2 text-[15px] font-semibold">设置</RD.Title>
             {SECTIONS.map((s) => (
-              <button key={s.id} type="button" onClick={() => setId(s.id)} className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover', s.id === id && 'bg-hover font-medium text-ink')}>
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setId(s.id)}
+                className={cn(
+                  'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover',
+                  s.id === id && 'bg-hover font-medium text-ink',
+                )}
+              >
                 <span className="grid shrink-0 place-items-center">{s.icon}</span>
                 {s.label}
               </button>

@@ -1,7 +1,5 @@
 import { create } from 'zustand';
 
-export const DISPATCHER = '@dispatcher';
-
 export interface Activity {
   startedAt: number;
 }
@@ -9,10 +7,10 @@ export interface Activity {
 export interface Widths {
   side: number;
   settings: number;
-  core: number;
 }
-export const DEFAULT_WIDTHS: Widths = { side: 256, settings: 330, core: 620 };
-export const WIDTH_LIMITS: Record<keyof Widths, [number, number]> = { side: [180, 420], settings: [280, 640], core: [360, 1100] };
+
+export const DEFAULT_WIDTHS: Widths = { side: 272, settings: 340 };
+export const WIDTH_LIMITS: Record<keyof Widths, [number, number]> = { side: [200, 440], settings: [280, 620] };
 
 function loadWidths(): Widths {
   try {
@@ -31,11 +29,8 @@ function loadWidths(): Widths {
 interface UiState {
   widths: Widths;
   setWidth: (k: keyof Widths, v: number | null) => void;
-  core: boolean;
-  setCore: (open: boolean) => void;
   activity: Record<string, Activity>;
   setActivity: (key: string, a: Activity | null) => void;
-  project: string;
   sel: string;
   drawer: boolean;
   conn: 'connecting' | 'on' | 'off';
@@ -44,7 +39,6 @@ interface UiState {
   setViewing: (key: string, sessionId: string | null) => void;
   creatingSession: Record<string, boolean>;
   setCreatingSession: (key: string, busy: boolean) => void;
-  setProject: (id: string) => void;
   select: (key: string) => void;
   setDrawer: (open: boolean) => void;
   setConn: (c: UiState['conn']) => void;
@@ -59,8 +53,6 @@ export const useUi = create<UiState>((set) => ({
       localStorage.setItem('widths', JSON.stringify(widths));
       return { widths };
     }),
-  core: false,
-  setCore: (open) => set(open ? { core: true, drawer: false } : { core: false }),
   activity: {},
   setActivity: (key, a) =>
     set((s) => {
@@ -69,8 +61,7 @@ export const useUi = create<UiState>((set) => ({
       else delete next[key];
       return { activity: next };
     }),
-  project: localStorage.getItem('project') ?? '',
-  sel: DISPATCHER,
+  sel: localStorage.getItem('selectedThread') ?? '',
   drawer: false,
   conn: 'connecting',
   conversationVersion: 0,
@@ -90,12 +81,11 @@ export const useUi = create<UiState>((set) => ({
       else delete creatingSession[key];
       return { creatingSession };
     }),
-  setProject: (id) => {
-    localStorage.setItem('project', id);
-    set({ project: id, sel: DISPATCHER });
+  select: (key) => {
+    localStorage.setItem('selectedThread', key);
+    set({ sel: key });
   },
-  select: (key) => set({ sel: key }),
-  setDrawer: (open) => set(open ? { drawer: true, core: false } : { drawer: false }),
+  setDrawer: (open) => set({ drawer: open }),
   setConn: (conn) => set({ conn }),
   reloadConversation: () => set((s) => ({ conversationVersion: s.conversationVersion + 1 })),
 }));

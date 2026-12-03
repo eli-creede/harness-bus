@@ -1,18 +1,16 @@
 import { Settings } from 'lucide-react';
 import { useState } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
-import { Resizer } from '@/components/ui/resizer';
 import { Logo } from '@/components/ui/logo';
-import { useProjectsQuery } from '@/hooks/queries';
+import { Resizer } from '@/components/ui/resizer';
+import { useThreadsQuery } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';
-import { NewMemberDialog } from '../member/NewMemberDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
-import { MemberList } from './MemberList';
-import { ProjectBar } from './ProjectBar';
+import { WorkspaceTree } from './WorkspaceTree';
 
 function StatusBar() {
   const conn = useUi((s) => s.conn);
-  const { data } = useProjectsQuery();
+  const { data } = useThreadsQuery();
   const l = data?.limits;
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-muted">
@@ -20,7 +18,9 @@ function StatusBar() {
       {l ? (
         <>
           <span className="size-0.5 shrink-0 rounded-full bg-muted" aria-hidden />
-          <span className="shrink-0">进程 {l.alive}/{l.maxProcesses}</span>
+          <span className="shrink-0">
+            进程 {l.alive}/{l.maxProcesses}
+          </span>
         </>
       ) : null}
     </div>
@@ -28,24 +28,29 @@ function StatusBar() {
 }
 
 export function Sidebar() {
-  const [creating, setCreating] = useState(false);
   const [settings, setSettings] = useState(false);
   const conn = useUi((s) => s.conn);
   const width = useUi((s) => s.widths.side);
   const setWidth = useUi((s) => s.setWidth);
   return (
-    <aside className="relative flex min-h-0 flex-col bg-side max-[620px]:max-h-[34vh]">
-      <Resizer edge="right" label="调整左侧栏宽度" value={width} min={WIDTH_LIMITS.side[0]} max={WIDTH_LIMITS.side[1]} onChange={(v) => setWidth('side', v)} onReset={() => setWidth('side', null)} />
-      <ProjectBar />
-      <MemberList onNew={() => setCreating(true)} />
+    <aside className="relative flex min-h-0 flex-col border-r border-line bg-side max-[620px]:max-h-[34vh]">
+      <Resizer
+        edge="right"
+        label="调整左侧栏宽度"
+        value={width}
+        min={WIDTH_LIMITS.side[0]}
+        max={WIDTH_LIMITS.side[1]}
+        onChange={(v) => setWidth('side', v)}
+        onReset={() => setWidth('side', null)}
+      />
+      <WorkspaceTree />
       <div className="mt-auto flex min-w-0 items-center gap-1.5 border-t border-line px-3 py-2">
         <Logo state={conn} className="mr-0.5" />
-        <IconButton label="设置" className="shrink-0" onClick={() => setSettings(true)}>
+        <IconButton label="渠道与角色设置" className="shrink-0" onClick={() => setSettings(true)}>
           <Settings />
         </IconButton>
         <StatusBar />
       </div>
-      <NewMemberDialog open={creating} onOpenChange={setCreating} />
       <SettingsDialog open={settings} onOpenChange={setSettings} />
     </aside>
   );

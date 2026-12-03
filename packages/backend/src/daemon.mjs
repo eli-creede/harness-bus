@@ -1,6 +1,18 @@
 import { connect } from '@harness-bus/agentd/client';
 
-const LIVE_EVENTS = ['progress', 'job.done', 'job.started', 'job.running', 'agent.exit', 'agent.forced-stop', 'agent.recovered', 'job.interrupted', 'dispatcher.event', 'handoff.changed', 'agent.compacted'];
+const LIVE_EVENTS = [
+  'threads.changed',
+  'queue.changed',
+  'progress',
+  'job.done',
+  'job.started',
+  'job.running',
+  'job.interrupted',
+  'agent.exit',
+  'agent.forced-stop',
+  'agent.recovered',
+  'agent.compacted',
+];
 
 let client = null;
 let opening = null;

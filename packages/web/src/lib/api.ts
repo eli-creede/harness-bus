@@ -10,4 +10,3 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export const enc = encodeURIComponent;
-export const pq = (project: string) => `?project=${enc(project)}`;

@@ -1,7 +1,20 @@
-export type LiveName = 'dispatcher.event' | 'job.started' | 'job.done' | 'agent.exit' | 'agent.forced-stop' | 'agent.recovered' | 'job.interrupted' | 'job.running' | 'progress' | 'handoff.changed' | 'agent.compacted';
+export type LiveName =
+  | 'threads.changed'
+  | 'queue.changed'
+  | 'job.started'
+  | 'job.done'
+  | 'job.running'
+  | 'job.interrupted'
+  | 'agent.exit'
+  | 'agent.forced-stop'
+  | 'agent.recovered'
+  | 'agent.compacted'
+  | 'progress';
+
 export interface LiveEvent {
   name: LiveName;
-  project?: string;
+  workspaceId?: string;
+  thread?: string;
   agent?: string;
   elapsedMs?: number;
   tool?: string | null;
@@ -14,21 +27,6 @@ export interface LiveEvent {
   result?: { text?: string; metrics?: { outcome?: string; durationMs?: number } };
   error?: string;
   metrics?: { outcome?: string; durationMs?: number };
-  attempt?: number;
-  maxAttempts?: number;
-  data?: {
-    type?: string;
-    kind?: string;
-    delta?: string;
-    toolName?: string;
-    toolCallId?: string;
-    args?: unknown;
-    isError?: boolean;
-    result?: { content?: unknown; details?: { attempt?: number; maxAttempts?: number } };
-    code?: number;
-    message?: { role?: string; content?: unknown; timestamp?: number };
-    truncated?: boolean;
-  };
 }
 
 type Handler = (e: LiveEvent) => void;

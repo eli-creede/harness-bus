@@ -48,88 +48,68 @@ export interface ProviderTest {
   results: ProviderTestResult[];
 }
 
-export interface Preset {
-  id: string;
-  name: string;
-  description: string;
-  dispatcherPrompt: string;
-  executorPrompt: string;
-  builtIn: boolean;
-  modified: boolean;
-  updatedAt?: string;
-  usedBy?: { id: string; name: string }[];
-}
-
-export type PromptMode = 'inherit' | 'append' | 'override';
-
-export interface ProjectPrompts {
-  dispatcherMode: PromptMode;
-  dispatcherPrompt: string;
-  executorMode: PromptMode;
-  executorPrompt: string;
-}
-
-export interface Template {
+export interface RoleTemplate {
   id: string;
   name: string;
   role: string;
   dir: string;
   type: string;
   model: string;
-  spec?: SpecRole | '';
-  preset?: string;
   prompt: string;
-  usedBy?: { project: string; id: string }[];
+  source?: 'builtin' | 'user' | 'workspace';
 }
 
-export type SpecRole = 'requirements' | 'executor' | 'tester' | 'scanner';
+export interface ThreadActivity {
+  jobId?: string;
+  startedAt: number;
+  elapsedMs?: number;
+  idleMs?: number;
+  phase?: string;
+  tool: string | null;
+  toolCalls: number;
+  openTools: number;
+  openToolMs?: number;
+  openToolSummary?: string | null;
+  quietSince?: number | null;
+  thinking?: number;
+}
 
-export interface Member {
+export interface ThreadItem {
   key: string;
   id: string;
+  workspaceId: string;
+  workspaceRoot: string;
+  workspaceLabel: string;
+  topic: string | null;
+  ephemeral: boolean;
   type: string;
   dir: string;
+  cwd: string;
   role: string | null;
-  template?: string | null;
-  spec?: SpecRole | null;
   model: string | null;
-  provider?: { id: string; model: string } | null;
   preferModel: string | null;
-  preferEffort?: string | null;
-  preferSession: string | null;
-  sessionLabel?: string | null;
-  alive: boolean;
-  busy: boolean;
-  unstable?: boolean;
-  waiting?: number;
-  waitingJobs?: { jobId: string; text: string; at: number; priority?: boolean }[];
-  activity?: { startedAt: number; tool: string | null; toolCalls: number; openTools: number;  quietSince?: number | null; thinking?: number } | null;
-  interrupted?: { jobId: string; startedAt: string; prompt: string | null } | null;
-  lastError?: string | null;
-  context?: Context | null;
-  compactAt?: number | null;
-  canCompact?: boolean;
-  compactions?: number;
-}
-
-export interface DispatcherInfo {
-  alive: boolean;
-  busy: boolean;
-  queued?: string[];
-  compactAt?: number | null;
+  effort?: string | null;
   provider?: { id: string; model: string } | null;
-  compactions?: number;
+  sessionId: string | null;
+  createdAt?: string;
+  lastActiveAt?: string;
+  alive: boolean;
+  busy: boolean;
+  activity?: ThreadActivity | null;
+  waiting: number;
+  waitingJobs?: { jobId: string; text: string; at: number; priority?: boolean }[];
+  unstable?: boolean;
+  lastError?: string | null;
+  interrupted?: { jobId: string; startedAt: string; prompt: string | null } | null;
   context?: Context | null;
 }
 
-export interface Project {
+export interface WorkspaceGroup {
   id: string;
-  name: string;
   root: string;
-  preset?: string;
-  prompts?: ProjectPrompts;
-  instances: Member[];
-  dispatcher?: DispatcherInfo;
+  label: string;
+  updatedAt?: string;
+  threads: ThreadItem[];
 }
 
 export interface Limits {
@@ -138,8 +118,10 @@ export interface Limits {
   idleMinutes: number;
 }
 
-export interface ProjectsResponse {
-  projects: Project[];
+export interface ThreadsResponse {
+  workspaces: WorkspaceGroup[];
+  threads: ThreadItem[];
+  types: string[];
   limits: Limits;
 }
 
@@ -147,65 +129,48 @@ export interface ModelOption {
   value: string;
   name?: string;
 }
+
 export interface ModelCatalog {
   models: ModelOption[];
   default: string | null;
   effort?: { id: string; current: string | null; options: { value: string; name: string }[] } | null;
 }
-export interface DispatcherModels {
-  models: ModelOption[];
-  current: string | null;
-  thinkingLevel?: string | null;
-  thinkingLevels?: string[] | null;
-  hiddenWithoutCredentials?: number;
-}
 
 export interface Session {
   sessionId: string;
-  title?: string | null;
   label?: string | null;
+  title?: string | null;
   updatedAt?: string | null;
   active?: boolean;
-}
-export interface DispatcherSession extends Session {
-  file: string;
-}
-
-export interface Llm {
-  provider: string;
-  baseUrl: string;
-  models: { id: string }[];
 }
 
 export interface TranscriptEntry {
   seq: number;
-  role: 'user' | 'assistant' | 'tool' | 'error' | 'thought';
   ts?: string;
   jobId?: string;
-  input?: string | null;
-  output?: string | null;
-  chars?: number;
+  attempt?: number;
+  role: 'user' | 'assistant' | 'thought' | 'tool' | 'error';
   text?: string;
   error?: string;
-  toolCallId?: string;
+  interrupted?: boolean;
+  chars?: number;
   title?: string;
   kind?: string;
   status?: string;
-  taskId?: string;
-  attempt?: number;
-  interrupted?: boolean;
+  input?: string;
+  output?: string;
+  toolCallId?: string;
   startedAt?: string;
+  durationMs?: number;
   piece?: boolean;
 }
+
+export type Item =
+  | { id: string; kind: 'user' | 'assistant' | 'error'; text: string; who?: string; note?: string; live?: boolean; at?: number; ack?: boolean; tookMs?: number; tookLabel?: string }
+  | { id: string; kind: 'thought'; text: string; chars?: number; live?: boolean }
+  | { id: string; kind: 'tool'; name: string; detail: string; result: boolean; state?: 'run' | 'done' | 'fail'; startedAt?: number; endedAt?: number; status?: string; input?: string; output?: string; toolCallId?: string };
 
 export interface Turn {
   startedAt: number;
   phase: string;
 }
-
-export type Item =
-  | { id: string; kind: 'user' | 'assistant' | 'error'; text: string; who?: string; live?: boolean; note?: string; tookMs?: number; tookLabel?: string; at?: number; ack?: boolean }
-  | { id: string; kind: 'thought'; text: string; chars?: number; live?: boolean }
-  | { id: string; kind: 'dispatch'; agent: string; prompt: string; state: 'run' | 'done' | 'fail';  bg?: boolean; jobId?: string; cancelled?: boolean; toolCallId?: string; attempt?: number; maxAttempts?: number; reply?: string; startedAt?: number; tookMs?: number; queued?: boolean; ahead?: number }
-  | { id: string; kind: 'report'; text: string; heads: string[]; at?: number }
-  | { id: string; kind: 'tool'; name: string; detail: string; result: boolean; toolCallId?: string; state?: 'run' | 'done' | 'fail'; startedAt?: number; endedAt?: number };

@@ -3,22 +3,21 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { api, enc, pq } from '@/lib/api';
-import { DISPATCHER, useUi } from '@/store';
+import { api, enc } from '@/lib/api';
+import { useUi } from '@/store';
 
 interface Props {
+  threadKey: string;
   placeholder: string;
   busy: boolean;
   onSend: (text: string) => Promise<void>;
 }
 
-export function Composer({ placeholder, busy, onSend }: Props) {
+export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
   const [text, setText] = useState('');
   const [stopping, setStopping] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const project = useUi((s) => s.project);
-  const sel = useUi((s) => s.sel);
-  const creating = useUi((s) => Boolean(s.creatingSession[s.sel]));
+  const creating = useUi((s) => Boolean(s.creatingSession[threadKey]));
 
   useLayoutEffect(() => {
     const t = box.current;
@@ -43,7 +42,7 @@ export function Composer({ placeholder, busy, onSend }: Props) {
     if (stopping) return;
     setStopping(true);
     try {
-      await (sel === DISPATCHER ? api('POST', `/api/dispatcher/abort${pq(project)}`) : api('POST', `/api/agents/${enc(sel)}/cancel`));
+      await api('POST', `/api/threads/${enc(threadKey)}/cancel`, {});
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -75,7 +74,7 @@ export function Composer({ placeholder, busy, onSend }: Props) {
         className="max-h-[220px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-[1.55] outline-none placeholder:text-muted"
       />
       {busy ? (
-        <Button size="none" className="size-8 bg-line text-ink hover:bg-line-2" title="中断" aria-label="中断" disabled={stopping} onClick={() => void abort()}>
+        <Button size="none" className="size-8 bg-line text-ink hover:bg-line-2" title="中断当前运行" aria-label="中断当前运行" disabled={stopping} onClick={() => void abort()}>
           {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
         </Button>
       ) : null}
