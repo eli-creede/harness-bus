@@ -17,10 +17,12 @@ const gwPort = 22000 + Math.floor(Math.random() * 1000);
 const base = `http://127.0.0.1:${gwPort}`;
 
 const projDir = join(dataDir, 'projects', 'bench');
+const wsDir = join(dataDir, 'workspaces', 'bench');
 mkdirSync(projDir, { recursive: true });
+mkdirSync(wsDir, { recursive: true });
 writeFileSync(
-  join(projDir, 'project.json'),
-  JSON.stringify({ id: 'bench', name: 'Bench Project', root: projRoot, instances: [] }, null, 2),
+  join(wsDir, 'threads.json'),
+  JSON.stringify({ id: 'bench', label: 'Bench Workspace', root: projRoot, updatedAt: new Date().toISOString(), threads: [] }, null, 2),
 );
 
 const lines = [];
@@ -111,30 +113,30 @@ try {
   }
 
   for (let i = 0; i < 30; i++) {
-    await fetch(`${base}/api/agents`);
-    await fetch(`${base}/api/receipts?project=bench&limit=50`);
+    await fetch(`${base}/api/threads`);
+    await fetch(`${base}/api/receipts?workspace=bench&limit=50`);
   }
 
   console.log(`\n=== Load Benchmark (VUS=${VUS}, duration=${DURATION_MS / 1000}s/endpoint, seededReceipts=${SEED_COUNT}) ===\n`);
 
-  const r1 = await runStage('POST /api/projects (写入校验)', async () => {
-    const res = await fetch(`${base}/api/projects`, {
+  const r1 = await runStage('POST /api/threads (工作线解析)', async () => {
+    const res = await fetch(`${base}/api/threads`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: 'bench', root: projRoot }),
+      body: JSON.stringify({ cwd: projRoot, topic: 'bench-topic', cli: 'dsh' }),
     });
-    await res.arrayBuffer();
-    return res.status === 200 || res.status === 400;
-  });
-
-  const r2 = await runStage('GET /api/agents (实例池查询)', async () => {
-    const res = await fetch(`${base}/api/agents`);
     await res.arrayBuffer();
     return res.status === 200;
   });
 
-  const r3 = await runStage('GET /api/receipts?project=bench (回执检索)', async () => {
-    const res = await fetch(`${base}/api/receipts?project=bench&limit=50`);
+  const r2 = await runStage('GET /api/threads (工作线池查询)', async () => {
+    const res = await fetch(`${base}/api/threads`);
+    await res.arrayBuffer();
+    return res.status === 200;
+  });
+
+  const r3 = await runStage('GET /api/receipts?workspace=bench (回执检索)', async () => {
+    const res = await fetch(`${base}/api/receipts?workspace=bench&limit=50`);
     await res.arrayBuffer();
     return res.status === 200;
   });
