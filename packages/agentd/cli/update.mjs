@@ -1,0 +1,216 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const PACKAGE_NAME = 'harness-bus';
+export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`;
+const HERE = dirname(fileURLToPath(import.meta.url));
+const HBUS_ENTRY = join(HERE, 'hbus.mjs');
+
+function resolveDataDir(dataDir) {
+  return dataDir || process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus');
+}
+
+export function updateCacheFile(dataDir) {
+  return join(resolveDataDir(dataDir), 'update-check.json');
+}
+
+function parseSemver(raw) {
+  const s = String(raw || '').trim().replace(/^v/i, '');
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(s);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] ? m[4].split('.') : [],
+  };
+}
+
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  for (const key of ['major', 'minor', 'patch']) {
+    if (pa[key] !== pb[key]) return pa[key] > pb[key] ? 1 : -1;
+  }
+  if (!pa.pre.length && !pb.pre.length) return 0;
+  if (!pa.pre.length) return 1;
+  if (!pb.pre.length) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x) ? Number(x) : null;
+    const ny = /^\d+$/.test(y) ? Number(y) : null;
+    if (nx !== null && ny !== null) return nx > ny ? 1 : -1;
+    if (nx !== null) return -1;
+    if (ny !== null) return 1;
+    return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+export function readUpdateCache({ dataDir } = {}) {
+  const file = updateCacheFile(dataDir);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      checkedAt: Number(parsed.checkedAt) || 0,
+      latest: typeof parsed.latest === 'string' ? parsed.latest : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeUpdateCache(record, { dataDir } = {}) {
+  const file = updateCacheFile(dataDir);
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.hbus-tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify({ checkedAt: Number(record.checkedAt) || Date.now(), latest: record.latest ?? null }, null, 2)}\n`, 'utf8');
+  renameSync(tmp, file);
+}
+
+export function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), intervalMs = CHECK_INTERVAL_MS } = {}) {
+  const cache = readUpdateCache({ dataDir });
+  const stale = !cache || !cache.checkedAt || now - cache.checkedAt >= intervalMs;
+  const latest = cache?.latest ?? null;
+  const hasUpdate = Boolean(latest && compareSemver(latest, currentVersion) > 0);
+  return { hasUpdate, current: currentVersion, latest, checkedAt: cache?.checkedAt ?? 0, stale };
+}
+
+function fetchViaNpmView(timeoutMs) {
+  try {
+    const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const r = spawnSync(npmBin, ['view', PACKAGE_NAME, 'version'], {
+      encoding: 'utf8',
+      timeout: Math.max(2000, timeoutMs),
+      shell: process.platform === 'win32',
+      windowsHide: true,
+    });
+    if (r.status === 0) {
+      const latest = String(r.stdout || '').trim().split(/\r?\n/).pop()?.trim() || '';
+      if (parseSemver(latest)) return { ok: true, latest };
+    }
+    const errText = `${r.stderr || ''}\n${r.stdout || ''}`;
+    if (/E404|404 Not Found/i.test(errText)) return { ok: false, error: 'HTTP 404 (not published)' };
+    return { ok: false, error: r.error?.code === 'ETIMEDOUT' ? 'timeout' : 'npm view failed' };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+export async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = {}) {
+  const isCustomFetch = typeof fetchImpl === 'function';
+  const doFetch = isCustomFetch ? fetchImpl : globalThis.fetch;
+  const regBase = (process.env.npm_config_registry || '').replace(/\/+$/, '');
+  const targetUrl = url || process.env.HBUS_UPDATE_URL || (regBase ? `${regBase}/${PACKAGE_NAME}/latest` : DEFAULT_REGISTRY_URL);
+
+  let directErr = 'fetch unavailable';
+  if (typeof doFetch === 'function') {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const res = await doFetch(targetUrl, {
+        headers: { Accept: 'application/vnd.npm.install-v1+json, application/json' },
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const latest = typeof data?.version === 'string' ? data.version.trim() : '';
+        if (parseSemver(latest)) return { ok: true, latest };
+        directErr = 'invalid version payload';
+      } else {
+        directErr = `HTTP ${res.status}`;
+        if (res.status === 404) return { ok: false, error: 'HTTP 404 (not published)' };
+      }
+    } catch (e) {
+      directErr = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Fallback to npm CLI so user-configured proxy and custom .npmrc registry mirrors work seamlessly.
+  if (!isCustomFetch && !url && !process.env.HBUS_UPDATE_URL) {
+    const viaNpm = fetchViaNpmView(Math.max(4000, timeoutMs));
+    if (viaNpm.ok || viaNpm.error.includes('404')) return viaNpm;
+  }
+  return { ok: false, error: directErr };
+}
+
+export async function checkForUpdate({
+  currentVersion,
+  dataDir,
+  force = false,
+  now = Date.now(),
+  intervalMs = CHECK_INTERVAL_MS,
+  url,
+  timeoutMs = 3000,
+  fetchImpl,
+} = {}) {
+  const cached = getCachedUpdateNotice({ currentVersion, dataDir, now, intervalMs });
+  if (!force && !cached.stale) {
+    return { ...cached, fromCache: true, ok: true };
+  }
+  const fetched = await fetchLatestVersion({ url, timeoutMs, fetchImpl });
+  if (!fetched.ok) {
+    if (!cached.checkedAt || now - cached.checkedAt >= intervalMs) {
+      try {
+        writeUpdateCache({ checkedAt: now, latest: cached.latest }, { dataDir });
+      } catch {
+      }
+    }
+    return { ...cached, fromCache: true, ok: false, error: fetched.error };
+  }
+  try {
+    writeUpdateCache({ checkedAt: now, latest: fetched.latest }, { dataDir });
+  } catch {
+  }
+  const hasUpdate = compareSemver(fetched.latest, currentVersion) > 0;
+  return { hasUpdate, current: currentVersion, latest: fetched.latest, checkedAt: now, stale: false, fromCache: false, ok: true };
+}
+
+export function formatUpdateNotice({ current, latest }) {
+  return `💡 发现 Harness Bus 新版本 ${latest}（当前 ${current}），运行 "hbus upgrade" 即可一键无痛更新（自动保留个人选型手册）。`;
+}
+
+const SKIP_NOTICE_COMMANDS = new Set(['upgrade', 'update', 'uninstall', 'stop', 'version', '__bg-update-check', 'ui']);
+
+export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = false, now = Date.now(), spawnBg = true } = {}) {
+  if (asJson || SKIP_NOTICE_COMMANDS.has(command)) return null;
+  if (process.env.HARNESS_BUS_MANAGED_AGENT) return null;
+
+  const info = getCachedUpdateNotice({ currentVersion, dataDir, now });
+  const allowBg =
+    spawnBg &&
+    info.stale &&
+    process.env.HBUS_NO_UPDATE_CHECK !== '1' &&
+    !process.env.CI &&
+    existsSync(HBUS_ENTRY);
+
+  if (allowBg) {
+    try {
+      const child = spawn(process.execPath, [HBUS_ENTRY, '__bg-update-check'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: dataDir ? { ...process.env, AGENTD_DATA_DIR: dataDir } : process.env,
+      });
+      child.unref();
+    } catch {
+    }
+  }
+
+  return info.hasUpdate ? formatUpdateNotice(info) : null;
+}
