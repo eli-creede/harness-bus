@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Harness Bus">
+  <title>Harness Bus</title>
+  <style>
+    .ink { fill: #1f1e1d; }
+    .acc { fill: #c15f3c; }
+    .s-acc { stroke: #c15f3c; fill: none; }
+    .s-ink { stroke: #1f1e1d; fill: none; }
+    .wm { stroke: #1f1e1d; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f3f1ea; }
+      .acc { fill: #d97757; }
+      .s-acc { stroke: #d97757; }
+      .s-ink { stroke: #f3f1ea; }
+      .wm { stroke: #f3f1ea; }
+    }
+  </style>
+  <g class="ink">
+    <rect x="10" y="6" width="13" height="52" rx="4.5"/>
+    <rect x="41" y="6" width="13" height="52" rx="4.5"/>
+  </g>
+  <rect class="acc" x="1" y="27" width="62" height="10" rx="5"/>
+</svg>

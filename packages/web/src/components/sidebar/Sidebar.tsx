@@ -2,7 +2,7 @@ import { Settings } from 'lucide-react';
 import { useState } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Resizer } from '@/components/ui/resizer';
-import { Dot } from '@/components/ui/dot';
+import { Logo } from '@/components/ui/logo';
 import { useProjectsQuery } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';
 import { NewMemberDialog } from '../member/NewMemberDialog';
@@ -16,7 +16,6 @@ function StatusBar() {
   const l = data?.limits;
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-muted">
-      <Dot state={conn === 'on' ? 'on' : conn === 'off' ? 'off' : 'idle'} />
       <span>{conn === 'on' ? '已连接' : conn === 'off' ? '未连接' : '连接中'}</span>
       {l ? (
         <>
@@ -31,6 +30,7 @@ function StatusBar() {
 export function Sidebar() {
   const [creating, setCreating] = useState(false);
   const [settings, setSettings] = useState(false);
+  const conn = useUi((s) => s.conn);
   const width = useUi((s) => s.widths.side);
   const setWidth = useUi((s) => s.setWidth);
   return (
@@ -39,6 +39,7 @@ export function Sidebar() {
       <ProjectBar />
       <MemberList onNew={() => setCreating(true)} />
       <div className="mt-auto flex min-w-0 items-center gap-1.5 border-t border-line px-3 py-2">
+        <Logo state={conn} className="mr-0.5" />
         <IconButton label="设置" className="shrink-0" onClick={() => setSettings(true)}>
           <Settings />
         </IconButton>

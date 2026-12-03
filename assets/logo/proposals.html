@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness Bus · Logo 提案</title>
+<style>
+  :root {
+    --paper: #faf9f5; --side: #f0eee6; --raised: #ffffff; --line: #e6e3d8; --line-2: #d6d3c6;
+    --ink: #1f1e1d; --ink-2: #3d3d3a; --muted: #7a776e;
+    --accent: #c15f3c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1360px; margin: 0 auto; padding: 40px 40px 64px; }
+  code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--ink-2); }
+
+  /* 标志着色全部走变量：浅色 / 深色 / 反白只换变量，不改图形 */
+  .on-light { --m-ink: #1f1e1d; --m-acc: #c15f3c; }
+  .on-dark  { --m-ink: #f3f1ea; --m-acc: #d97757; }
+  .on-tile  { --m-ink: #faf9f5; --m-acc: #e0825f; }
+  .on-paper { --m-ink: #1f1e1d; --m-acc: #c15f3c; }
+  .f-ink { fill: var(--m-ink); }
+  .f-acc { fill: var(--m-acc); }
+  .s-ink { stroke: var(--m-ink); fill: none; }
+  .s-acc { stroke: var(--m-acc); fill: none; }
+  .wm { stroke: var(--m-ink); fill: none; stroke-width: 15; stroke-linecap: round; stroke-linejoin: round; }
+  .mark { display: block; }
+
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+  .eyebrow { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  h1 { margin: 6px 0 0; font-size: 30px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
+  .lead { margin: 10px 0 0; max-width: 64ch; color: var(--ink-2); }
+  .legend { text-align: right; color: var(--muted); font-size: 12.5px; line-height: 1.75; white-space: nowrap; }
+  .legend b { color: var(--ink); font-weight: 600; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+
+  .lineup { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 28px 0 8px; }
+  .pick { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 24px 22px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .pick .stage { height: 150px; display: grid; place-items: center; }
+  .pick .stage svg { width: 136px; height: 136px; }
+  .pick .id { display: flex; align-items: baseline; gap: 8px; }
+  .letter { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--accent); }
+  .pick .name { font-size: 16px; font-weight: 650; }
+  .pick p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .badge { font-size: 11px; font-weight: 600; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+  .pick .badge { margin-left: auto; }
+
+  .detail { margin-top: 44px; padding-top: 26px; border-top: 1px solid var(--line); }
+  .detail > h2 { margin: 0 0 4px; font-size: 21px; font-weight: 650; display: flex; align-items: baseline; gap: 10px; }
+  .detail > .sub { margin: 0 0 18px; color: var(--ink-2); max-width: 82ch; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 316px; gap: 14px; }
+  .stage { position: relative; height: 288px; border-radius: 14px; display: grid; place-items: center; border: 1px solid var(--line); }
+  .stage.on-light { background: #faf9f5; }
+  .stage.on-dark { background: #262624; border-color: #262624; }
+  .stage svg { width: 196px; height: 196px; }
+  .stage .tag { position: absolute; left: 14px; bottom: 11px; font-size: 11px; letter-spacing: .08em; color: var(--muted); }
+  .stage.on-dark .tag { color: #8d8a80; }
+  .side { display: grid; grid-template-rows: auto auto 1fr; gap: 14px; }
+  .card { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .sizes { display: flex; align-items: flex-end; gap: 20px; }
+  .sizes figure { margin: 0; display: grid; justify-items: center; gap: 7px; }
+  .sizes figcaption { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tiles { display: flex; align-items: center; gap: 18px; }
+  .tile { width: 64px; height: 64px; border-radius: 15px; display: grid; place-items: center; }
+  .tile svg { width: 40px; height: 40px; }
+  .tile.on-tile { background: #1f1e1d; }
+  .tile.on-paper { background: #f0eee6; border: 1px solid var(--line-2); }
+  .lockup { display: flex; align-items: center; gap: 12px; }
+  .lockup svg.m { width: 40px; height: 40px; flex: none; }
+  .lockup svg.w { height: 18px; flex: none; }
+  .notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px; }
+  .notes div { border-left: 2px solid var(--line-2); padding: 2px 0 2px 14px; }
+  .notes h4 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .06em; }
+  .notes p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+
+  /* 看板状态：横梁是唯一有颜色的部件，所以它天然能当状态灯 */
+  .states { display: flex; align-items: center; gap: 26px; }
+  .states figure { margin: 0; display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--ink-2); }
+  .states svg { width: 30px; height: 30px; }
+
+  /* 落地预览 */
+  .context { margin-top: 44px; padding-top: 26px; border-top: 1px solid var(--line); }
+  .context h2 { margin: 0 0 4px; font-size: 21px; font-weight: 650; }
+  .context > p { margin: 0 0 18px; color: var(--ink-2); }
+  .ctx-grid { display: grid; grid-template-columns: 1fr 1fr 300px; gap: 14px; }
+  .readme { border-radius: 14px; border: 1px solid var(--line); padding: 30px 24px 28px; text-align: center; }
+  .readme.light { background: #ffffff; }
+  .readme.dark { background: #0d1117; border-color: #0d1117; color: #e6edf3; }
+  .readme svg.m { width: 96px; height: 96px; margin: 0 auto; }
+  .readme h3 { margin: 10px 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -.01em; }
+  .readme p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .readme.dark p { color: #8b949e; }
+  .tab { border-radius: 12px; border: 1px solid var(--line); overflow: hidden; background: #dee1e6; }
+  .tab.dark { background: #1c1c1e; border-color: #1c1c1e; }
+  .tab .strip { display: flex; align-items: flex-end; gap: 6px; padding: 8px 10px 0; }
+  .tab .chip { display: flex; align-items: center; gap: 8px; background: #fff; border-radius: 9px 9px 0 0; padding: 8px 14px; font-size: 12.5px; color: #202124; min-width: 170px; }
+  .tab.dark .chip { background: #323639; color: #e8eaed; }
+  .tab .chip svg { width: 16px; height: 16px; flex: none; }
+  .tab .bar { height: 30px; background: #fff; }
+  .tab.dark .bar { background: #323639; }
+  .tab-note { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+
+  footer { margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; color: var(--ink-2); font-size: 13.5px; }
+  footer h4 { margin: 0 0 5px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  footer p { margin: 0; }
+
+  body[data-only] .lineup, body[data-only] header, body[data-only] footer, body[data-only] .context, body[data-only] .detail { display: none; }
+  body[data-only="a"] .detail[data-id="a"], body[data-only="b"] .detail[data-id="b"],
+  body[data-only="c"] .detail[data-id="c"], body[data-only="d"] .detail[data-id="d"] { display: block; border-top: 0; margin-top: 0; padding-top: 0; }
+  body[data-only="context"] .context { display: block; border-top: 0; margin-top: 0; padding-top: 0; }
+  body[data-only] .page { padding-top: 26px; }
+</style>
+</head>
+<body>
+
+<!-- ================= 标志定义（64×64 网格） ================= -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- A · 节点总线：H + 横梁总线（从立柱背后穿过）+ 四个异形节点 -->
+    <symbol id="m-a" viewBox="0 0 64 64">
+      <path class="s-acc" stroke-width="2.4" stroke-linecap="round" d="M24.5 32V22M39.5 32V22M24.5 32V43M39.5 32V44"/>
+      <path class="s-acc" stroke-width="3.6" stroke-linecap="round" d="M3.5 32H60.5"/>
+      <g class="f-ink">
+        <rect x="8" y="9" width="8" height="46" rx="3"/>
+        <rect x="48" y="9" width="8" height="46" rx="3"/>
+        <circle cx="24.5" cy="17" r="4.6"/>
+        <rect x="35.2" y="12.7" width="8.6" height="8.6" rx="2.4"/>
+        <path d="M24.5 41.8l5.6 5.6-5.6 5.6-5.6-5.6z"/>
+        <path d="M39.5 43.6l5.4 9.2h-10.8z"/>
+      </g>
+    </symbol>
+
+    <!-- B · 悬空总线：横梁从两根立柱之间穿过去，两侧各留一道间隙 -->
+    <symbol id="m-b" viewBox="0 0 64 64">
+      <g class="f-ink">
+        <path d="M11 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/>
+        <path d="M11 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/>
+        <path d="M42 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/>
+        <path d="M42 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/>
+      </g>
+      <rect class="f-acc" x="3" y="28.5" width="58" height="7" rx="3.5"/>
+    </symbol>
+
+    <!-- C · 信号线：等线圆头 H，横梁向右伸到一个独立的信号点 -->
+    <symbol id="m-c" viewBox="0 0 64 64">
+      <g class="s-ink" stroke-width="6.8" stroke-linecap="round">
+        <path d="M15.5 10.5V53.5"/>
+        <path d="M41.5 10.5V53.5"/>
+      </g>
+      <path class="s-acc" stroke-width="6.8" stroke-linecap="round" d="M5 32H41.5"/>
+      <circle class="f-acc" cx="57" cy="32" r="5.4"/>
+    </symbol>
+
+    <!-- D · 多线总线：横梁是三条并行线，中线为总控 -->
+    <symbol id="m-d" viewBox="0 0 64 64">
+      <g stroke-width="3.2" stroke-linecap="round">
+        <path class="s-ink" d="M3.5 24.2H60.5"/>
+        <path class="s-acc" d="M3.5 32H60.5"/>
+        <path class="s-ink" d="M3.5 39.8H60.5"/>
+      </g>
+      <g class="f-ink">
+        <rect x="12" y="8" width="9" height="48" rx="3.5"/>
+        <rect x="43" y="8" width="9" height="48" rx="3.5"/>
+      </g>
+    </symbol>
+
+    <!-- ≤24px 简化版：去间隙、加粗 -->
+    <symbol id="m-a-fav" viewBox="0 0 64 64">
+      <path class="s-acc" stroke-width="5" stroke-linecap="round" d="M3.5 32H60.5"/>
+      <g class="f-ink">
+        <rect x="8" y="8" width="9" height="48" rx="3"/>
+        <rect x="47" y="8" width="9" height="48" rx="3"/>
+      </g>
+    </symbol>
+    <symbol id="m-b-fav" viewBox="0 0 64 64">
+      <g class="f-ink">
+        <rect x="10" y="6" width="13" height="52" rx="4.5"/>
+        <rect x="41" y="6" width="13" height="52" rx="4.5"/>
+      </g>
+      <rect class="f-acc" x="1" y="27" width="62" height="10" rx="5"/>
+    </symbol>
+    <symbol id="m-d-fav" viewBox="0 0 64 64">
+      <g class="f-ink">
+        <rect x="10" y="6" width="13" height="52" rx="4.5"/>
+        <rect x="41" y="6" width="13" height="52" rx="4.5"/>
+      </g>
+      <rect class="f-acc" x="1" y="27" width="62" height="10" rx="5"/>
+    </symbol>
+
+    <!-- 自定义字标 HARNESS BUS：与标志同一套等线圆头笔形，cap height = 100 -->
+    <symbol id="wm" viewBox="-7.5 -7.5 853 115">
+      <g class="wm">
+        <g transform="translate(0)"><path d="M0 0V100M66 0V100M0 50H66"/></g>
+        <g transform="translate(88)"><path d="M0 100L36 0L72 100M12.2 66H59.8"/></g>
+        <g transform="translate(180)"><path d="M0 100V0H34A25 25 0 0 1 34 50H0M30 50L60 100"/></g>
+        <g transform="translate(260)"><path d="M0 100V0L66 100V0"/></g>
+        <g transform="translate(348)"><path d="M54 0H0V100H54M0 50H46"/></g>
+        <g transform="translate(422)"><path d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/></g>
+        <g transform="translate(492)"><path d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/></g>
+        <g transform="translate(620)"><path d="M0 0V100M0 0H30A24 24 0 0 1 30 48H0M30 48H34A26 26 0 0 1 34 100H0"/></g>
+        <g transform="translate(700)"><path d="M0 0V67A33 33 0 0 0 66 67V0"/></g>
+        <g transform="translate(788)"><path d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/></g>
+      </g>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="page">
+  <header>
+    <div>
+      <div class="eyebrow">Harness Bus · Logo proposals</div>
+      <h1>标志提案：四个方向</h1>
+      <p class="lead">四个方向共用同一个内核：<b>H</b> 是各家自己的 Harness，<b>横梁</b>是本地总线。<span style="white-space:nowrap">区别只在两者的关系怎么画。</span></p>
+    </div>
+    <div class="legend">
+      配色直接取看板现有 token<br>
+      <span class="sw" style="background:#1f1e1d"></span>墨 <b>#1F1E1D</b>　<span class="sw" style="background:#c15f3c"></span>赤陶 <b>#C15F3C</b>　<span class="sw" style="background:#faf9f5;border:1px solid #d6d3c6"></span>纸 <b>#FAF9F5</b><br>
+      深色模式：<b>#F3F1EA</b> / <b>#D97757</b> / <b>#262624</b>
+    </div>
+  </header>
+
+  <section class="lineup">
+    <div class="pick on-light">
+      <div class="stage"><svg class="mark"><use href="#m-a"/></svg></div>
+      <div class="id"><span class="letter">A</span><span class="name">节点总线</span></div>
+      <p>现有手绘稿的干净版：四个异形节点接在总线上，异构感最强。</p>
+    </div>
+    <div class="pick on-light">
+      <div class="stage"><svg class="mark"><use href="#m-b"/></svg></div>
+      <div class="id"><span class="letter">B</span><span class="name">悬空总线</span><span class="badge">推荐</span></div>
+      <p>总线从两根立柱之间穿过去、留出间隙：不替代原生，只是经过。</p>
+    </div>
+    <div class="pick on-light">
+      <div class="stage"><svg class="mark"><use href="#m-c"/></svg></div>
+      <div class="id"><span class="letter">C</span><span class="name">信号线</span></div>
+      <p>等线圆头 H，横梁向右伸到一个信号点：最轻、最像路由。</p>
+    </div>
+    <div class="pick on-light">
+      <div class="stage"><svg class="mark"><use href="#m-d"/></svg></div>
+      <div class="id"><span class="letter">D</span><span class="name">多线总线</span></div>
+      <p>横梁画成三条并行线：总线本来就是一束并行的线，中线是总控。</p>
+    </div>
+  </section>
+
+  <!-- ============ A ============ -->
+  <section class="detail" data-id="a" id="a">
+    <h2><span class="letter">A</span>节点总线</h2>
+    <p class="sub">沿用现有 logo 的全部语义：两根立柱是各自的原生 Harness，赤陶色横梁是总线，四个形状各异的节点是异构模型（圆、方、菱、三角）。只是把铅笔稿改成几何稿，并明确层级：总线从立柱背后穿过，立柱始终完整。</p>
+    <div class="grid">
+      <div class="stage on-light"><svg class="mark"><use href="#m-a"/></svg><span class="tag">浅色</span></div>
+      <div class="stage on-dark"><svg class="mark"><use href="#m-a"/></svg><span class="tag">深色</span></div>
+      <div class="side">
+        <div class="card">
+          <h3>尺寸表现</h3>
+          <div class="sizes on-light">
+            <figure><svg class="mark" width="64" height="64"><use href="#m-a"/></svg><figcaption>64</figcaption></figure>
+            <figure><svg class="mark" width="32" height="32"><use href="#m-a"/></svg><figcaption>32</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-a"/></svg><figcaption>16</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-a-fav"/></svg><figcaption>16 简化</figcaption></figure>
+          </div>
+        </div>
+        <div class="card">
+          <h3>图标底板</h3>
+          <div class="tiles">
+            <div class="tile on-tile"><svg class="mark"><use href="#m-a"/></svg></div>
+            <div class="tile on-paper"><svg class="mark"><use href="#m-a"/></svg></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>横排组合</h3>
+          <div class="lockup on-light"><svg class="mark m"><use href="#m-a"/></svg><svg class="w" viewBox="-7.5 -7.5 853 115"><use href="#wm"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><h4>寓意</h4><p>保留原生客户端，总线把它们连起来；四个节点形状各异，谁也没被抹平。</p></div>
+      <div><h4>优势</h4><p>信息量最大，和现有 logo 一脉相承，README 头图里最有看头。</p></div>
+      <div><h4>注意</h4><p>小尺寸下四个节点会糊，16px 必须换简化版；细节多，最考验绘制精度。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ B ============ -->
+  <section class="detail" data-id="b" id="b">
+    <h2><span class="letter">B</span>悬空总线<span class="badge">推荐</span></h2>
+    <p class="sub">两根立柱被总线"穿过"而不是"接上"：赤陶色横梁两侧各留一道间隙，立柱上下两段各自完整；横梁在外侧略微出头，说明它不属于任何一根立柱。五个几何体，一眼看完。</p>
+    <div class="grid">
+      <div class="stage on-light"><svg class="mark"><use href="#m-b"/></svg><span class="tag">浅色</span></div>
+      <div class="stage on-dark"><svg class="mark"><use href="#m-b"/></svg><span class="tag">深色</span></div>
+      <div class="side">
+        <div class="card">
+          <h3>尺寸表现</h3>
+          <div class="sizes on-light">
+            <figure><svg class="mark" width="64" height="64"><use href="#m-b"/></svg><figcaption>64</figcaption></figure>
+            <figure><svg class="mark" width="32" height="32"><use href="#m-b"/></svg><figcaption>32</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-b"/></svg><figcaption>16</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-b-fav"/></svg><figcaption>16 简化</figcaption></figure>
+          </div>
+        </div>
+        <div class="card">
+          <h3>图标底板</h3>
+          <div class="tiles">
+            <div class="tile on-tile"><svg class="mark"><use href="#m-b"/></svg></div>
+            <div class="tile on-paper"><svg class="mark"><use href="#m-b"/></svg></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>横排组合</h3>
+          <div class="lockup on-light"><svg class="mark m"><use href="#m-b"/></svg><svg class="w" viewBox="-7.5 -7.5 853 115"><use href="#wm"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><h4>寓意</h4><p>不替代任何原生 Harness，只是从中间穿过——正是 README 里那句"保留原生，总线互联"。</p></div>
+      <div><h4>优势</h4><p>形状最少，16px 到 512px 都立得住；横梁是唯一的颜色，天然是视觉焦点，也最适合做动效。</p></div>
+      <div><h4>注意</h4><p>间隙要够宽，否则小尺寸下会粘连；favicon 版需去掉间隙。</p></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>看板里的活体用法（横梁是唯一有颜色的部件，所以它天然能当状态灯）</h3>
+      <div class="states">
+        <figure><svg viewBox="0 0 64 64"><g fill="#1f1e1d"><path d="M11 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M11 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/><path d="M42 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M42 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/></g><rect x="3" y="28.5" width="58" height="7" rx="3.5" fill="#c15f3c"/></svg>已连接</figure>
+        <figure><svg viewBox="0 0 64 64"><g fill="#1f1e1d"><path d="M11 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M11 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/><path d="M42 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M42 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/></g><rect x="3" y="28.5" width="58" height="7" rx="3.5" fill="#c15f3c"/><circle cx="27" cy="32" r="1.9" fill="#faf9f5"/></svg>调度中 · 小点在横梁上跑</figure>
+        <figure><svg viewBox="0 0 64 64"><g fill="#1f1e1d"><path d="M11 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M11 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/><path d="M42 25V10a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4V25Z"/><path d="M42 39h11v15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4Z"/></g><rect x="3" y="28.5" width="58" height="7" rx="3.5" fill="#c4c1b6"/></svg>未连接</figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ C ============ -->
+  <section class="detail" data-id="c" id="c">
+    <h2><span class="letter">C</span>信号线</h2>
+    <p class="sub">等线圆头的极简 H，横梁向右伸出、收成一个独立的圆点：像一条路由线的终点，也像总线上正在跑的那个任务。方向感最强，气质最轻。</p>
+    <div class="grid">
+      <div class="stage on-light"><svg class="mark"><use href="#m-c"/></svg><span class="tag">浅色</span></div>
+      <div class="stage on-dark"><svg class="mark"><use href="#m-c"/></svg><span class="tag">深色</span></div>
+      <div class="side">
+        <div class="card">
+          <h3>尺寸表现</h3>
+          <div class="sizes on-light">
+            <figure><svg class="mark" width="64" height="64"><use href="#m-c"/></svg><figcaption>64</figcaption></figure>
+            <figure><svg class="mark" width="32" height="32"><use href="#m-c"/></svg><figcaption>32</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-c"/></svg><figcaption>16</figcaption></figure>
+          </div>
+        </div>
+        <div class="card">
+          <h3>图标底板</h3>
+          <div class="tiles">
+            <div class="tile on-tile"><svg class="mark"><use href="#m-c"/></svg></div>
+            <div class="tile on-paper"><svg class="mark"><use href="#m-c"/></svg></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>横排组合</h3>
+          <div class="lockup on-light"><svg class="mark m"><use href="#m-c"/></svg><svg class="w" viewBox="-7.5 -7.5 853 115"><use href="#wm"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><h4>寓意</h4><p>一条总线把任务送到终点；"轻总控、强执行"里的那个轻字。</p></div>
+      <div><h4>优势</h4><p>最简洁，圆头在任何尺寸都不糊，不需要简化版；圆点可直接拿去做加载与状态指示。</p></div>
+      <div><h4>注意</h4><p>不对称，水平居中要按视觉重心而不是几何中心；"连接多方"的语义比 B 弱。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ D ============ -->
+  <section class="detail" data-id="d" id="d">
+    <h2><span class="letter">D</span>多线总线</h2>
+    <p class="sub">总线（bus）本义就是一束并行线。横梁画成三条等距并行线：中间一条赤陶色是总控通道，上下两条墨色是各家原生通道，它们从立柱背后穿过。</p>
+    <div class="grid">
+      <div class="stage on-light"><svg class="mark"><use href="#m-d"/></svg><span class="tag">浅色</span></div>
+      <div class="stage on-dark"><svg class="mark"><use href="#m-d"/></svg><span class="tag">深色</span></div>
+      <div class="side">
+        <div class="card">
+          <h3>尺寸表现</h3>
+          <div class="sizes on-light">
+            <figure><svg class="mark" width="64" height="64"><use href="#m-d"/></svg><figcaption>64</figcaption></figure>
+            <figure><svg class="mark" width="32" height="32"><use href="#m-d"/></svg><figcaption>32</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-d"/></svg><figcaption>16</figcaption></figure>
+            <figure><svg class="mark" width="16" height="16"><use href="#m-d-fav"/></svg><figcaption>16 简化</figcaption></figure>
+          </div>
+        </div>
+        <div class="card">
+          <h3>图标底板</h3>
+          <div class="tiles">
+            <div class="tile on-tile"><svg class="mark"><use href="#m-d"/></svg></div>
+            <div class="tile on-paper"><svg class="mark"><use href="#m-d"/></svg></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>横排组合</h3>
+          <div class="lockup on-light"><svg class="mark m"><use href="#m-d"/></svg><svg class="w" viewBox="-7.5 -7.5 853 115"><use href="#wm"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div><h4>寓意</h4><p>各家通道并行不悖，总控居中调度；"多模型并行会审"最贴切的一个。</p></div>
+      <div><h4>优势</h4><p>有辨识度的细节（三线）却不增加颜色；条纹结构适合做加载动画。</p></div>
+      <div><h4>注意</h4><p>线条细，16px 下三条线会并成一坨，必须换简化版；细线也最怕缩放后的锯齿。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ 落地预览 ============ -->
+  <section class="context" id="context">
+    <h2>落地预览</h2>
+    <p>以推荐的 B 为例：README 头图（GitHub 浅色 / 深色）与浏览器标签页。</p>
+    <div class="ctx-grid">
+      <div class="readme light on-light">
+        <svg class="mark m"><use href="#m-b"/></svg>
+        <h3>Harness Bus</h3>
+        <p><strong>模型自己的 Harness，总是最适合自己的。</strong></p>
+      </div>
+      <div class="readme dark on-dark">
+        <svg class="mark m"><use href="#m-b"/></svg>
+        <h3>Harness Bus</h3>
+        <p><strong>模型自己的 Harness，总是最适合自己的。</strong></p>
+      </div>
+      <div>
+        <div class="tab on-light">
+          <div class="strip"><div class="chip"><svg class="mark"><use href="#m-b-fav"/></svg>Harness Bus</div></div>
+          <div class="bar"></div>
+        </div>
+        <div class="tab dark on-dark" style="margin-top:12px">
+          <div class="strip"><div class="chip"><svg class="mark"><use href="#m-b-fav"/></svg>Harness Bus</div></div>
+          <div class="bar"></div>
+        </div>
+        <p class="tab-note">标签页用的是 16px 简化版：去掉间隙、横梁加粗，缩小后仍然是"墨色 H + 一道赤陶"。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div>
+      <h4>我的建议</h4>
+      <p>首选 <b>B 悬空总线</b>：概念最贴产品主张，形状最少，从 16px 到 512px 都立得住。A 细节最足，适合做 README 头图的主视觉，但做不了 favicon。</p>
+    </div>
+    <div>
+      <h4>深色适配</h4>
+      <p>现有 logo.png 是白底手绘稿，GitHub 深色模式下会露出一块白。定稿后 SVG 内置 <code>prefers-color-scheme</code>，README 用带底板的 PNG，两种模式都干净。</p>
+    </div>
+    <div>
+      <h4>已定稿：B 悬空总线</h4>
+      <p>正式资源在 <code>assets/</code>：<code>logo.svg</code>、<code>logo.png</code>、<code>logo-dark.png</code>、<code>favicon.svg</code>、<code>favicon-32.png</code>、<code>favicon-64.png</code>、<code>apple-touch-icon.png</code>、<code>icon-512.png</code>、<code>logo-lockup.svg</code>。</p>
+    </div>
+  </footer>
+</div>
+
+<script>
+  // 截图用：proposals.html#a 只显示 A 方案的详情
+  var h = location.hash.replace('#', '');
+  if (h) document.body.setAttribute('data-only', h);
+</script>
+</body>
+</html>

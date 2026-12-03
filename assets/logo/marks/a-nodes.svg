@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Harness Bus · A 节点总线">
+  <title>Harness Bus · A 节点总线</title>
+  <style>
+    .ink { fill: #1f1e1d; }
+    .acc { fill: #c15f3c; }
+    .s-acc { stroke: #c15f3c; fill: none; }
+    .s-ink { stroke: #1f1e1d; fill: none; }
+    .wm { stroke: #1f1e1d; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f3f1ea; }
+      .acc { fill: #d97757; }
+      .s-acc { stroke: #d97757; }
+      .s-ink { stroke: #f3f1ea; }
+      .wm { stroke: #f3f1ea; }
+    }
+  </style>
+  <path class="s-acc" stroke-width="2.4" stroke-linecap="round" d="M24.5 32V22M39.5 32V22M24.5 32V43M39.5 32V44"/>
+  <path class="s-acc" stroke-width="3.6" stroke-linecap="round" d="M3.5 32H60.5"/>
+  <g class="ink">
+    <rect x="8" y="9" width="8" height="46" rx="3"/>
+    <rect x="48" y="9" width="8" height="46" rx="3"/>
+    <circle cx="24.5" cy="17" r="4.6"/>
+    <rect x="35.2" y="12.7" width="8.6" height="8.6" rx="2.4"/>
+    <path d="M24.5 41.8l5.6 5.6-5.6 5.6-5.6-5.6z"/>
+    <path d="M39.5 43.6l5.4 9.2h-10.8z"/>
+  </g>
+</svg>

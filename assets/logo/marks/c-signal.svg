@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Harness Bus · C 信号线">
+  <title>Harness Bus · C 信号线</title>
+  <style>
+    .ink { fill: #1f1e1d; }
+    .acc { fill: #c15f3c; }
+    .s-acc { stroke: #c15f3c; fill: none; }
+    .s-ink { stroke: #1f1e1d; fill: none; }
+    .wm { stroke: #1f1e1d; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f3f1ea; }
+      .acc { fill: #d97757; }
+      .s-acc { stroke: #d97757; }
+      .s-ink { stroke: #f3f1ea; }
+      .wm { stroke: #f3f1ea; }
+    }
+  </style>
+  <g class="s-ink" stroke-width="6.8" stroke-linecap="round">
+    <path d="M15.5 10.5V53.5"/>
+    <path d="M41.5 10.5V53.5"/>
+  </g>
+  <path class="s-acc" stroke-width="6.8" stroke-linecap="round" d="M5 32H41.5"/>
+  <circle class="acc" cx="57" cy="32" r="5.4"/>
+</svg>

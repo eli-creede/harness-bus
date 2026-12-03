@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Harness Bus · D 多线总线">
+  <title>Harness Bus · D 多线总线</title>
+  <style>
+    .ink { fill: #1f1e1d; }
+    .acc { fill: #c15f3c; }
+    .s-acc { stroke: #c15f3c; fill: none; }
+    .s-ink { stroke: #1f1e1d; fill: none; }
+    .wm { stroke: #1f1e1d; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f3f1ea; }
+      .acc { fill: #d97757; }
+      .s-acc { stroke: #d97757; }
+      .s-ink { stroke: #f3f1ea; }
+      .wm { stroke: #f3f1ea; }
+    }
+  </style>
+  <g stroke-width="3.2" stroke-linecap="round">
+    <path class="s-ink" d="M3.5 24.2H60.5"/>
+    <path class="s-acc" d="M3.5 32H60.5"/>
+    <path class="s-ink" d="M3.5 39.8H60.5"/>
+  </g>
+  <g class="ink">
+    <rect x="12" y="8" width="9" height="48" rx="3.5"/>
+    <rect x="43" y="8" width="9" height="48" rx="3.5"/>
+  </g>
+</svg>

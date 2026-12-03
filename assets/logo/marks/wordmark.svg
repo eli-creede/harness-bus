@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7.5 -7.5 853 115" role="img" aria-label="Harness Bus">
+  <title>Harness Bus</title>
+  <style>
+    .ink { fill: #1f1e1d; }
+    .acc { fill: #c15f3c; }
+    .s-acc { stroke: #c15f3c; fill: none; }
+    .s-ink { stroke: #1f1e1d; fill: none; }
+    .wm { stroke: #1f1e1d; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f3f1ea; }
+      .acc { fill: #d97757; }
+      .s-acc { stroke: #d97757; }
+      .s-ink { stroke: #f3f1ea; }
+      .wm { stroke: #f3f1ea; }
+    }
+  </style>
+  <g class="wm" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <path transform="translate(0)" d="M0 0V100M66 0V100M0 50H66"/>
+    <path transform="translate(88)" d="M0 100L36 0L72 100M12.2 66H59.8"/>
+    <path transform="translate(180)" d="M0 100V0H34A25 25 0 0 1 34 50H0M30 50L60 100"/>
+    <path transform="translate(260)" d="M0 100V0L66 100V0"/>
+    <path transform="translate(348)" d="M54 0H0V100H54M0 50H46"/>
+    <path transform="translate(422)" d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/>
+    <path transform="translate(492)" d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/>
+    <path transform="translate(620)" d="M0 0V100M0 0H30A24 24 0 0 1 30 48H0M30 48H34A26 26 0 0 1 34 100H0"/>
+    <path transform="translate(700)" d="M0 0V67A33 33 0 0 0 66 67V0"/>
+    <path transform="translate(788)" d="M48.5 16.45A25 25 0 1 0 25 50A25 25 0 1 1 1.5 83.55"/>
+  </g>
+</svg>

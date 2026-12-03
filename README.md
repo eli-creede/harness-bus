@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" width="140" alt="Harness Bus" />
+  <img src="assets/logo.svg" width="140" alt="Harness Bus" />
 </p>
 
 <h1 align="center">Harness Bus</h1>

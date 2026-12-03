@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Harness Bus">
+  <title>Harness Bus</title>
+  <!-- 16px 专用：墨色底板 + 去间隙加粗的标志。浅色标签页里是深色图标，深色标签页里底板融进背景、只剩浅色标志。 -->
+  <rect width="64" height="64" rx="14" fill="#1f1e1d"/>
+  <g fill="#faf9f5">
+    <rect x="15.5" y="12.5" width="10" height="39" rx="3.5"/>
+    <rect x="38.5" y="12.5" width="10" height="39" rx="3.5"/>
+  </g>
+  <rect x="9" y="28.5" width="46" height="7" rx="3.5" fill="#e0825f"/>
+</svg>
