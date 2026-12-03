@@ -1,6 +1,8 @@
 # AGENTS.md — Harness Bus 工程红线
 
-仓库级编码代理规则（完整架构见 `ARCHITECTURE.md`，评审核查表见 `reports/code-review.md`）。
+> **分流提示**：如果你是在帮终端用户**首次安装、配置或接入** Harness Bus，请直接阅读 [SETUP_FOR_AI.md](SETUP_FOR_AI.md)，无需执行以下源码开发约束。
+
+仓库级编码代理规则（完整架构见 `ARCHITECTURE.md`，评审核查表与验证报告见 `reports/report.md`）。
 
 ## 1. 模块分层与边界红线（由 `layers-test.mjs` / `ops-test.mjs` / `boot-purity-test.mjs` 静态与单测守卫）
 
