@@ -2,9 +2,7 @@ import { rmSync } from 'node:fs';
 
 const SHUTDOWN_MS = 10_000;
 
-export function startLifecycle({ endpointFile, socketPath = null, pool, dispatchers, sweepIdle, stats, idleMs, idleInstanceMs, log }) {
-  const anyDispatcherBusy = () => [...dispatchers.values()].some((d) => d.busy);
-
+export function startLifecycle({ endpointFile, socketPath = null, pool, sweepIdle, stats, idleMs, idleInstanceMs, log }) {
   let ending = null;
   function shutdown(code) {
     if (ending) return ending;
@@ -22,7 +20,7 @@ export function startLifecycle({ endpointFile, socketPath = null, pool, dispatch
       log(`some processes did not stop within ${SHUTDOWN_MS / 1000}s; exiting anyway`);
       process.exit(code);
     }, SHUTDOWN_MS);
-    ending = Promise.all([...[...pool.values()].map((a) => a.shutdown().catch(() => {})), ...[...dispatchers.values()].map((d) => d.shutdown().catch(() => {}))]).then(() => {
+    ending = Promise.all([...pool.values()].map((a) => a.shutdown().catch(() => {}))).then(() => {
       clearTimeout(force);
       process.exit(code);
     });
@@ -35,12 +33,6 @@ export function startLifecycle({ endpointFile, socketPath = null, pool, dispatch
     sweeping = true;
     try {
       const stopped = await sweepIdle(idleInstanceMs);
-      for (const [key, d] of dispatchers) {
-        if (d.child && !d.busy && Date.now() - d.lastActive > idleInstanceMs) {
-          await d.shutdown();
-          stopped.push(`dispatcher:${key}`);
-        }
-      }
       if (stopped.length) log(`idle, stopped: ${stopped.join(', ')}`);
     } catch (err) {
       log('idle sweep failed:', err.message);
@@ -50,7 +42,7 @@ export function startLifecycle({ endpointFile, socketPath = null, pool, dispatch
   }, 60_000).unref();
 
   setInterval(() => {
-    const busy = [...pool.values()].some((a) => a.busy) || anyDispatcherBusy();
+    const busy = [...pool.values()].some((a) => a.busy);
     if (!ending && stats.connections === 0 && !busy && Date.now() - stats.lastActivity > idleMs) {
       log('idle; shutting down');
       shutdown(0);

@@ -8,6 +8,7 @@ let seq = 0;
 const subscribers = new Map();
 export const allSubscribers = new Set();
 const clients = new Set();
+const listeners = new Set();
 const MAX_BACKLOG = 32 * 1024 * 1024;
 
 function writeAll(socks, payload) {
@@ -40,7 +41,18 @@ export function publish(ev) {
   ring.push(ev);
   while (ring.length > RING_MAX) ring.shift();
   deliver(ev);
+  for (const fn of [...listeners]) {
+    try {
+      fn(ev);
+    } catch {
+    }
+  }
   return ev;
+}
+
+export function onEvent(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
 }
 
 export function publishEphemeral(jobId, payload) {

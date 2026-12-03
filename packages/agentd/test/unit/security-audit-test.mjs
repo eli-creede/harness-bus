@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { createProject } = await import('../../core/projects/index.mjs');
+const { resolveThread } = await import('../../core/threads/index.mjs');
 const { addPiProvider } = await import('../../core/pi/index.mjs');
 const { appendReceipt, readAudits } = await import('../../core/records/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
@@ -34,7 +34,7 @@ try {
     }
   }
 
-  const protectedPaths = ['/api/agents', '/api/projects', '/api/providers', '/api/receipts', '/api/audits'];
+  const protectedPaths = ['/api/threads', '/api/providers', '/api/roles', '/api/receipts', '/api/audits'];
   let hostRejectedAll = true;
   for (const p of protectedPaths) {
     const code = await new Promise((resolve) => {
@@ -47,10 +47,10 @@ try {
   }
   check('SEC-01 non-local Host is refused with 403 across all 5 protected endpoints', hostRejectedAll);
 
-  const csrfRes = await fetch(`http://127.0.0.1:${port}/api/projects`, {
+  const csrfRes = await fetch(`http://127.0.0.1:${port}/api/providers`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: 'https://external.example.test' },
-    body: JSON.stringify({ id: 'csrf', root: tmpdir() }),
+    body: JSON.stringify({ id: 'csrf' }),
   });
   check('CSRF cross-site Origin write is refused with 403', csrfRes.status === 403);
   check('gateway responses enforce application/json; charset=utf-8', /application\/json;\s*charset=utf-8/i.test(csrfRes.headers.get('content-type') ?? ''));
@@ -59,56 +59,41 @@ try {
   await new Promise((r) => gw.once('exit', r));
 }
 
-const rootA = mkdtempSync(join(tmpdir(), 'sec-projA-'));
-const rootB = mkdtempSync(join(tmpdir(), 'sec-projB-'));
-createProject({ id: 'projA', name: 'Project A', root: rootA });
-createProject({ id: 'projB', name: 'Project B', root: rootB });
+const rootA = mkdtempSync(join(tmpdir(), 'sec-wsA-'));
+const rootB = mkdtempSync(join(tmpdir(), 'sec-wsB-'));
+const resA = await resolveThread({ cwd: rootA, topic: 'coder', cli: 'codex' });
+const resB = await resolveThread({ cwd: rootB, topic: 'coder', cli: 'codex' });
+const wsA = resA.thread.workspaceId;
 
 appendReceipt(
-  'projA~coder',
+  resA.key,
   { sessionId: 'sA', metrics: { jobId: 'jA', outcome: 'done', durationMs: 420, tokens: { input: 100, output: 50 } } },
   'implement feature A',
   'ev-1',
-  { taskId: 'tA', attempt: 1, caller: 'dispatcher' },
+  { taskId: 'tA', attempt: 1, caller: 'user' },
 );
 appendReceipt(
-  'projB~coder',
+  resB.key,
   { sessionId: 'sB', metrics: { jobId: 'jB', outcome: 'done', durationMs: 310, tokens: { input: 80, output: 40 } } },
-  'internal prompt of project B',
+  'internal prompt of workspace B',
   'ev-2',
   { taskId: 'tB', attempt: 1, caller: 'user' },
 );
 
 const sys = systemOps({ protocol: 3, startedAt: 'now', idleInstanceMs: 1000, shutdown: async () => {} });
-const scopedA = sys.receipts({ limit: 50, project: 'projA' }).receipts;
-check('SEC-02 receipts query with project=projA returns only projA records (0 cross-project leak)', scopedA.length === 1 && scopedA[0].agent === 'projA~coder');
+const scopedA = sys.receipts({ limit: 50, workspace: wsA }).receipts;
+check('SEC-02 receipts query scoped by workspace returns only that workspace records (0 cross-workspace leak)', scopedA.length === 1 && scopedA[0].agent === resA.key);
 
-let crossAgentBlocked = false;
-try {
-  scopeArgs('run', { caller: 'dispatcher', project: 'projA', agent: 'projB~coder', prompt: 'ping' });
-} catch (err) {
-  crossAgentBlocked = /outside project/.test(err.message);
-}
-check('SEC-02 cross-project executor access from projA dispatcher is refused', crossAgentBlocked);
-
-const deniedOps = ['provider.save', 'template.save', 'project.updateInstance', 'daemon.shutdown', 'audits'];
+const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'thread.remove', 'daemon.shutdown', 'audits'];
 const allDeniedBlocked = deniedOps.every((op) => {
   try {
-    scopeArgs(op, { caller: 'dispatcher', project: 'projA' });
+    scopeArgs(op, { callerAgent: resA.key, thread: resA.key });
     return false;
   } catch {
     return true;
   }
 });
-check('SEC-03 & SEC-08 dispatcher is blocked from provider/template/project/shutdown/audits ops', allDeniedBlocked);
-
-let bypassBlocked = false;
-try {
-  scopeArgs('run', { caller: 'dispatcher', project: 'projA', agent: 'coder', prompt: 'hi', reset: true });
-} catch {
-  bypassBlocked = true;
-}
-check('SEC-04 dispatcher bypass via run(reset=true) is refused', bypassBlocked);
+check('SEC-03 & SEC-08 managed child agent is blocked from provider/role/thread-delete/shutdown/audits ops', allDeniedBlocked);
 
 const piTmp = mkdtempSync(join(tmpdir(), 'sec-pi-'));
 let cmdInjBlocked = false;
@@ -121,11 +106,11 @@ check('Injection-1: apiKey starting with "!" (command prefix) is refused', cmdIn
 
 let pathEscBlocked = false;
 try {
-  scopeArgs('new', { caller: 'user', project: 'projA', agent: 'coder', cwd: '../outside-dir' });
+  scopeArgs('run', { caller: 'user', thread: resA.key, cwd: '../outside-dir', prompt: 'hi' });
 } catch (err) {
-  pathEscBlocked = /outside/.test(err.message);
+  pathEscBlocked = /escapes workspace root/.test(err.message);
 }
-check('Injection-2: cwd escaping project root ("../outside-dir") is refused', pathEscBlocked);
+check('Injection-2: cwd escaping workspace root ("../outside-dir") is refused', pathEscBlocked);
 
 function collectFiles(dir) {
   const out = [];
@@ -143,7 +128,7 @@ check('Injection-3 (XSS): web frontend source contains zero raw HTML injection s
 const recA = scopedA[0];
 check(
   'SEC-07 receipt preserves caller, agent, status, durationMs and token usage',
-  recA.caller === 'dispatcher' && recA.agent === 'projA~coder' && recA.status === 'done' && recA.durationMs === 420 && recA.tokens?.input === 100,
+  recA.caller === 'user' && recA.agent === resA.key && recA.status === 'done' && recA.durationMs === 420 && recA.tokens?.input === 100,
 );
 
 const audits = readAudits(50);
@@ -151,14 +136,13 @@ check(
   'SEC-07 rejected unauthorized calls are recorded in audit.jsonl with actor, op and denied status',
   audits.length >= 6 &&
     audits.every((a) => a.status === 'denied' && Boolean(a.ts) && Boolean(a.actor) && Boolean(a.op)) &&
-    audits.some((a) => a.op === 'provider.save' && a.actor === 'dispatcher') &&
-    audits.some((a) => a.op === 'run' && a.target === 'projB~coder'),
+    audits.some((a) => a.op === 'provider.save' && a.actor === `agent:${resA.key}`),
 );
 
 const m = sys.metrics({ windowSec: 300 });
 check(
   'Observability: metrics expose invocation counters by agent/status, P95 duration and Prometheus format',
-  m.invocations['projA~coder|done'] === 1 && m.p95DurationMs >= 310 && /agent_invocations_total\{agent="projA~coder",status="done"\} 1/.test(m.prometheus),
+  m.invocations[`${resA.key}|done`] === 1 && m.p95DurationMs >= 310 && new RegExp(`agent_invocations_total\\{agent="${resA.key}",status="done"\\} 1`).test(m.prometheus),
 );
 check(
   'Alerting: repeated unauthorized calls trigger 3-part alert into FIRING state with action',

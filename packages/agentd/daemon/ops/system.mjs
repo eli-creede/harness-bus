@@ -1,7 +1,7 @@
 import { AGENTS } from '../../core/env/index.mjs';
-import { getAgent, pool } from '../../core/pool/index.mjs';
-import { computeMetrics, readAudits, readReceipts } from '../../core/records/index.mjs';
-import { dispatchers } from '../dispatchers.mjs';
+import { getAgent, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
+import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
+import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
 
 export function systemOps(ctx) {
@@ -11,15 +11,15 @@ export function systemOps(ctx) {
       epoch: EPOCH,
       pid: process.pid,
       startedAt: ctx.startedAt,
-      agents: [...pool.keys()],
+      threads: [...pool.keys()],
       types: Object.keys(AGENTS),
     }),
 
     'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
 
-    receipts: ({ limit, project } = {}) => ({ receipts: readReceipts(Math.min(Number(limit) || 50, 500), project ?? null) }),
+    receipts: ({ limit, workspace } = {}) => ({ receipts: readReceipts(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
 
-    audits: ({ limit, project } = {}) => ({ audits: readAudits(Math.min(Number(limit) || 50, 500), project ?? null) }),
+    audits: ({ limit, workspace } = {}) => ({ audits: readAudits(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
 
     metrics: ({ windowSec } = {}) =>
       computeMetrics({
@@ -28,8 +28,26 @@ export function systemOps(ctx) {
       }),
 
     health: () => ({
-      agents: [...pool.keys()].map((name) => getAgent(name).status()),
+      threads: [...pool.keys()].map((name) => getAgent(name).status()),
     }),
+
+    logs: ({ lines = 80 } = {}) => readDaemonLog(lines),
+
+    'cli.models': ({ type, refresh = false }) => probeModels(type, { refresh }),
+
+    'cli.effort': ({ type, model, refresh = false, provider } = {}) => probeEffort(type, { model, refresh, provider }),
+
+    'role.list': ({ cwd = null } = {}) => ({ roles: listRoles({ cwd }) }),
+
+    'role.get': ({ id, cwd = null }) => {
+      const role = getRole(id, { cwd });
+      if (!role) throw new Error(`unknown role "${id}"`);
+      return role;
+    },
+
+    'role.save': (spec) => saveRole(spec),
+
+    'role.remove': ({ id }) => removeRole(id),
 
     subscribe: ({ jobId }, sock) => {
       if (jobId) subscribe(sock, jobId);
@@ -42,10 +60,7 @@ export function systemOps(ctx) {
     },
 
     'daemon.shutdown': () => {
-      const busy = [
-        ...[...pool.values()].filter((a) => a.busy || a.inflight > 0).map((a) => a.name),
-        ...[...dispatchers].filter(([, d]) => d.busy || d.queue.length).map(([key]) => `${key} dispatcher`),
-      ];
+      const busy = [...pool.values()].filter((a) => a.busy || a.inflight > 0).map((a) => a.name);
       if (busy.length) throw new Error(`not stopping: still working on ${busy.join(', ')}`);
       setTimeout(() => void ctx.shutdown(0), 200);
       return { stopping: true, pid: process.pid };

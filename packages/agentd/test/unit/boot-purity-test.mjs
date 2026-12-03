@@ -7,33 +7,35 @@ console.log('\n=== boot purity ===\n');
 
 const dataDir = process.env.AGENTD_DATA_DIR;
 const demoRoot = join(dataDir, 'demo-work');
-const demoDir = join(dataDir, 'projects', 'demo');
+const wsDir = join(dataDir, 'workspaces', 'ws-demo');
+const projDir = join(dataDir, 'projects', 'ws-demo');
 mkdirSync(demoRoot, { recursive: true });
-mkdirSync(demoDir, { recursive: true });
+mkdirSync(wsDir, { recursive: true });
+mkdirSync(projDir, { recursive: true });
 writeFileSync(
-  join(demoDir, 'project.json'),
+  join(wsDir, 'threads.json'),
   JSON.stringify({
-    id: 'demo',
-    name: 'Demo',
+    id: 'ws-demo',
+    label: 'demo-work',
     root: demoRoot,
-    createdAt: new Date().toISOString(),
-    instances: [{ id: 'worker', type: 'dsh', dir: '.', role: null }],
+    updatedAt: new Date().toISOString(),
+    threads: [{ id: 'worker', topic: 'worker', type: 'dsh', dir: '.', role: null }],
   }),
 );
 writeFileSync(
-  join(demoDir, 'interrupted.json'),
-  JSON.stringify({ 'demo~worker': { jobId: 'lost-0', agent: 'demo~worker', project: 'demo', prompt: 'prev' } }),
+  join(projDir, 'interrupted.json'),
+  JSON.stringify({ 'ws-demo~worker': { jobId: 'lost-0', agent: 'ws-demo~worker', project: 'ws-demo', prompt: 'prev' } }),
 );
 writeFileSync(
-  join(demoDir, 'tasks.json'),
+  join(projDir, 'tasks.json'),
   JSON.stringify({
     t1: {
       id: 't1',
-      agent: 'demo~worker',
+      agent: 'ws-demo~worker',
       hash: 'h1',
       closed: false,
       createdAt: Date.now(),
-      attempts: [{ jobId: 'j1', agent: 'demo~worker', outcome: 'failed', at: Date.now() }],
+      attempts: [{ jobId: 'j1', agent: 'ws-demo~worker', outcome: 'failed', at: Date.now() }],
     },
   }),
 );
@@ -44,43 +46,36 @@ const base = await import('../../core/base/index.mjs');
 await import('../../core/env/index.mjs');
 await import('../../core/providers/index.mjs');
 const poolMod = await import('../../core/pool/index.mjs');
-await import('../../core/specs/index.mjs');
 const records = await import('../../core/records/index.mjs');
-const projects = await import('../../core/projects/index.mjs');
-const dispatchers = await import('../../daemon/dispatchers.mjs');
+const threads = await import('../../core/threads/index.mjs');
 const agentd = await import('../../daemon/agentd.mjs');
 
 check('importing core + daemon triggers zero CONFIG disk reads', base.isConfigLoaded() === false, String(base.isConfigLoaded()));
 check('importing core + daemon registers zero process exit hooks', process.listenerCount('exit') === exitBefore, `before=${exitBefore} after=${process.listenerCount('exit')}`);
-check('importing core/projects does not implicitly populate pool', poolMod.pool.size === 0, String(poolMod.pool.size));
-check('importing core/projects does not implicitly load project records', projects.listProjects().length === 0, String(projects.listProjects().length));
+check('importing core/threads does not implicitly populate pool', poolMod.pool.size === 0, String(poolMod.pool.size));
+check('importing core/threads does not implicitly load workspace records', threads.listWorkspaces().length === 0, String(threads.listWorkspaces().length));
 check('importing daemon/agentd does not auto-boot server or endpoint file', typeof agentd.boot === 'function' && !existsSync(base.ENDPOINT_FILE));
 
-projects.initProjects();
-check('explicit initProjects hydrates projects and pool instances', projects.listProjects().length === 1 && poolMod.pool.has('demo~worker'));
-projects.initProjects();
-check('initProjects is idempotent on repeat calls', projects.listProjects().length === 1 && poolMod.pool.size === 1);
-
-const worker = poolMod.pool.get('demo~worker');
-check('agent is not wired before initDispatchers', typeof worker.onRunStart !== 'function');
-dispatchers.initDispatchers();
-check('explicit initDispatchers wires pool agents', typeof worker.onRunStart === 'function');
+threads.initThreads();
+check('explicit initThreads hydrates workspaces and pool threads', threads.listWorkspaces().length === 1 && poolMod.pool.has('ws-demo~worker'));
+threads.initThreads();
+check('initThreads is idempotent on repeat calls', threads.listWorkspaces().length === 1 && poolMod.pool.size === 1);
 
 records.initRecords();
-check('initRecords hydrates interrupted state from disk', records.interruptedOf('demo~worker')?.jobId === 'lost-0');
+check('initRecords hydrates interrupted state from disk', records.interruptedOf('ws-demo~worker')?.jobId === 'lost-0');
 
 const store = await import('../../core/pool/support/index.mjs');
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
 check('still zero exit listeners before first dirty write or log append', process.listenerCount('exit') === exitBefore);
 
-store.noteSession('demo~worker', 's1', { label: 'L1' });
+store.noteSession('ws-demo~worker', 's1', { label: 'L1' });
 const afterStore = process.listenerCount('exit');
-store.noteSession('demo~worker', 's1', { label: 'L2' });
+store.noteSession('ws-demo~worker', 's1', { label: 'L2' });
 check('store registers its exit hook lazily once on first dirty write', afterStore === exitBefore + 1 && process.listenerCount('exit') === afterStore);
 store.flushStore();
 
-const logFile = join(demoDir, 'runs', 'test.log');
-mkdirSync(join(demoDir, 'runs'), { recursive: true });
+const logFile = join(projDir, 'runs', 'test.log');
+mkdirSync(join(projDir, 'runs'), { recursive: true });
 appendLog(logFile, 'hello\n');
 const afterLog = process.listenerCount('exit');
 appendLog(logFile, 'world\n');

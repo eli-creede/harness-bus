@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 export const DATA_DIR = process.env.AGENTD_DATA_DIR ? resolve(process.env.AGENTD_DATA_DIR) : join(homedir(), '.harness-bus');
 export const GLOBAL_DIR = join(DATA_DIR, 'global');
 export const PROJECTS_DIR = join(DATA_DIR, 'projects');
+export const WORKSPACES_DIR = join(DATA_DIR, 'workspaces');
 
 export const PROJECT_SEP = '~';
 
