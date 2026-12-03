@@ -33,7 +33,9 @@
 
 ## 上手
 
-前置：[Node.js](https://nodejs.org)（22+）及本机已登录的任意一款或多款编码 CLI。
+> **让你的 AI 帮你一键装好（推荐）**：把本仓库地址发给正在使用的 Claude Code、Codex、Antigravity 等编码代理，直接对它说：**“请按照 `SETUP_FOR_AI.md` 帮我检测本机环境并挂载 Harness Bus。”**
+
+手动安装前置：[Node.js](https://nodejs.org)（22+）及本机已登录的任意一款或多款编码 CLI。
 
 ```powershell
 npm install
@@ -55,4 +57,4 @@ npm run web                # 终端 2：网页看板 http://127.0.0.1:5234（或
 
 ---
 
-[架构设计](ARCHITECTURE.md) · [工程规范](AGENTS.md) · [质量与安全验证报告](reports/report.md)
+[AI 辅助安装指南](SETUP_FOR_AI.md) · [架构设计](ARCHITECTURE.md) · [工程规范](AGENTS.md) · [质量与安全验证报告](reports/report.md)
