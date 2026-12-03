@@ -1,167 +1,388 @@
-import { getAgent } from '../../core/pool/index.mjs';
-import * as projects from '../../core/projects/index.mjs';
+import { getAgent, pool } from '../../core/pool/index.mjs';
 import { appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
-import { noteRunOutcome } from '../dispatchers.mjs';
-import { allocEvent, publish, subscribe } from '../events.mjs';
-import { expectReport, settleReport } from '../reports.mjs';
+import * as threads from '../../core/threads/index.mjs';
+import { allocEvent, onEvent, publish, subscribe } from '../events.mjs';
 
-export function runOps(ctx) {
-  return {
-    run: async (
-      {
-        agent,
+function tailSnapshot(a, jobId, mode = 'summary') {
+  const snap = a.tail(jobId);
+  if (!snap) return null;
+  let reply = snap.reply ?? null;
+  if (!snap.running && !reply) {
+    reply = fitReply(snap.jobId, snap.text ?? '');
+    const rec = a.jobs.get(snap.jobId);
+    if (rec) rec.reply = reply;
+  }
+  const base = { ...snap, thread: a.name, agent: a.name, reply };
+  if (mode === 'tools') {
+    return {
+      jobId: base.jobId,
+      thread: base.thread,
+      running: base.running,
+      phase: base.phase,
+      elapsedMs: base.elapsedMs,
+      idleMs: base.idleMs,
+      toolCalls: base.toolCalls,
+      openTools: base.openTools,
+      openToolMs: base.openToolMs,
+      openToolSummary: base.openToolSummary,
+      lastTool: base.lastTool,
+      recentTools: base.recentTools,
+      error: base.metrics?.error ?? null,
+      outcome: base.metrics?.outcome ?? null,
+    };
+  }
+  if (mode === 'summary') {
+    const { pendingThought: _pt, text: _tx, ...rest } = base;
+    return { ...rest, preview: reply?.text ?? (typeof base.text === 'string' ? base.text.slice(-1200) : '') };
+  }
+  return base;
+}
+
+const inflightJobs = new Map();
+
+function findJobOwner(jobId) {
+  const inflightKey = inflightJobs.get(jobId);
+  if (inflightKey && pool.has(inflightKey)) return pool.get(inflightKey);
+  return (
+    [...pool.values()].find(
+      (a) => a.run?.jobId === jobId || a.jobs.has(jobId) || a.waitingJobs().some((w) => w.jobId === jobId),
+    ) ?? null
+  );
+}
+
+function checkCallChain(a, { callerAgent, maxDepth }) {
+  let callDepth = 1;
+  let callChain = [a.name];
+  if (!callerAgent) return { callDepth, callChain };
+
+  let parent = null;
+  try {
+    parent = getAgent(callerAgent);
+  } catch {
+    parent = null;
+  }
+  const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
+  const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
+  const limit = Number.isFinite(Number(maxDepth)) && Number(maxDepth) >= 1 ? Math.floor(Number(maxDepth)) : 1;
+  if (parentDepth >= limit) {
+    throw new Error(
+      `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
+    );
+  }
+  if (a.name === callerAgent || parentChain.includes(a.name)) {
+    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
+  }
+  callDepth = parentDepth + 1;
+  callChain = [...parentChain, a.name];
+  return { callDepth, callChain };
+}
+
+async function executeRun(params, sock) {
+  const {
+    thread,
+    agent,
+    cwd,
+    topic,
+    cli,
+    role,
+    model,
+    effort,
+    provider,
+    dir,
+    prompt,
+    timeoutMs,
+    waitMs,
+    reset,
+    sessionId,
+    async: isAsync,
+    subscribe: wantSub,
+    retryOf,
+    caller,
+    callerAgent,
+    maxDepth,
+  } = params ?? {};
+
+  if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+    throw new Error('prompt is required');
+  }
+
+  let targetKey = thread ?? agent ?? null;
+  let resolvedMeta = null;
+  if (!targetKey) {
+    if (!cwd) throw new Error('thread key or cwd is required');
+    const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir });
+    targetKey = res.key;
+    resolvedMeta = res.thread;
+    publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
+  }
+
+  const a = getAgent(targetKey);
+  const { callDepth, callChain } = checkCallChain(a, { callerAgent, maxDepth });
+
+  const found = threads.findThreadByKey(a.name);
+  const effectiveCwd = cwd ? (found ? threads.resolveInside(found.ws.root, cwd) : cwd) : undefined;
+  const plan = planRun({ agent: a.name, prompt, retryOf, counted: false });
+  const task = {
+    taskId: plan.taskId,
+    attempt: plan.attempt,
+    retryOf: plan.retryOf,
+    maxAttempts: plan.maxAttempts,
+    caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
+    thread: a.name,
+    topic: found?.th?.topic ?? resolvedMeta?.topic ?? null,
+    cli: a.type,
+    role: a.role ?? null,
+  };
+
+  if (model && !resolvedMeta) await a.setConfigOption('model', model, sessionId);
+
+  const started = a.startPrompt(prompt, {
+    timeoutMs,
+    cwd: effectiveCwd,
+    reset,
+    sessionId,
+    callDepth,
+    callChain,
+    meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },
+  });
+
+  recordRun(plan, started.jobId);
+  inflightJobs.set(started.jobId, a.name);
+  if (wantSub && sock) subscribe(sock, started.jobId);
+
+  task.queued = started.ahead > 0;
+  task.ahead = started.ahead;
+  journalStart({ jobId: started.jobId, agent: a.name, project: a.project, prompt, ...task });
+  clearInterrupted(a.name);
+  publish(
+    allocEvent('job.started', {
+      jobId: started.jobId,
+      ...task,
+      agent: a.name,
+      sessionId: a.sessionId,
+      prompt: prompt.slice(0, 160),
+    }),
+  );
+
+  const finish = (result, error) => {
+    inflightJobs.delete(started.jobId);
+    journalEnd(started.jobId);
+    endRun(started.jobId, error ? (error.metrics?.outcome ?? 'failed') : (result?.metrics?.outcome ?? 'done'));
+    let payloadResult = result;
+    if (!error && result) {
+      const reply = fitReply(started.jobId, result.text ?? '');
+      const rec = a.jobs.get(started.jobId);
+      if (rec) rec.reply = reply;
+      payloadResult = { ...result, reply };
+    }
+    const ev = allocEvent('job.done', {
+      jobId: started.jobId,
+      ...task,
+      agent: a.name,
+      ...(error
+        ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
+        : { result: payloadResult }),
+    });
+    if (!error?.neverStarted) {
+      ev.receipt = appendReceipt(
+        a.name,
+        error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
         prompt,
-        cwd,
-        timeoutMs,
-        reset,
-        sessionId,
-        model,
-        async: isAsync,
-        subscribe: wantSub,
-        retryOf,
-        caller,
-        callerAgent,
-        maxDepth,
-        report,
-      },
-      sock,
-    ) => {
-      const a = getAgent(agent);
-      // Cross-CLI delegation depth & cycle guard: prevent A -> B -> A deadlocks and runaway process spawning.
-      let callDepth = 1;
-      let callChain = [a.name];
-      if (callerAgent) {
-        let parent = null;
-        try {
-          parent = getAgent(callerAgent);
-        } catch {
-          parent = null;
-        }
-        const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
-        const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
-        const limit = Number.isFinite(Number(maxDepth)) && Number(maxDepth) >= 1 ? Math.floor(Number(maxDepth)) : 1;
-        if (parentDepth >= limit) {
-          throw new Error(
-            `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit}); start MCP with --max-depth ${parentDepth + 1} to allow deeper nesting`,
-          );
-        }
-        if (a.name === callerAgent || parentChain.includes(a.name)) {
-          throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
-        }
-        callDepth = parentDepth + 1;
-        callChain = [...parentChain, a.name];
-      }
-      const forModule = caller === 'dispatcher' ? /(?:待办|工作项)\s*\**\s*#\d+\s*[（(]\s*模块「([^」]+)」/.exec(String(prompt ?? ''))?.[1]?.trim() : null;
-      if (forModule && !a.inUse && (a.currentSessionLabel() ?? '').trim() !== forModule) {
-        throw new Error(
-          `${a.name} is in the conversation "${a.currentSessionLabel() ?? '(no name)'}", but this task is for the module "${forModule}". ` +
-            `One conversation is for one module: switch with agent_session_use "${forModule}" (or open it with agent_session_new, named "${forModule}"), then send the task again.`,
-        );
-      }
-      const plan = planRun({ agent: a.name, prompt, retryOf, counted: caller === 'dispatcher' });
-      const task = {
-        taskId: plan.taskId,
-        attempt: plan.attempt,
-        retryOf: plan.retryOf,
-        maxAttempts: plan.maxAttempts,
-        caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
+        ev.id,
+        task,
+      );
+    }
+    publish(ev);
+    return ev;
+  };
+
+  const settled = started.done.then(
+    (r) => ({ ok: true, ev: finish(r), result: r }),
+    (e) => ({ ok: false, ev: finish(null, e), error: e }),
+  );
+
+  if (isAsync) {
+    return { jobId: started.jobId, async: true, running: true, ...task };
+  }
+
+  const softWait = Number(waitMs);
+  if (Number.isFinite(softWait) && softWait > 0) {
+    let timer = null;
+    const outcome = await Promise.race([
+      settled,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), softWait);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (outcome.timedOut) {
+      return {
+        jobId: started.jobId,
+        running: true,
+        timedOut: true,
+        ...task,
+        tail: tailSnapshot(a, started.jobId, 'tools'),
       };
-      if (model) await a.setConfigOption('model', model, sessionId);
-      const started = a.startPrompt(prompt, {
-        timeoutMs,
-        cwd,
-        reset,
-        sessionId,
-        callDepth,
-        callChain,
-        meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },
-      });
-      projects.clearSeatReservation(a.name);
-      recordRun(plan, started.jobId);
+    }
+    if (!outcome.ok) throw outcome.error;
+    return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
+  }
 
-      if (wantSub && sock) subscribe(sock, started.jobId);
+  const outcome = await settled;
+  if (!outcome.ok) throw outcome.error;
+  return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
+}
 
-      const reporting = Boolean(report) && caller === 'dispatcher' && Boolean(a.project);
-      if (reporting) expectReport({ project: a.project, jobId: started.jobId, agent: a.name, prompt, ...task });
+export function runOps(_ctx) {
+  return {
+    run: (params, sock) => executeRun(params, sock),
 
-      task.queued = started.ahead > 0;
-      task.ahead = started.ahead;
-      journalStart({ jobId: started.jobId, agent: a.name, project: a.project, prompt, ...task });
-      clearInterrupted(a.name);
-      publish(
-        allocEvent('job.started', {
-          jobId: started.jobId,
-          ...task,
-          agent: a.name,
-          sessionId: a.sessionId,
-          prompt: typeof prompt === 'string' ? prompt.slice(0, 160) : null,
+    fanout: async ({ cwd, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
+      if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
+      if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
+
+      const startedAt = Date.now();
+      const settled = await Promise.allSettled(
+        targets.map((t, index) => {
+          const item = typeof t === 'string' ? { cli: t } : t;
+          const itemPrompt = item.prompt || prompt;
+          return executeRun(
+            {
+              cwd: item.cwd || cwd,
+              topic: item.topic ?? null,
+              cli: item.cli ?? null,
+              role: item.role ?? null,
+              model: item.model ?? null,
+              effort: item.effort ?? null,
+              provider: item.provider,
+              dir: item.dir ?? '.',
+              prompt: itemPrompt,
+              timeoutMs: item.timeoutMs ?? timeoutMs,
+              waitMs: item.waitMs ?? waitMs,
+              reset: item.reset,
+              caller,
+              callerAgent,
+              maxDepth,
+            },
+            sock,
+          ).then((res) => ({ index, target: item, ok: true, ...res }));
         }),
       );
 
-      const finish = (result, error) => {
-        journalEnd(started.jobId);
-        endRun(started.jobId, error ? (error.metrics?.outcome ?? 'failed') : (result?.metrics?.outcome ?? 'done'));
-        let payloadResult = result;
-        if (!error && result) {
-          const reply = fitReply(started.jobId, result.text ?? '');
-          const rec = a.jobs.get(started.jobId);
-          if (rec) rec.reply = reply;
-          payloadResult = { ...result, reply };
-        }
-        const ev = allocEvent('job.done', {
-          jobId: started.jobId,
-          ...task,
-          agent: a.name,
-          ...(error
-            ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
-            : { result: payloadResult }),
-        });
-        if (!error?.neverStarted) {
-          ev.receipt = appendReceipt(
-            a.name,
-            error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
-            prompt,
-            ev.id,
-            task,
-          );
-          const failed = (!!error || !!result?.metrics?.error) && error?.metrics?.outcome !== 'cancelled';
-          noteRunOutcome(a, failed, error?.message ?? result?.metrics?.error ?? '');
-        }
-        publish(ev);
-        if (reporting) {
-          const m = error ? error.metrics : result?.metrics;
-          const cancelled = m?.outcome === 'cancelled' || result?.stopReason === 'cancelled';
-          const message = error?.message ?? result?.metrics?.error ?? null;
-          settleReport({
-            project: a.project,
-            jobId: started.jobId,
-            outcome: cancelled ? 'cancelled' : message ? 'failed' : 'done',
-            text: m?.attention?.some((x) => x.code === 'no_stop_reason' || x.code === 'ended_without_result')
-              ? `（注意：执行者这次运行没有正常收尾（CLI 没说为什么结束，或停在了一半、没给出结果），可能没做完。下面只是它中途说过的话，不是正式结论；是否完成请以文件和规格库里的实际结果为准，必要时让它接着做。）
-${result?.text ?? ''}`
-              : (result?.text ?? ''),
-            error: message,
-            source: m?.failureSource ?? null,
-            tookMs: m?.durationMs ?? m?.totalMs ?? null,
-            sessionId: result?.sessionId ?? error?.sessionId ?? null,
+      const results = settled.map((s, index) => {
+        const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
+        if (s.status === 'fulfilled') return s.value;
+        return {
+          index,
+          target,
+          ok: false,
+          cli: target?.cli ?? null,
+          role: target?.role ?? null,
+          error: s.reason?.message ?? String(s.reason),
+        };
+      });
+
+      return {
+        totalMs: Date.now() - startedAt,
+        succeeded: results.filter((r) => r.ok && !r.timedOut).length,
+        running: results.filter((r) => r.ok && r.timedOut).length,
+        failed: results.filter((r) => !r.ok).length,
+        results,
+      };
+    },
+
+    tail: ({ thread, agent, jobId, cwd, topic, mode = 'summary' } = {}) => {
+      let key = thread ?? agent ?? null;
+      if (!key && cwd && topic) {
+        key = threads.findThread({ cwd, topic })?.key ?? null;
+      }
+      if (key) return tailSnapshot(getAgent(key), jobId, mode);
+      if (!jobId) throw new Error('thread, cwd+topic, or jobId is required');
+      const owner = findJobOwner(jobId);
+      if (!owner) return null;
+      return tailSnapshot(owner, jobId, mode);
+    },
+
+    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000 } = {}) => {
+      const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
+
+      const checkImmediate = () => {
+        if (watchSet) {
+          for (const jid of watchSet) {
+            const owner = findJobOwner(jid);
+            if (!owner) continue;
+            const snap = tailSnapshot(owner, jid, 'summary');
+            if (snap && !snap.running) return { reason: 'done', jobId: jid, snapshot: snap };
+          }
+          const active = [...watchSet].filter((jid) => {
+            if (inflightJobs.has(jid)) return true;
+            const o = findJobOwner(jid);
+            return o && (o.run?.jobId === jid || o.waitingJobs().some((w) => w.jobId === jid));
           });
+          if (active.length === 0) return { reason: 'empty', jobIds: [...watchSet] };
+        } else {
+          const running = [...pool.values()].filter((a) => a.run);
+          if (running.length === 0 && inflightJobs.size === 0) return { reason: 'empty', jobIds: [] };
         }
-        return ev;
+        return null;
       };
 
-      if (isAsync) {
-        started.done.then((r) => finish(r)).catch((e) => finish(null, e));
-        return { jobId: started.jobId, async: true, ...task };
-      }
+      const immediate = checkImmediate();
+      if (immediate) return immediate;
 
-      try {
-        const r = await started.done;
-        const ev = finish(r);
-        return { ...(ev.result ?? r), jobId: started.jobId, ...task, receipt: ev.receipt };
-      } catch (e) {
-        finish(null, e);
-        throw e;
-      }
+      return new Promise((resolve) => {
+        let done = false;
+        let off = () => {};
+        let timeoutTimer = null;
+        let pollTimer = null;
+
+        const finish = (payload) => {
+          if (done) return;
+          done = true;
+          off();
+          if (timeoutTimer) clearTimeout(timeoutTimer);
+          if (pollTimer) clearInterval(pollTimer);
+          resolve(payload);
+        };
+
+        off = onEvent((ev) => {
+          if (ev.event !== 'job.done') return;
+          if (watchSet && !watchSet.has(ev.jobId)) return;
+          const owner = findJobOwner(ev.jobId);
+          finish({
+            reason: ev.error ? 'error' : 'done',
+            jobId: ev.jobId,
+            thread: ev.agent ?? null,
+            error: ev.error ?? null,
+            snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,
+          });
+        });
+
+        const warnLimit = Number(stallWarnMs);
+        if (Number.isFinite(warnLimit) && warnLimit > 0) {
+          pollTimer = setInterval(() => {
+            const candidates = watchSet
+              ? [...watchSet].map((jid) => ({ jid, owner: findJobOwner(jid) })).filter((x) => x.owner?.run?.jobId === x.jid)
+              : [...pool.values()].filter((a) => a.run).map((owner) => ({ jid: owner.run.jobId, owner }));
+            for (const { jid, owner } of candidates) {
+              const snap = tailSnapshot(owner, jid, 'tools');
+              if (snap && snap.running && Math.max(snap.idleMs ?? 0, snap.openToolMs ?? 0) >= warnLimit) {
+                finish({ reason: 'stall', jobId: jid, thread: owner.name, snapshot: snap });
+                return;
+              }
+            }
+          }, 2_000);
+          pollTimer.unref?.();
+        }
+
+        const limit = Math.max(100, Number(timeoutMs) || 60_000);
+        timeoutTimer = setTimeout(() => {
+          const active = [...pool.values()]
+            .filter((a) => a.run && (!watchSet || watchSet.has(a.run.jobId)))
+            .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
+          finish({ reason: 'timeout', active });
+        }, limit);
+      });
     },
   };
 }

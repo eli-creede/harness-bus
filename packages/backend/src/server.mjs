@@ -36,7 +36,6 @@ async function readBody(req) {
   if (!chunks.length) return {};
   let text;
   try {
-    // fatal: bytes that are not UTF-8 (for example a GBK terminal) must not turn into U+FFFD and be stored
     text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
   } catch {
     throw new HttpError(400, 'body must be UTF-8 text');
@@ -74,113 +73,78 @@ const num = (v) => (v == null || v === '' ? undefined : Number(v));
 const routes = [
   ['GET', '/api/health', async () => ({ ...(await call('health')), ok: true, gitSha: GIT_SHA })],
   ['GET', '/api/metrics', ({ query }) => call('metrics', { windowSec: num(query.windowSec) })],
-  ['GET', '/api/agents', () => call('agents')],
-  ['GET', '/api/instances', () => call('instances')],
-  ['GET', '/api/receipts', ({ query }) => call('receipts', { limit: num(query.limit), project: query.project || undefined })],
-  ['GET', '/api/audits', ({ query }) => call('audits', { limit: num(query.limit), project: query.project || undefined })],
-
-  ['GET', '/api/agents/:id/status', ({ params }) => call('status', { agent: params.id })],
-  ['GET', '/api/agents/:id/sessions', ({ params }) => call('sessions', { agent: params.id })],
-  ['POST', '/api/agents/:id/sessions', ({ params, body }) => call('new', { agent: params.id, cwd: body.cwd })],
+  ['GET', '/api/receipts', ({ query }) => call('receipts', { limit: num(query.limit), workspace: query.workspace || undefined })],
+  ['GET', '/api/audits', ({ query }) => call('audits', { limit: num(query.limit), workspace: query.workspace || undefined })],
+  ['GET', '/api/models', ({ query }) => call('cli.models', { type: query.type, refresh: query.refresh === '1' })],
   [
     'GET',
-    '/api/agents/:id/sessions/:sid/transcript',
+    '/api/effort',
+    ({ query }) =>
+      call('cli.effort', {
+        type: query.type,
+        model: query.model || undefined,
+        refresh: query.refresh === '1',
+        provider: query.provider ? { id: query.provider, model: query.providerModel || '' } : undefined,
+      }),
+  ],
+
+  ['GET', '/api/threads', ({ query }) => call('thread.list', { cwd: query.cwd || undefined, onlyBusy: query.onlyBusy === '1' })],
+  ['POST', '/api/threads', ({ body }) => call('thread.resolve', body)],
+  ['GET', '/api/threads/:key', ({ params }) => call('thread.get', { thread: params.key })],
+  [
+    'PATCH',
+    '/api/threads/:key',
+    ({ params, body }) =>
+      call('thread.update', {
+        thread: params.key,
+        type: body.type,
+        role: body.role,
+        model: body.model,
+        effort: body.effort,
+        provider: body.provider,
+      }),
+  ],
+  ['DELETE', '/api/threads/:key', ({ params }) => call('thread.remove', { thread: params.key })],
+  ['POST', '/api/threads/:key/run', ({ params, body }) => startRun(params.key, body)],
+  ['GET', '/api/threads/:key/tail', ({ params, query }) => call('tail', { thread: params.key, mode: query.mode || 'full' })],
+  ['POST', '/api/threads/:key/start', ({ params }) => call('thread.start', { thread: params.key })],
+  ['POST', '/api/threads/:key/probe', ({ params, body }) => call('thread.probe', { thread: params.key, timeoutMs: num(body?.timeoutMs) })],
+  ['POST', '/api/threads/:key/recover', ({ params }) => call('thread.recover', { thread: params.key })],
+  ['POST', '/api/threads/:key/cancel', ({ params, body }) => call('thread.cancel', { thread: params.key, jobId: body?.jobId })],
+  ['POST', '/api/threads/:key/promote', ({ params, body }) => call('thread.promote', { thread: params.key, jobId: body.jobId })],
+  ['POST', '/api/threads/:key/queue/clear', ({ params }) => call('thread.queue.clear', { thread: params.key })],
+  ['GET', '/api/threads/:key/sessions', ({ params }) => call('thread.sessions', { thread: params.key })],
+  ['POST', '/api/threads/:key/sessions', ({ params, body }) => call('thread.new', { thread: params.key, cwd: body?.cwd, label: body?.label })],
+  ['POST', '/api/threads/:key/use', ({ params, body }) => call('thread.use', { thread: params.key, sessionId: body.sessionId })],
+  ['POST', '/api/threads/:key/rename', ({ params, body }) => call('thread.renameSession', { thread: params.key, sessionId: body.sessionId, label: body.label })],
+  ['DELETE', '/api/threads/:key/sessions/:sid', ({ params }) => call('thread.deleteSession', { thread: params.key, sessionId: params.sid })],
+  [
+    'GET',
+    '/api/threads/:key/sessions/:sid/transcript',
     ({ params, query }) =>
-      call('transcript', {
-        agent: params.id,
+      call('thread.transcript', {
+        thread: params.key,
         sessionId: params.sid,
         afterSeq: num(query.afterSeq),
         limit: num(query.limit),
         tail: query.tail === '1',
       }),
   ],
-  ['POST', '/api/agents/:id/run', ({ params, body }) => startRun(params.id, body)],
-  ['GET', '/api/agents/:id/tail', ({ params }) => call('tail', { agent: params.id })],
-  ['POST', '/api/agents/:id/promote', ({ params, body }) => call('promote', { agent: params.id, jobId: body.jobId })],
-  ['POST', '/api/agents/:id/cancel', ({ params, body }) => call('cancel', { agent: params.id, jobId: body?.jobId })],
-  ['POST', '/api/agents/:id/queue/clear', ({ params }) => call('queue.clear', { agent: params.id })],
 
-  ['GET', '/api/specs', ({ query }) => call('specs.status', { project: query.project })],
-  ['GET', '/api/projects', () => call('projects')],
-  ['POST', '/api/projects', ({ body }) => call('project.create', body)],
-  ['DELETE', '/api/projects/:id', ({ params, query }) => call('project.remove', { project: params.id, force: query.force === '1' })],
-  ['POST', '/api/projects/:id/stop', ({ params, body }) => call('project.stop', { project: params.id, force: body.force === true })],
-  ['GET', '/api/effort', ({ query }) => call('project.effort', { type: query.type, model: query.model || undefined, refresh: query.refresh === '1', provider: query.provider ? { id: query.provider, model: query.providerModel || '' } : undefined })],
-  ['GET', '/api/models', ({ query }) => call('project.models', { type: query.type, refresh: query.refresh === '1' })],
-  [
-    'GET',
-    '/api/projects/:id/sessions',
-    ({ params, query }) => call('project.sessions', { project: params.id, type: query.type, dir: query.dir || '.' }),
-  ],
-  ['POST', '/api/projects/:id/instances', ({ params, body }) => call('project.addInstance', { ...body, project: params.id })],
-  ['PATCH', '/api/projects/:id/dispatcher', ({ params, body }) => call('project.updateDispatcher', { project: params.id, compactAt: body.compactAt, provider: body.provider, preset: body.preset, prompts: body.prompts })],
-  [
-    'PATCH',
-    '/api/projects/:id/instances/:iid',
-    ({ params, body }) => call('project.updateInstance', { project: params.id, id: params.iid, type: body.type, role: body.role, model: body.model, name: body.name, dir: body.dir, compactAt: body.compactAt, template: body.template, mcpServers: body.mcpServers, provider: body.provider, spec: body.spec, effort: body.effort }),
-  ],
-  ['GET', '/api/handoffs', ({ query }) => call('handoff.list', { project: query.project })],
-  ['POST', '/api/handoffs/:id/generate', ({ params }) => call('handoff.generate', { id: params.id })],
-  ['POST', '/api/handoffs/:id/apply', ({ params, body }) => call('handoff.apply', { id: params.id, text: body.text })],
-  ['GET', '/api/templates', () => call('template.list')],
-  ['PUT', '/api/templates/:id', ({ params, body }) => call('template.save', { ...body, id: params.id })],
-  ['DELETE', '/api/templates/:id', ({ params }) => call('template.remove', { id: params.id })],
-  ['GET', '/api/presets', () => call('preset.list')],
-  ['PUT', '/api/presets/:id', ({ params, body }) => call('preset.save', { ...body, id: params.id })],
-  ['POST', '/api/presets/:id/reset', ({ params }) => call('preset.reset', { id: params.id })],
-  ['DELETE', '/api/presets/:id', ({ params }) => call('preset.remove', { id: params.id })],
-  ['POST', '/api/handoffs/:id/cancel', ({ params }) => call('handoff.cancel', { id: params.id })],
-  ['POST', '/api/agents/:id/start', ({ params }) => call('start', { agent: params.id })],
-  ['POST', '/api/agents/:id/probe', ({ params, body }) => call('instance.probe', { agent: params.id, timeoutMs: num(body?.timeoutMs) })],
-  ['POST', '/api/agents/:id/recover', ({ params }) => call('agent.recover', { agent: params.id })],
-  ['POST', '/api/agents/:id/use', ({ params, body }) => call('use', { agent: params.id, sessionId: body.sessionId })],
-  [
-    'DELETE',
-    '/api/projects/:id/instances/:iid',
-    ({ params, query }) => call('project.removeInstance', { project: params.id, id: params.iid, force: query.force === '1' }),
-  ],
-
-  ['GET', '/api/dispatcher', ({ query }) => call('dispatcher.state', { project: query.project })],
-  ['GET', '/api/dispatcher/models', ({ query }) => call('dispatcher.models', { project: query.project })],
-  ['POST', '/api/dispatcher/model', ({ query, body }) => call('dispatcher.setModel', { project: query.project, value: body.value })],
-  ['POST', '/api/dispatcher/thinking', ({ query, body }) => call('dispatcher.setThinking', { project: query.project, level: body.level })],
-  ['POST', '/api/dispatcher/prompt', ({ query, body }) => call('dispatcher.prompt', { project: query.project, message: body.message })],
-  ['POST', '/api/dispatcher/abort', ({ query }) => call('dispatcher.abort', { project: query.project })],
-  ['POST', '/api/dispatcher/dequeue', ({ query, body }) => call('dispatcher.dequeue', { project: query.project, index: body.index })],
-  ['POST', '/api/dispatcher/queue/clear', ({ query }) => call('dispatcher.clearQueue', { project: query.project })],
-  ['POST', '/api/dispatcher/promote', ({ query, body }) => call('dispatcher.promote', { project: query.project, index: body.index })],
-  ['POST', '/api/dispatcher/rename', ({ query, body }) => call('dispatcher.renameSession', { project: query.project, sessionFile: body.sessionFile, label: body.label })],
-  ['DELETE', '/api/agents/:id/sessions/:sid', ({ params }) => call('deleteSession', { agent: params.id, sessionId: params.sid })],
-  ['DELETE', '/api/dispatcher/sessions', ({ query }) => call('dispatcher.deleteSession', { project: query.project, sessionFile: query.file })],
-  ['GET', '/api/projects/:id/dirs', ({ params }) => call('project.dirs', { project: params.id })],
-  ['POST', '/api/agents/:id/rename', ({ params, body }) => call('rename', { agent: params.id, sessionId: body.sessionId, label: body.label })],
-  ['POST', '/api/dispatcher/use', ({ query, body }) => call('dispatcher.use', { project: query.project, sessionFile: body.sessionFile })],
-  ['POST', '/api/dispatcher/new', ({ query }) => call('dispatcher.new', { project: query.project })],
-  ['GET', '/api/dispatcher/messages', ({ query }) => call('dispatcher.messages', { project: query.project })],
-  ['GET', '/api/dispatcher/sessions', ({ query }) => call('dispatcher.sessions', { project: query.project })],
-  // Providers: another endpoint and key for the CLIs, kept once per device. The key goes in, never comes out.
   ['GET', '/api/providers', () => call('provider.list')],
   ['POST', '/api/providers', ({ body }) => call('provider.save', body)],
   ['POST', '/api/providers/discover', ({ body }) => call('provider.discover', body)],
   ['DELETE', '/api/providers/:id', ({ params }) => call('provider.remove', { id: params.id })],
   ['POST', '/api/providers/:id/test', ({ params, body }) => call('provider.test', { id: params.id, model: body?.model, types: body?.types })],
-  ['GET', '/api/dispatcher/llms', () => call('dispatcher.customModels')],
-  ['POST', '/api/dispatcher/llms', ({ body }) => call('dispatcher.addModel', body)],
-  ['POST', '/api/dispatcher/llms/:provider/test', ({ params }) => call('dispatcher.testModel', { provider: params.provider })],
-  [
-    'DELETE',
-    '/api/dispatcher/llms/:provider',
-    ({ params, query }) =>
-      call('dispatcher.removeModel', {
-        provider: params.provider,
-        modelIds: query.models ? String(query.models).split(',') : null,
-      }),
-  ],
+
+  ['GET', '/api/roles', ({ query }) => call('role.list', { cwd: query.cwd || undefined })],
+  ['PUT', '/api/roles/:id', ({ params, body }) => call('role.save', { ...body, id: params.id })],
+  ['DELETE', '/api/roles/:id', ({ params }) => call('role.remove', { id: params.id })],
 ];
 
-async function startRun(agent, body) {
+async function startRun(thread, body) {
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) throw new HttpError(400, 'prompt is required');
-  return call('run', { agent, prompt: body.prompt, sessionId: body.sessionId, async: true, subscribe: true });
+  return call('run', { thread, prompt: body.prompt, sessionId: body.sessionId, async: true, subscribe: true });
 }
 
 const compiled = routes.map(([method, pattern, handler]) => {
@@ -293,7 +257,10 @@ const server = http.createServer(async (req, res) => {
     json(res, 200, result ?? {});
   } catch (err) {
     if (res.headersSent) return res.end();
-    const status = err.status ?? (/agentd|connect/.test(err.message) ? 502 : 400);
+    const isDaemonConnErr =
+      err.code === 'ECONNREFUSED' ||
+      /agentd (?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(err.message ?? '');
+    const status = err.status ?? (isDaemonConnErr ? 502 : 400);
     json(res, status, { error: err.message });
   }
 });

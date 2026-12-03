@@ -1,12 +1,17 @@
 {
   "name": "harness-bus",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "pi agent router monorepo: agentd (scheduler daemon), backend (HTTP gateway), web (dashboard).",
+  "description": "Local runtime and protocol bus uniting native AI coding harnesses via unified CLI (hbus), minimal skill, and optional lightweight dashboard.",
   "workspaces": [
     "packages/*"
   ],
+  "bin": {
+    "hbus": "./packages/agentd/cli/hbus.mjs",
+    "harness-bus": "./packages/agentd/cli/hbus.mjs"
+  },
   "scripts": {
+    "hbus": "node packages/agentd/cli/hbus.mjs",
     "restart-daemon": "npm run restart-daemon -w @harness-bus/agentd",
     "test": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm test -w @harness-bus/agentd && npm test -w @harness-bus/backend",
     "test:ci": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm run test:unit -w @harness-bus/agentd",
@@ -15,13 +20,10 @@
     "bench": "node scripts/bench.mjs",
     "daemon": "npm run daemon -w @harness-bus/agentd",
     "daemon:stop": "npm run daemon:stop -w @harness-bus/agentd",
-    "mcp": "node packages/agentd/mcp/server.mjs",
-    "mcp:install": "node packages/agentd/scripts/mcp-install.mjs",
-    "mcp:install:full": "node packages/agentd/scripts/mcp-install.mjs --mode full",
-    "mcp:status": "node packages/agentd/scripts/mcp-install.mjs --status",
-    "mcp:uninstall": "node packages/agentd/scripts/mcp-install.mjs --uninstall",
     "backend": "npm start -w @harness-bus/backend",
     "web": "npm run dev -w @harness-bus/web",
-    "preflight": "node packages/preflight/bin/preflight.mjs"
+    "preflight": "node packages/preflight/bin/preflight.mjs",
+    "release:build": "npm run build -w @harness-bus/web && node scripts/build-release.mjs",
+    "release:pack": "npm run release:build && npm pack ./dist-pkg"
   }
 }

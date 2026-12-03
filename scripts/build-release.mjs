@@ -1,0 +1,146 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const OUT = join(ROOT, 'dist-pkg');
+const REPO_SLUG = 'leaveWhite9088/harness-bus';
+const REPO_BRANCH = 'main';
+const RAW_BASE = `https://raw.githubusercontent.com/${REPO_SLUG}/${REPO_BRANCH}`;
+const BLOB_BASE = `https://github.com/${REPO_SLUG}/blob/${REPO_BRANCH}`;
+
+const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+const version = rootPkg.version || '2.0.0';
+
+const webDist = join(ROOT, 'packages', 'web', 'dist');
+if (!existsSync(join(webDist, 'index.html'))) {
+  throw new Error('packages/web/dist is missing — run "npm run build -w @harness-bus/web" first');
+}
+
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(join(OUT, 'bin'), { recursive: true });
+mkdirSync(join(OUT, 'packages'), { recursive: true });
+
+function copyFiltered(src, dest, skipNames = new Set()) {
+  if (!existsSync(src)) return;
+  const st = statSync(src);
+  if (st.isDirectory()) {
+    mkdirSync(dest, { recursive: true });
+    for (const name of readdirSync(src)) {
+      if (skipNames.has(name)) continue;
+      copyFiltered(join(src, name), join(dest, name), skipNames);
+    }
+    return;
+  }
+  mkdirSync(dirname(dest), { recursive: true });
+  cpSync(src, dest);
+}
+
+const SKIP = new Set(['node_modules', 'test', 'data', '.DS_Store']);
+
+copyFiltered(join(ROOT, 'packages', 'drivers'), join(OUT, 'packages', 'drivers'), SKIP);
+copyFiltered(join(ROOT, 'packages', 'preflight'), join(OUT, 'packages', 'preflight'), SKIP);
+copyFiltered(join(ROOT, 'packages', 'agentd'), join(OUT, 'packages', 'agentd'), SKIP);
+copyFiltered(join(ROOT, 'packages', 'backend'), join(OUT, 'packages', 'backend'), SKIP);
+copyFiltered(webDist, join(OUT, 'packages', 'web', 'dist'));
+
+for (const doc of ['SETUP_FOR_AI.md', 'ARCHITECTURE.md', 'LICENSE']) {
+  const src = join(ROOT, doc);
+  if (existsSync(src)) cpSync(src, join(OUT, doc));
+}
+
+// Rewrite relative asset images & repo doc links in the published README so npmjs.com renders images and links cleanly.
+const readmeSrc = join(ROOT, 'README.md');
+if (existsSync(readmeSrc)) {
+  const readmeForNpm = readFileSync(readmeSrc, 'utf8')
+    .replace(/src="(assets\/[^"]+)"/g, `src="${RAW_BASE}/$1"`)
+    .replace(/!\[([^\]]*)\]\((assets\/[^)]+)\)/g, `![$1](${RAW_BASE}/$2)`)
+    .replace(/\]\(((?:SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`);
+  writeFileSync(join(OUT, 'README.md'), readmeForNpm, 'utf8');
+}
+
+// Rewrite internal workspace specifiers (@harness-bus/*) to relative ESM paths for standalone zero-dependency npm install.
+const TARGETS = {
+  '@harness-bus/drivers': join(OUT, 'packages', 'drivers', 'index.mjs'),
+  '@harness-bus/agentd/client': join(OUT, 'packages', 'agentd', 'client', 'index.mjs'),
+};
+
+function walkMjs(dir, acc = []) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walkMjs(p, acc);
+    else if (name.endsWith('.mjs')) acc.push(p);
+  }
+  return acc;
+}
+
+let rewrittenCount = 0;
+for (const file of walkMjs(join(OUT, 'packages'))) {
+  let code = readFileSync(file, 'utf8');
+  let changed = false;
+  for (const [spec, target] of Object.entries(TARGETS)) {
+    if (!code.includes(spec)) continue;
+    let rel = relative(dirname(file), target).replace(/\\/g, '/');
+    if (!rel.startsWith('.')) rel = `./${rel}`;
+    code = code.replaceAll(`'${spec}'`, `'${rel}'`).replaceAll(`"${spec}"`, `"${rel}"`);
+    changed = true;
+    rewrittenCount += 1;
+  }
+  if (changed) writeFileSync(file, code, 'utf8');
+  if (/@harness-bus\//.test(code)) {
+    throw new Error(`Unresolved workspace import remaining in ${relative(OUT, file)}`);
+  }
+}
+
+const bundledAgentdPkgPath = join(OUT, 'packages', 'agentd', 'package.json');
+if (existsSync(bundledAgentdPkgPath)) {
+  const apkg = JSON.parse(readFileSync(bundledAgentdPkgPath, 'utf8'));
+  apkg.version = version;
+  delete apkg.dependencies;
+  writeFileSync(bundledAgentdPkgPath, `${JSON.stringify(apkg, null, 2)}\n`, 'utf8');
+}
+
+writeFileSync(
+  join(OUT, 'bin', 'hbus.mjs'),
+  "#!/usr/bin/env node\nimport '../packages/agentd/cli/hbus.mjs';\n",
+  'utf8',
+);
+
+const releasePkg = {
+  name: 'harness-bus',
+  version,
+  description: 'Local runtime & protocol bus uniting native AI coding harnesses (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi) via a unified CLI (hbus) and minimal skill.',
+  type: 'module',
+  author: 'leaveWhite9088',
+  license: 'MIT',
+  homepage: `https://github.com/${REPO_SLUG}#readme`,
+  repository: {
+    type: 'git',
+    url: `git+https://github.com/${REPO_SLUG}.git`,
+  },
+  bugs: {
+    url: `https://github.com/${REPO_SLUG}/issues`,
+  },
+  engines: { node: '>=22.0.0' },
+  bin: {
+    hbus: './bin/hbus.mjs',
+    'harness-bus': './bin/hbus.mjs',
+  },
+  keywords: [
+    'harness-bus',
+    'hbus',
+    'claude-code',
+    'codex',
+    'deepseek',
+    'kimi',
+    'multi-agent',
+    'coding-agent',
+    'ai-coding',
+    'cli',
+    'acp',
+  ],
+  files: ['bin', 'packages', 'README.md', 'SETUP_FOR_AI.md', 'ARCHITECTURE.md', 'LICENSE'],
+};
+
+writeFileSync(join(OUT, 'package.json'), `${JSON.stringify(releasePkg, null, 2)}\n`, 'utf8');
+console.log(`Built standalone release package harness-bus@${version} in ${relative(ROOT, OUT)} (${rewrittenCount} internal imports resolved).`);

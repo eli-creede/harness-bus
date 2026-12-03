@@ -1,0 +1,140 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const SKILL_SOURCE = join(HERE, 'skill', 'SKILL.md');
+export const ROUTING_SOURCE = join(HERE, 'skill', 'references', 'routing.md');
+export const PLAYBOOKS_SOURCE = join(HERE, 'skill', 'references', 'playbooks.md');
+export const SKILL_NAME = 'harness-bus';
+
+function atomicWrite(file, content) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.hbus-tmp-${process.pid}`;
+  writeFileSync(tmp, content, 'utf8');
+  renameSync(tmp, file);
+}
+
+export function skillTargets(home = homedir()) {
+  const mk = (id, label, detectDir, skillDir, extra = {}) => ({
+    id,
+    label,
+    detectDir,
+    skillDir,
+    skillFile: join(skillDir, 'SKILL.md'),
+    routingFile: join(skillDir, 'references', 'routing.md'),
+    playbooksFile: join(skillDir, 'references', 'playbooks.md'),
+    ...extra,
+  });
+  return [
+    mk('shared', 'Shared Agents (.agents)', join(home, '.agents'), join(home, '.agents', 'skills', SKILL_NAME), { alwaysInstall: true }),
+    mk('agy', 'Antigravity', join(home, '.gemini'), join(home, '.gemini', 'antigravity', 'skills', SKILL_NAME)),
+    mk('claude', 'Claude Code', join(home, '.claude'), join(home, '.claude', 'skills', SKILL_NAME)),
+    mk('codex', 'OpenAI Codex', join(home, '.codex'), join(home, '.codex', 'skills', SKILL_NAME)),
+    mk('kimi', 'Kimi Code', join(home, '.kimi-code'), join(home, '.kimi-code', 'skills', SKILL_NAME)),
+    mk('opencode', 'OpenCode', join(home, '.config', 'opencode'), join(home, '.config', 'opencode', 'skills', SKILL_NAME), {
+      fallbackDetectDir: join(home, '.local', 'share', 'opencode'),
+    }),
+    mk('pi', 'Pi Coding Agent', join(home, '.pi'), join(home, '.pi', 'agent', 'skills', SKILL_NAME)),
+  ];
+}
+
+function isDetected(t) {
+  return Boolean(
+    t.alwaysInstall ||
+      (t.detectDir && existsSync(t.detectDir)) ||
+      (t.fallbackDetectDir && existsSync(t.fallbackDetectDir)) ||
+      existsSync(t.skillFile),
+  );
+}
+
+export function statusSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
+  const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
+  return skillTargets(homeDir)
+    .filter((t) => !allow || allow.has(t.id))
+    .map((t) => ({
+      id: t.id,
+      label: t.label,
+      present: isDetected(t),
+      installed: existsSync(t.skillFile),
+      routingInstalled: existsSync(t.routingFile),
+      playbooksInstalled: existsSync(t.playbooksFile),
+      skillFile: t.skillFile,
+      routingFile: t.routingFile,
+      playbooksFile: t.playbooksFile,
+    }));
+}
+
+export function installSkills({ homeDir = homedir(), onlyTargets = null, all = false, resetRouting = false } = {}) {
+  const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
+  const content = readFileSync(SKILL_SOURCE, 'utf8');
+  const routingContent = existsSync(ROUTING_SOURCE) ? readFileSync(ROUTING_SOURCE, 'utf8') : null;
+  const playbooksContent = existsSync(PLAYBOOKS_SOURCE) ? readFileSync(PLAYBOOKS_SOURCE, 'utf8') : null;
+  const rows = [];
+
+  for (const t of skillTargets(homeDir)) {
+    if (allow && !allow.has(t.id)) continue;
+    const present = isDetected(t);
+    if (!present && !all && !allow?.has(t.id)) {
+      rows.push({
+        id: t.id,
+        label: t.label,
+        present: false,
+        installed: false,
+        action: 'skipped',
+        skillFile: t.skillFile,
+        routingFile: t.routingFile,
+        playbooksFile: t.playbooksFile,
+      });
+      continue;
+    }
+    const existed = existsSync(t.skillFile);
+    atomicWrite(t.skillFile, content);
+    let playbooksAction = 'none';
+    if (playbooksContent) {
+      const pbExisted = existsSync(t.playbooksFile);
+      atomicWrite(t.playbooksFile, playbooksContent);
+      playbooksAction = pbExisted ? 'updated' : 'installed';
+    }
+    let routingAction = 'none';
+    if (routingContent) {
+      const routingExisted = existsSync(t.routingFile);
+      if (!routingExisted || resetRouting) {
+        atomicWrite(t.routingFile, routingContent);
+        routingAction = routingExisted ? 'reset' : 'installed';
+      } else {
+        routingAction = 'kept';
+      }
+    }
+    rows.push({
+      id: t.id,
+      label: t.label,
+      present: true,
+      installed: true,
+      action: existed ? 'updated' : 'installed',
+      playbooksAction,
+      routingAction,
+      skillFile: t.skillFile,
+      routingFile: t.routingFile,
+      playbooksFile: t.playbooksFile,
+    });
+  }
+  return rows;
+}
+
+export function uninstallSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
+  const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
+  const rows = [];
+
+  for (const t of skillTargets(homeDir)) {
+    if (allow && !allow.has(t.id)) continue;
+    if (!existsSync(t.skillFile) && !existsSync(t.skillDir)) {
+      rows.push({ id: t.id, label: t.label, removed: false, action: 'not installed', skillFile: t.skillFile });
+      continue;
+    }
+    rmSync(t.skillDir, { recursive: true, force: true });
+    rows.push({ id: t.id, label: t.label, removed: true, action: 'removed', skillFile: t.skillFile });
+  }
+  return rows;
+}

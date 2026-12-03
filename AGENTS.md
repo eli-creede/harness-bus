@@ -8,14 +8,14 @@
 
 - **全仓子目录单入口 + 零循环**：每个功能子目录必配唯一 `index.mjs`/`index.ts` 出口，外部禁绕过出口直引内部文件；全仓导入图严禁静态循环。
 - **`packages/drivers`**：八款 CLI 一工具一文件，仅经 `index.mjs` 导出；零内部依赖，承接共享跨平台二进制探测；适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
-- **`packages/agentd/core`**：五层十组严格单向依赖——`base`；`records`、`prompts`、`pi`、`specs`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`dispatcher`、`projects`。严禁反向依赖 `daemon/`、`client/`、`mcp/`、`extension/`、`pi-adapter/`。
-- **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/` 互不导入；`mcp/` 与 `extension/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
+- **`packages/agentd/core`**：严格单向依赖——`base`；`records`、`prompts`、`pi`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`threads`（工作目录与按需自建命名工作线）。严禁反向依赖 `daemon/`、`client/`、`cli/`、`pi-adapter/`。
+- **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志读取与清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/`（`threads`、`run`、`providers`、`system`）互不导入；`cli/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
 - **零导入期副作用**：模块导入不得隐式读盘、填池或挂进程退出钩子，统一由 `daemon/agentd.mjs` 显式 `boot()` 按序装配。
-- **`packages/preflight` / `backend` / `web`**：`preflight` 无 `--yes` 只读探测；`backend` 只做路由、安全校验与 SSE 转发，不写调度逻辑；`web` 仅走 `/api`，禁原始 HTML 注入汇点。
+- **`packages/preflight` / `backend` / `web`**：`preflight` 无 `--yes` 只读探测；`backend` 只做路由、安全校验、SSE 转发与静态前端托管，不写调度逻辑；`web` 仅走 `/api`，禁原始 HTML 注入汇点。
 
 ## 2. 编码、测试与提交纪律
 
-- **原生优先 + 代码即唯一真相**：后端与 MCP 用原生 ESM（`.mjs`），前端与扩展用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验前端 ↔ 后端 ↔ 守护进程全链路。
+- **原生优先 + 代码即唯一真相**：后端、守护进程与 `hbus` CLI 用原生 ESM（`.mjs`），前端仪表盘用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验 `cli` / `web` ↔ `backend` ↔ `daemon` 全链路。
 - **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染 `~/.harness-bus` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
 - **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`。提交采用 Conventional Commits。
 
@@ -23,11 +23,11 @@
 
 1. **禁吞会话切换错误**：`session/resume` 必带 `cwd`；底层 CLI 报错（非内存 `live` 会话）立即中断上抛，严禁复用旧会话指针。
 2. **禁改写模型标识**：各 CLI 模型值原样透传，分组选项仅由 `describeModels()` 递归拍平。
-3. **禁路径越出项目根**：创建实例或指定目录必经 `projects.resolveInside()`（含真实符号链接校验），拒绝对外逃逸。
-4. **禁调度器越权**：`caller: "dispatcher"` 必经 `daemon/guard.mjs` 过滤并落盘 `audit.jsonl`，严禁改供应商密钥、改目录或关停守护进程。
-5. **禁回显明文凭证**：API Key 与 MCP 密钥只写不读（查询只返 `keyHint`，单测假密钥用 `sk-test-` 前缀），拒绝 `!` 开头密钥防命令注入。
+3. **禁路径越出工作区根**：创建工作线或指定子目录必经 `threads.resolveInside()`（含真实符号链接校验），拒绝对外逃逸。
+4. **禁受管子代理越权**：凡携 `HARNESS_BUS_MANAGED_AGENT`（`callerAgent`）的调用必经 `daemon/guard.mjs` fail-closed 白名单过滤并落盘 `audit.jsonl`，严禁改供应商密钥、删除/修改工作线、改角色或关停守护进程。
+5. **禁回显明文凭证**：API Key 只写不读（查询与 CLI 保存回执只返 `keyHint`，单测假密钥用 `sk-test-` 前缀），拒绝 `!` 开头密钥防命令注入。
 6. **子进程整树回收**：停止/强杀 CLI 统一调用 `core/base` 的 `killTree`，防 Windows / POSIX 孤儿进程。
-7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并提示会话，绝不后台自动重投。
+7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。
 8. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 中凡含 `method` 的入站帧必须先走入站请求/通知路由，不含 `method` 才匹配 `pending`，防双向编号碰撞。
-9. **跨端调用防套娃与成环**：受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth=1` 返回空工具表，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
+9. **跨端调用防套娃与成环**：受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth=1` 阻止递归派活，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
 10. **供应商兼容与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）。

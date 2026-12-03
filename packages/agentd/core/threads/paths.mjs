@@ -1,0 +1,78 @@
+import { createHash } from 'node:crypto';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+
+const isWin = process.platform === 'win32';
+const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+
+function realAnchor(p) {
+  let cur = resolve(p);
+  const tail = [];
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    tail.unshift(basename(cur));
+    cur = parent;
+  }
+  let base = cur;
+  try {
+    base = realpathSync(cur);
+  } catch {
+  }
+  return tail.length ? resolve(base, ...tail) : base;
+}
+
+export function canonicalDir(dir) {
+  const raw = String(dir ?? '').trim();
+  if (!raw) throw new Error('a working directory (cwd) is required');
+  const abs = resolve(raw);
+  if (!existsSync(abs)) throw new Error(`working directory does not exist: ${abs}`);
+  if (!statSync(abs).isDirectory()) throw new Error(`working path is not a directory: ${abs}`);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+export function resolveInside(root, target = '.') {
+  const realRoot = realAnchor(root);
+  const raw = String(target ?? '.').trim() || '.';
+  const candidate = isAbsolute(raw) ? resolve(raw) : resolve(realRoot, raw);
+  const realTarget = realAnchor(candidate);
+  const rel = relative(normCmp(realRoot), normCmp(realTarget));
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(`path "${raw}" escapes workspace root "${realRoot}"`);
+  }
+  return realTarget;
+}
+
+export function workspaceIdOf(root) {
+  const canon = normCmp(resolve(root)).replace(/[\\/]+$/, '');
+  const hash = createHash('sha1').update(canon).digest('hex').slice(0, 8);
+  const slug = basename(resolve(root))
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+  return `ws-${slug || 'dir'}-${hash}`;
+}
+
+export function threadIdForTopic(topic) {
+  const trimmed = String(topic ?? '').trim();
+  if (!trimmed) throw new Error('topic cannot be empty');
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(trimmed)) return trimmed;
+  const hash = createHash('sha1').update(trimmed).digest('hex').slice(0, 10);
+  const ascii = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 18);
+  return ascii ? `${ascii}-${hash.slice(0, 6)}` : `topic-${hash}`;
+}
+
+export function relativeInside(root, target) {
+  const abs = resolveInside(root, target);
+  const rel = relative(realAnchor(root), abs).split(sep).join('/');
+  return rel || '.';
+}

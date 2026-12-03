@@ -1,88 +1,85 @@
-import * as projects from '../core/projects/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
+import * as threads from '../core/threads/index.mjs';
 
-export const AGENT_ARG_OPS = new Set([
-  'start', 'status', 'sessions', 'use', 'new', 'rename', 'deleteSession', 'models', 'setModel', 'run', 'tail', 'cancel', 'queue', 'queue.clear', 'promote', 'transcript', 'instance.probe',
+export const THREAD_ARG_OPS = new Set([
+  'thread.get',
+  'thread.update',
+  'thread.remove',
+  'thread.start',
+  'thread.probe',
+  'thread.sessions',
+  'thread.use',
+  'thread.new',
+  'thread.deleteSession',
+  'thread.models',
+  'thread.setModel',
+  'thread.transcript',
+  'thread.queue',
+  'thread.queue.clear',
+  'thread.promote',
+  'thread.cancel',
+  'run',
+  'tail',
 ]);
 
-// Fail-closed allowlist for `caller: "dispatcher"`: any newly added daemon op is denied unless explicitly allowed here.
-export const DISPATCHER_ALLOWED = new Set([
+// Fail-closed allowlist for managed child agents (`callerAgent` present via HARNESS_BUS_MANAGED_AGENT).
+// Child executors cannot touch provider secrets, delete/mutate threads, edit roles, inspect audits, or shut down the daemon.
+export const MANAGED_AGENT_ALLOWED = new Set([
   'hello',
   'subscribe',
   'unsubscribe',
-  'agents',
-  'instances',
-  'instance.create',
-  'status',
-  'sessions',
-  'use',
-  'new',
-  'rename',
-  'deleteSession',
-  'models',
-  'setModel',
+  'thread.list',
+  'thread.get',
+  'thread.resolve',
+  'thread.transcript',
+  'thread.queue',
+  'thread.cancel',
   'run',
+  'fanout',
   'tail',
-  'cancel',
-  'queue',
-  'promote',
-  'transcript',
-  'handoff.propose',
-  'handoff.list',
+  'wait',
+  'role.list',
+  'role.get',
   'provider.list',
-  'template.list',
-  'preset.list',
-  'project.dirs',
-  'project.models',
-  'project.effort',
-  'project.sessions',
+  'cli.models',
+  'cli.effort',
+  'health',
   'receipts',
 ]);
 
-function checkCaller(op, args) {
-  if (args?.caller !== 'dispatcher') return;
-  const sessionArgs = op === 'run' && (args.reset || args.sessionId || args.cwd);
-  if (!DISPATCHER_ALLOWED.has(op) || sessionArgs) {
-    const msg = `the dispatcher cannot do "${op}": resetting a session and changing an executor's directory are done by a person. Send the task with agent_run, or ask the user.`;
-    appendAudit({ actor: 'dispatcher', project: args?.project ?? null, op, target: args?.agent ?? null, status: 'denied', detail: msg });
+function checkManagedCaller(op, args) {
+  const callerAgent = args?.callerAgent ? String(args.callerAgent).trim() : '';
+  const isManaged = Boolean(callerAgent) || args?.caller === 'managed';
+  if (!isManaged) return;
+  if (!MANAGED_AGENT_ALLOWED.has(op)) {
+    const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+    const msg = `managed child agent "${actor}" is not allowed to call "${op}"`;
+    appendAudit({ actor, project: null, op, target: args?.thread ?? args?.agent ?? args?.id ?? null, status: 'denied', detail: msg });
     throw new Error(msg);
   }
 }
 
 export function scopeArgs(op, args) {
-  checkCaller(op, args);
-  const project = args?.project;
-  if (!project || !AGENT_ARG_OPS.has(op)) return args;
-  if (!projects.hasProject(project)) {
-    const msg = `unknown project "${project}"`;
-    appendAudit({ actor: args?.caller ?? 'user', project, op, target: args?.agent ?? null, status: 'denied', detail: msg });
-    throw new Error(msg);
-  }
-  const agent = args.agent;
-  if (!agent) {
-    if (op === 'tail' && args.jobId) return args;
-    throw new Error('agent is required inside a project');
-  }
-  if (String(agent).includes(projects.SEP)) {
-    const msg = `agent "${agent}" is outside project "${project}"`;
-    appendAudit({ actor: args?.caller ?? 'user', project, op, target: String(agent), status: 'denied', detail: msg });
-    throw new Error(msg);
-  }
-  const scoped = { ...args, agent: `${project}${projects.SEP}${agent}` };
-  // A directory the dispatcher names must stay inside the project root.
-  if (args.cwd) {
+  checkManagedCaller(op, args);
+  const threadKey = args?.thread ?? args?.agent ?? null;
+  if (!threadKey || !THREAD_ARG_OPS.has(op)) return args;
+
+  const found = threads.findThreadByKey(threadKey);
+  if (found && args?.cwd) {
     try {
-      scoped.cwd = projects.resolveInside(projects.projectRoot(project), args.cwd);
+      const safeCwd = threads.resolveInside(found.ws.root, args.cwd);
+      return { ...args, thread: found.key, agent: found.key, cwd: safeCwd };
     } catch (err) {
-      appendAudit({ actor: args?.caller ?? 'user', project, op, target: String(args.cwd), status: 'denied', detail: err?.message ?? String(err) });
+      appendAudit({
+        actor: args?.callerAgent ? `agent:${args.callerAgent}` : (args?.caller ?? 'user'),
+        project: found.ws.id,
+        op,
+        target: String(args.cwd),
+        status: 'denied',
+        detail: err?.message ?? String(err),
+      });
       throw err;
     }
   }
-  return scoped;
-}
-
-export function viewRows(rows, project, short) {
-  const mine = rows.filter((r) => (project ? r.project === project : true));
-  if (!short) return mine;
-  return mine.map((r) => ({ ...r, key: r.id ?? r.name, ...(r.id ? { id: r.shortId } : { name: r.shortId }) }));
+  return args;
 }

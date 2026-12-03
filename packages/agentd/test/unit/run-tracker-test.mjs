@@ -70,7 +70,6 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
 {
   const { runMetrics, saved } = await import('../../core/pool/support/index.mjs');
   const { appendReceipt } = await import('../../core/records/index.mjs');
-  const { createHandoffs } = await import('../../core/projects/handoff.mjs');
   let autoCompactInfo = null;
   let r2 = { ...newRun(), sessionId: 'S-compact', tools: new Map(), anonToolCalls: 0 };
   const t2 = new RunTracker({ name: 'p~tracker-test', getRun: () => r2, onAutoCompact: (info) => { autoCompactInfo = info; } });
@@ -87,14 +86,6 @@ check('intermediate 0-usage updates do not overwrite a positive context figure',
   check('receipts always carry deduplicated toolCalls and explicit stopReason', recDone.toolCalls === 2 && recDone.stopReason === 'end_turn', JSON.stringify({ toolCalls: recDone.toolCalls, stopReason: recDone.stopReason }));
   const mUpstream = runMetrics({ name: 'p~tracker-test', configOptions: [], spawnCount: 1, durationHistory: [] }, { ...r2, endedAt: r2.startedAt + 500, stopReason: null, error: 'upstream error: terminated', errorSource: 'cli' });
   check('upstream CLI failure normalizes stopReason to upstream_error', mUpstream.stopReason === 'upstream_error', mUpstream.stopReason);
-
-  const changes = [];
-  const hf = createHandoffs({ getAgent: () => ({ busy: false }), keyOf: (proj, id) => `${proj}~${id}`, onChange: (p) => changes.push(p) });
-  hf.propose({ project: 'p', agent: 'mcode-runner', reason: '连续 3 次任务失败', evidence: 'err' });
-  hf.propose({ project: 'p', agent: 'kimi-runner', reason: '连续 3 次任务失败', evidence: 'err' });
-  const dismissed = hf.dismissFor('p~mcode-runner');
-  const remaining = hf.list({ project: 'p' }).handoffs;
-  check('dismissFor clears only the target executor handoff proposal', dismissed === 1 && remaining.length === 1 && remaining[0].agent === 'kimi-runner', JSON.stringify(remaining));
 }
 
 t.onUpdate({ sessionUpdate: 'usage_update', used: 10, size: 100 }, 'S-other');

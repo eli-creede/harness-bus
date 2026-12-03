@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
@@ -11,88 +11,41 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
-import { useInstanceTypes, usePresets, useTemplates } from '@/hooks/queries';
+import { useCliTypes, useRoles } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
-import { SPEC_ROLE_OPTIONS, slug } from '@/lib/format';
-import type { Template } from '@/lib/types';
+import { slug } from '@/lib/format';
+import type { RoleTemplate } from '@/lib/types';
 
-const EMPTY: Template = { id: '', name: '', role: '', dir: '.', type: '', model: '', spec: '', preset: '', prompt: '' };
-const UNGROUPED = '__general__';
-
-interface TemplateGroup {
-  key: string;
-  presetValue: string;
-  label: string;
-  items: Template[];
-}
+const EMPTY: RoleTemplate = { id: '', name: '', role: '', dir: '.', type: '', model: '', prompt: '' };
 
 export function TemplatesPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { data: templates = [], isPending } = useTemplates();
-  const { data: presets = [] } = usePresets();
-  const { data: types = [] } = useInstanceTypes();
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const [edit, setEdit] = useState<{ t: Template; isNew: boolean } | null>(null);
-  const set = (patch: Partial<Template>) => setEdit((e) => (e ? { ...e, t: { ...e.t, ...patch } } : e));
-
-  const toggle = (key: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-
-  const groups: TemplateGroup[] = (() => {
-    const byKey = new Map<string, Template[]>();
-    for (const t of templates) {
-      const k = t.preset?.trim() || UNGROUPED;
-      const list = byKey.get(k) ?? [];
-      list.push(t);
-      byKey.set(k, list);
-    }
-    const ordered: TemplateGroup[] = [];
-    for (const p of presets) {
-      const items = byKey.get(p.id);
-      if (items?.length) {
-        ordered.push({ key: p.id, presetValue: p.id, label: p.name, items });
-        byKey.delete(p.id);
-      }
-    }
-    for (const [k, items] of byKey) {
-      if (k === UNGROUPED) continue;
-      ordered.push({ key: k, presetValue: k, label: k, items });
-    }
-    const general = byKey.get(UNGROUPED);
-    if (general?.length) {
-      ordered.push({ key: UNGROUPED, presetValue: '', label: '通用（不限场景）', items: general });
-    }
-    return ordered;
-  })();
+  const { data: roles = [], isPending } = useRoles();
+  const types = useCliTypes();
+  const [edit, setEdit] = useState<{ r: RoleTemplate; isNew: boolean } | null>(null);
+  const set = (patch: Partial<RoleTemplate>) => setEdit((e) => (e ? { ...e, r: { ...e.r, ...patch } } : e));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!edit) return;
     try {
-      const id = edit.isNew ? slug(edit.t.name, templates.map((x) => x.id), 'template') : edit.t.id;
-      const savedPresetKey = edit.t.preset?.trim() || UNGROUPED;
-      await api('PUT', `/api/templates/${enc(id)}`, { ...edit.t, id });
+      const id = edit.isNew ? slug(edit.r.id || edit.r.name, roles.map((x) => x.id), 'role') : edit.r.id;
+      await api('PUT', `/api/roles/${enc(id)}`, { ...edit.r, id });
       setEdit(null);
-      setOpen((prev) => new Set(prev).add(savedPresetKey));
-      await qc.invalidateQueries({ queryKey: ['templates'] });
+      await qc.invalidateQueries({ queryKey: ['roles'] });
+      toast('已保存角色模板');
     } catch (err) {
       toast((err as Error).message);
     }
   };
 
-  const remove = async (t: Template) => {
-    const n = t.usedBy?.length ?? 0;
-    if (!(await confirm({ title: `删除模板「${t.name}」？`, description: n ? `${n} 个执行者在用它` : undefined, confirmText: '删除', danger: true }))) return;
+  const remove = async (r: RoleTemplate) => {
+    if (!(await confirm({ title: `删除角色「${r.name}」？`, confirmText: '删除', danger: true }))) return;
     try {
-      await api('DELETE', `/api/templates/${enc(t.id)}`);
-      await qc.invalidateQueries({ queryKey: ['templates'] });
-      await qc.invalidateQueries({ queryKey: ['projects'] });
+      await api('DELETE', `/api/roles/${enc(r.id)}`);
+      await qc.invalidateQueries({ queryKey: ['roles'] });
+      toast('已删除角色模板');
     } catch (err) {
       toast((err as Error).message);
     }
@@ -101,37 +54,33 @@ export function TemplatesPanel() {
   if (edit) {
     return (
       <form onSubmit={submit} className="grid gap-2.5">
+        {edit.isNew ? (
+          <Field label="标识 ID">
+            <Input placeholder="留空自动生成，如 security-audit" value={edit.r.id} onChange={(e) => set({ id: e.target.value })} />
+          </Field>
+        ) : null}
         <Field label="名称">
-          <Input required autoFocus value={edit.t.name} onChange={(e) => set({ name: e.target.value })} />
+          <Input required autoFocus value={edit.r.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
-        <Field label="用途">
-          <Input placeholder="调度器据此挑人" value={edit.t.role} onChange={(e) => set({ role: e.target.value })} />
+        <Field label="一句话用途">
+          <Input placeholder="例如：专注鉴权审计与并发边界检查" value={edit.r.role} onChange={(e) => set({ role: e.target.value })} />
         </Field>
-        <Field label="目录">
-          <Input required value={edit.t.dir} onChange={(e) => set({ dir: e.target.value })} />
-        </Field>
-        <Field label="CLI">
-          <Select value={edit.t.type} onChange={(v) => set({ type: v })} options={[{ value: '', label: '不指定' }, ...types.map((t) => ({ value: t, label: t }))]} />
-        </Field>
-        <Field label="模型">
-          <Input value={edit.t.model} onChange={(e) => set({ model: e.target.value })} />
-        </Field>
-        <Field label="适用场景">
+        <Field label="推荐 CLI">
           <Select
-            value={edit.t.preset ?? ''}
-            onChange={(v) => set({ preset: v })}
-            options={[{ value: '', label: '通用（不限场景）' }, ...presets.map((p) => ({ value: p.id, label: p.name }))]}
+            value={edit.r.type}
+            onChange={(v) => set({ type: v })}
+            options={[{ value: '', label: '不限（按调用指定）' }, ...types.map((t) => ({ value: t, label: t }))]}
           />
         </Field>
-        <Field label="规格角色">
-          <Select value={edit.t.spec ?? ''} onChange={(v) => set({ spec: v as Template['spec'] })} options={SPEC_ROLE_OPTIONS} />
+        <Field label="推荐模型">
+          <Input placeholder="可选" value={edit.r.model} onChange={(e) => set({ model: e.target.value })} />
         </Field>
-        <Field label="提示词" className="items-start">
-          <Textarea mono className="h-60 resize-y" placeholder="## 写给这类执行者的规则" value={edit.t.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+        <Field label="角色细则" className="items-start">
+          <Textarea mono className="h-60 resize-y" placeholder="派活传 --role 时自动注入执行者的行为规范" value={edit.r.prompt} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>
         <DialogActions>
           <Button onClick={() => setEdit(null)}>取消</Button>
-          <Button type="submit" variant="primary" disabled={!edit.t.name.trim() || !edit.t.dir.trim()}>
+          <Button type="submit" variant="primary" disabled={!edit.r.name.trim()}>
             保存
           </Button>
         </DialogActions>
@@ -141,54 +90,44 @@ export function TemplatesPanel() {
 
   return (
     <div className="grid gap-3">
-      <ul className="m-0 grid list-none gap-2 p-0">
-        {groups.map((g) => {
-          const expanded = open.has(g.key);
-          return (
-            <li key={g.key} className="card">
-              <div className="flex items-center gap-2 px-2.5 py-2">
-                <button type="button" onClick={() => toggle(g.key)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={expanded}>
-                  <ChevronRight className={`size-3.5 shrink-0 text-muted transition-transform ${expanded ? 'rotate-90' : ''}`} />
-                  <span className="shrink-0 text-[13px] font-semibold">{g.label}</span>
-                  <span className="rounded-sm border border-line-2 bg-side px-1.5 py-0.5 text-[11px] text-muted">{g.items.length}</span>
-                  {!expanded ? (
-                    <span className="min-w-0 truncate pl-0.5 text-[12.5px] text-muted">
-                      {g.items.map((x) => x.name).join('、')}
-                    </span>
-                  ) : null}
-                </button>
-                <IconButton label={`在「${g.label}」下新建模板`} onClick={() => setEdit({ t: { ...EMPTY, preset: g.presetValue }, isNew: true })}>
-                  <Plus />
-                </IconButton>
-              </div>
-              {expanded ? (
-                <ul className="m-0 grid list-none divide-y divide-line border-t border-line p-0">
-                  {g.items.map((t) => (
-                    <li key={t.id} className="flex items-center gap-2 px-3 py-2 pl-7">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-semibold">{t.name}</div>
-                        {t.role ? <div className="truncate text-[12.5px] text-muted">{t.role}</div> : null}
-                      </div>
-                      <IconButton label="编辑" onClick={() => setEdit({ t, isNew: false })}>
-                        <Pencil />
-                      </IconButton>
-                      <IconButton label="删除" className="hover:text-danger" onClick={() => void remove(t)}>
-                        <Trash2 />
-                      </IconButton>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          );
-        })}
-        {!groups.length ? <Empty>{isPending ? '读取中…' : '还没有模板'}</Empty> : null}
-      </ul>
-      <div>
-        <Button size="sm" onClick={() => setEdit({ t: EMPTY, isNew: true })}>
-          ＋ 新建模板
+      <div className="flex items-center justify-between">
+        <p className="m-0 text-[12.5px] text-muted">
+          支持在项目 `.harness-bus/roles/` 或此处自定义覆写；派活时传 `--role` 由后台自动注入执行者。
+        </p>
+        <Button size="sm" variant="primary" onClick={() => setEdit({ r: { ...EMPTY }, isNew: true })}>
+          <Plus className="mr-1 size-3.5" />
+          新建角色
         </Button>
       </div>
+      {isPending ? (
+        <Empty>加载中…</Empty>
+      ) : roles.length === 0 ? (
+        <Empty>暂无角色模板</Empty>
+      ) : (
+        <ul className="m-0 grid list-none gap-2 p-0">
+          {roles.map((r) => (
+            <li key={r.id} className="card flex items-center gap-3 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-ink">{r.name}</span>
+                  <span className="rounded border border-line-2 bg-side px-1.5 py-0.5 font-mono text-[11px] text-muted">{r.id}</span>
+                  {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}
+                  {r.source && r.source !== 'builtin' ? (
+                    <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] text-accent">{r.source}</span>
+                  ) : null}
+                </div>
+                {r.role ? <div className="mt-0.5 truncate text-[12px] text-muted">{r.role}</div> : null}
+              </div>
+              <IconButton label="编辑角色" onClick={() => setEdit({ r: { ...r }, isNew: false })}>
+                <Pencil className="size-3.5" />
+              </IconButton>
+              <IconButton label="删除角色" className="hover:text-danger" onClick={() => void remove(r)}>
+                <Trash2 className="size-3.5" />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

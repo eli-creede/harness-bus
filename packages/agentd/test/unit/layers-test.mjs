@@ -32,7 +32,14 @@ function importsOf(file) {
 
 console.log('\n=== layers ===\n');
 
-const files = ['core', 'daemon', 'client', 'extension', 'pi-adapter', 'mcp'].flatMap((d) => sources(join(ROOT, d)));
+const scanDirs = ['core', 'daemon', 'client', 'pi-adapter', 'cli'].filter((d) => {
+  try {
+    return statSync(join(ROOT, d)).isDirectory();
+  } catch {
+    return false;
+  }
+});
+const files = scanDirs.flatMap((d) => sources(join(ROOT, d)));
 const graph = new Map(files.map((f) => [rel(f), importsOf(f)]));
 
 const DEPS = {
@@ -40,12 +47,10 @@ const DEPS = {
   'core/records': ['core/base'],
   'core/prompts': ['core/base'],
   'core/pi': ['core/base'],
-  'core/specs': ['core/base'],
   'core/env': ['core/base'],
   'core/providers': ['core/base', 'core/env'],
   'core/pool': ['core/base', 'core/records', 'core/env', 'core/providers'],
-  'core/dispatcher': ['core/base', 'core/pi', 'core/prompts', 'core/env', 'core/providers', 'core/pool'],
-  'core/projects': ['core/base', 'core/prompts', 'core/records', 'core/env', 'core/providers', 'core/pool'],
+  'core/threads': ['core/base', 'core/prompts', 'core/records', 'core/env', 'core/providers', 'core/pool'],
 };
 const GROUPS = [
   ...Object.keys(DEPS),
@@ -53,18 +58,15 @@ const GROUPS = [
   'core/pool/acp',
   'pi-adapter',
   'client',
-  'mcp',
-  'mcp/tools',
-  'extension',
-  'extension/tools',
+  ...(scanDirs.includes('cli') ? ['cli'] : []),
 ];
-const EXTRA_ENTRIES = new Set(['mcp/server.mjs', 'extension/agent-router.ts']);
+const EXTRA_ENTRIES = new Set(['cli/hbus.mjs']);
 const DRIVERS_ALLOWED = ['core/env/', 'core/providers/', 'core/pool/'];
 const DAEMON_FS_ALLOWED = new Set(['daemon/server.mjs', 'daemon/lifecycle.mjs']);
 
 const groupOf = (f) => [...GROUPS].sort((a, b) => b.length - a.length).find((g) => f.startsWith(`${g}/`)) ?? null;
 const topGroupOf = (f) => Object.keys(DEPS).find((g) => f.startsWith(`${g}/`)) ?? null;
-const entryOf = (g) => (g.startsWith('extension') ? `${g}/index.ts` : `${g}/index.mjs`);
+const entryOf = (g) => `${g}/index.mjs`;
 
 const missing = GROUPS.map(entryOf).filter((f) => !graph.has(f));
 check('every group has its index barrel', missing.length === 0, missing.join(', '));
@@ -105,15 +107,12 @@ violations('pi-adapter only reaches core/pi', (from, to) =>
 violations('client only reaches core/base outside itself', (from, to) =>
   from.startsWith('client/') && !to.startsWith('client/') && to !== 'core/base/index.mjs',
 );
-violations('mcp only reaches client/index.mjs outside itself', (from, to) =>
-  from.startsWith('mcp/') && !to.startsWith('mcp/') && to !== 'client/index.mjs',
-);
-violations('extension only reaches client/index.mjs outside itself', (from, to) =>
-  from.startsWith('extension/') && !to.startsWith('extension/') && to !== 'client/index.mjs',
+violations('cli only reaches client/index.mjs outside itself (plus preflight package)', (from, to) =>
+  from.startsWith('cli/') && !to.startsWith('cli/') && to !== 'client/index.mjs',
 );
 
-violations('core imports nothing from the daemon, the client, the extension or the adapter', (from, to) => from.startsWith('core/') && !to.startsWith('core/'));
-violations('mcp and extension import nothing from core', (from, to) => (from.startsWith('mcp/') || from.startsWith('extension/')) && to.startsWith('core/'));
+violations('core imports nothing from the daemon, the client, the cli or the adapter', (from, to) => from.startsWith('core/') && !to.startsWith('core/'));
+violations('cli imports nothing from core', (from, to) => from.startsWith('cli/') && to.startsWith('core/'));
 violations('nothing imports the daemon from outside it', (from, to) => !from.startsWith('daemon/') && to.startsWith('daemon/'));
 violations('the operation files do not import each other', (from, to) => from.startsWith('daemon/ops/') && to.startsWith('daemon/ops/') && from !== 'daemon/ops/index.mjs');
 

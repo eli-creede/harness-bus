@@ -1,41 +1,41 @@
 import '../lib/isolate.mjs';
-import { dispatcherRules, executorRules, specRules } from '../../core/prompts/rules.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { executorRules, executorRulesFor, getRole, listRoles } from '../../core/prompts/index.mjs';
 import { check } from '../lib/scheduler.mjs';
 
-console.log('\n=== the rules texts ===\n');
+console.log('\n=== rules & built-in roles ===\n');
 
-const e = executorRules();
-const d = dispatcherRules();
-check('the executor rules are there and have no editor comments', e.length > 300 && !e.includes('<!--'));
-check('they cover scope, limits and reporting', ['## 范围', '## 约束', '## 回报'].every((h) => e.includes(h)));
-check('executors are told not to start servers themselves, and what to do instead', e.includes('## 不要自己启动服务') && /npm run dev/.test(e) && /不由你启动|由调度器负责/.test(e) && /会退出的命令/.test(e));
-check('they say to ask for the service in the report, and to use the address the dispatcher gives', /调度器启动/.test(e) && /服务地址/.test(e));
-check('the dispatcher rules are there too, and say a failure goes to the person', d.length > 300 && /等用户决定/.test(d));
-check('the dispatcher is not told the executor-only rules', !d.includes('## 不要自己启动服务'));
-check('the dispatcher is told to start the services, in the background, and to give the address', d.includes('## 运行中的服务') && /Start-Process/.test(d) && /放到后台/.test(d) && /服务的地址/.test(d));
-check('the dispatcher is told to send everything that can run together, and to check the conversation before every task', /多任务并行/.test(d) && /每一次派活前都要对一遍会话/.test(d));
-check('the dispatcher is told to delete conversations nobody needs', /agent_session_delete/.test(d) && /（已交接）/.test(d));
-check('contracts written in the spec are not relayed between executors', /规格里已经写明的，不转/.test(d));
+const base = executorRules();
+check('executor base rules exist and contain no editor comments', base.length > 100 && !base.includes('<!--'));
+check('executor base rules cover boundaries and reporting', base.includes('## 基本边界') && base.includes('## 汇报规范'));
+check('executor base rules warn against hanging dev servers', /--watch|tail -f|长驻进程/.test(base));
 
-const ex = specRules('executor');
-check('an executor is told whether it is the owner or a participant of a work item', /负责人/.test(ex) && /参与者/.test(ex) && /不要领取，不要提交/.test(ex));
-check('the owner puts the others’ evidence in, naming who said it, and does not invent any', /写明是谁说的/.test(ex) && /不要.*编证据/.test(ex));
-check('a participant reports which acceptance conditions it covers, and the dispatcher is the only one who relays', /覆盖了哪些验收条件/.test(ex) && /调度器会把它转给负责人/.test(ex));
-check('the tester checks the whole feature end to end and does not trust the evidence', /端到端/.test(specRules('tester')) && /自己去测/.test(specRules('tester')));
-check('the requirements agent writes acceptance conditions as business behaviour', /验收条件写成业务行为/.test(specRules('requirements')) && /哪些模块（名称和版本）/.test(specRules('requirements')));
-check('the dispatcher names an owner, marks every message, and does not claim or verify itself', /指定负责人/.test(d) && /【按规格安排】/.test(d) && /你自己不领取、不提交、不验收/.test(d));
-check('it says what “implemented” means and asks before an end-to-end check', /已实现只表示/.test(d) && /不要自动做/.test(d));
-check('every part of a message has a marker, a message may have several parts, and requirements messages are covered', /每一段话，开头都要有一个标记/.test(d) && /一条消息可以有好几段/.test(d) && /派给需求的消息也一样/.test(d));
-check('rework goes in two parts, the tester’s own words with it, and the owner claims again and submits every condition', /【转自 测试工程师】/.test(d) && /重新领取并重新提交全部验收条件/.test(d) && /重新领取会清空之前的结果/.test(d));
-check('a spec that changes under work is announced to everyone on the module, the tester included', /已被取代，新的是/.test(d) && /包括正在验收的测试/.test(d) && /get_diff/.test(d));
-check('a spec check is started by the user’s words and its advice goes on as the reviewer’s', /规格检查/.test(d) && /【转自 规格审查员】/.test(d));
-check('an executor reads the diff, changes what is affected, claims again and keeps the evidence that still holds', /get_diff/.test(ex) && /重新提交全部验收条件/.test(ex) && /沿用之前的证据/.test(ex) && /重新领取会清空之前的结果/.test(ex));
-check('the tester stops when the item is replaced', /规格已更新/.test(specRules('tester')));
-check('executors are told how to read a message of several parts', /一条消息可以有几段/.test(e) && /【转自】那一段是依据/.test(e));
-check('the requirements agent knows small businesses are cheap and modules are expensive', /小业务便宜，模块贵/.test(specRules('requirements')) && /新模块是新的身份/.test(specRules('requirements')));
-check('a new area gets an outline for the user to confirm first, and the structure is built with the first change request', /先在回复里给轮廓，用户认可后才写审核单/.test(specRules('requirements')) && /结构不单独开审核单/.test(specRules('requirements')));
-check('modules are judged by cohesion, with the counts only as a warning line, and no dependency field', /大小以内聚为主，数量只当警戒线/.test(specRules('requirements')) && /五到十五条验收条件/.test(specRules('requirements')) && /不设依赖字段/.test(specRules('requirements')));
-check('a new need is placed in a fixed order, leaning to an existing small business', /拿不准放哪里，倾向放进已有的小业务/.test(specRules('requirements')) && /共用的东西，单独做成一个小业务/.test(specRules('requirements')));
-check('the dispatcher holds back the change request until the outline is confirmed, and keeps session names in step', /不要让它写审核单/.test(d) && /用户认可或调整之后/.test(d) && /需求回报小业务改了名/.test(d));
+const roles = listRoles();
+const expected = ['architect', 'coder', 'debugger', 'researcher', 'reviewer', 'tester'];
+check(
+  'six official built-in roles are available',
+  expected.every((id) => roles.some((r) => r.id === id && r.source === 'builtin')),
+  roles.map((r) => r.id).join(', '),
+);
+
+const rev = getRole('reviewer');
+check('reviewer role carries name, description, preferred CLI, and prompt', Boolean(rev?.name && rev?.role && rev?.type && rev?.prompt.length > 40));
+
+const composed = executorRulesFor('reviewer');
+check('executorRulesFor merges base executor rules with role prompt', composed.includes('## 基本边界') && composed.includes(rev.prompt));
+
+const wsTmp = mkdtempSync(join(tmpdir(), 'hbus-role-ws-'));
+try {
+  const wsRoles = join(wsTmp, '.harness-bus', 'roles');
+  mkdirSync(wsRoles, { recursive: true });
+  writeFileSync(join(wsRoles, 'reviewer.md'), '---\nname: 本地审查员\nrole: 项目专属安全审查\ntype: codex\n---\n\n仅关注本项目鉴权与越权问题。\n', 'utf8');
+  const localRev = getRole('reviewer', { cwd: wsTmp });
+  check('workspace .harness-bus/roles overrides built-in role with highest precedence', localRev?.source === 'workspace' && localRev?.type === 'codex' && localRev?.prompt.includes('鉴权'));
+} finally {
+  rmSync(wsTmp, { recursive: true, force: true });
+}
+
 console.log(process.exitCode ? '\n=> ✗ RULES BROKEN' : '\n=> ✓ RULES OK');
 process.exit(process.exitCode ?? 0);
