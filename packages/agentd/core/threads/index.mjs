@@ -8,6 +8,7 @@ export {
   removeThread,
   resetThreadsForTest,
   resolveThread,
+  setThreadHooks,
   sweepIdle,
   updateThread,
   workspaceRootOf,

@@ -148,7 +148,17 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
           <Select
             value={v.type}
             disabled={t.busy}
-            onChange={(x) => draft.set({ type: x, model: '', effort: '' })}
+            onChange={(x) => {
+              const keepProv =
+                Boolean(v.provider) &&
+                providers.find((p) => p.id === v.provider)?.support?.some((s) => s.type === x && s.supported && s.enabled);
+              draft.set({
+                type: x,
+                model: '',
+                effort: '',
+                ...(keepProv ? {} : { provider: '', providerModel: '' }),
+              });
+            }}
             options={(types.length ? types : [t.type]).map((cli) => ({ value: cli, label: cli }))}
           />
         </Field>

@@ -42,9 +42,11 @@ export async function probeModels(type, { refresh = false } = {}) {
 
   if (!refresh) {
     modelInflight.set(type, run);
-    run.finally(() => {
-      if (modelInflight.get(type) === run) modelInflight.delete(type);
-    });
+    run
+      .finally(() => {
+        if (modelInflight.get(type) === run) modelInflight.delete(type);
+      })
+      .catch(() => {});
   }
   return run;
 }
@@ -73,9 +75,11 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
 
   if (!refresh) {
     effortInflight.set(key, run);
-    run.finally(() => {
-      if (effortInflight.get(key) === run) effortInflight.delete(key);
-    });
+    run
+      .finally(() => {
+        if (effortInflight.get(key) === run) effortInflight.delete(key);
+      })
+      .catch(() => {});
   }
   return run;
 }

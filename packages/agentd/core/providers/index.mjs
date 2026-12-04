@@ -6,7 +6,6 @@ export {
   getProvider,
   listProviders,
   providerClis,
-  providerForDispatcher,
   providerForSpawn,
   providerSupport,
   removeProvider,

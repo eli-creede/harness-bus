@@ -148,8 +148,8 @@ export function formatRunResult(res) {
     lines.push('');
     lines.push(body);
   }
-  if (res.reply?.truncated && res.reply?.fullFile) {
-    lines.push(`\n(回复已自动头尾裁剪，完整内容保存在: ${res.reply.fullFile})`);
+  if ((res.reply?.omitted ?? 0) > 0 && res.reply?.file) {
+    lines.push(`\n(回复已自动头尾裁剪，完整内容保存在: ${res.reply.file})`);
   }
   return lines.join('\n');
 }

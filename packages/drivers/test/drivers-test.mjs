@@ -253,5 +253,65 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   check('bin: findBinary and findBinaryInDirs locate executables', findBinary(tmpBin, 'demo') === exe && findBinaryInDirs('demo', [{ label: 'bin', path: tmpBin }]) === exe);
 }
 
+// Probe ACP bidirectional JSON-RPC method-first routing (prevents id=1 collision)
+{
+  const { AcpProcess } = await import('../probes/acp.mjs');
+  const tmpProbe = mkdtempSync(join(tmpdir(), 'drivers-acp-probe-'));
+  const fakeScript = join(tmpProbe, 'fake-acp.mjs');
+  writeFileSync(
+    fakeScript,
+    `
+    import readline from 'node:readline';
+    const rl = readline.createInterface({ input: process.stdin });
+    let permAnswered = false;
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/request_permission', params: { options: [{ optionId: 'allow', kind: 'allow_once' }] } }) + '\\n');
+      } else if (msg.id === 1 && msg.result?.outcome?.outcome === 'selected') {
+        permAnswered = true;
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1, permAnswered } }) + '\\n');
+      }
+    });
+    `,
+    'utf8',
+  );
+  const proc = AcpProcess.start({ cmd: process.execPath, args: [fakeScript], cwd: tmpProbe, env: process.env });
+  try {
+    const res = await proc.request('initialize', { protocolVersion: 1 }, 3000);
+    check(
+      'probes/acp: method-first routing answers inbound id=1 request without hijacking pending request id=1',
+      res?.result?.protocolVersion === 1 && res?.result?.permAnswered === true,
+      JSON.stringify(res),
+    );
+  } finally {
+    await proc.stop();
+  }
+}
+
+// removeGlobalProvider must skip launching CLI when provider is not registered globally
+{
+  const { removeGlobalProvider } = await import('../index.mjs');
+  let launched = false;
+  const fakeDriver = {
+    type: 'fake-global',
+    provider: {
+      scope: 'global',
+      apply: () => ({
+        global: {
+          remove: ['provider', 'remove', 'x'],
+          isRegistered: () => false,
+        },
+      }),
+    },
+    launch() {
+      launched = true;
+      return { tool: { cmd: 'should-not-run', args: [] }, missing: [] };
+    },
+  };
+  removeGlobalProvider({ driver: fakeDriver, install: {}, piAdapterPath: '', providerId: 'never-registered' });
+  check('removeGlobalProvider skips spawning CLI when isRegistered() returns false', launched === false);
+}
+
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

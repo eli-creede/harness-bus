@@ -23,6 +23,38 @@ import {
 
 const DEFAULT_CLI_ORDER = ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'mcode', 'pi', 'agy'];
 
+let threadHooks = null;
+export function setThreadHooks(hooks) {
+  threadHooks = hooks ?? null;
+  for (const agent of pool.values()) applyHooks(agent);
+}
+
+function applyHooks(agent) {
+  if (!threadHooks || !agent) return;
+  if (typeof threadHooks.onProgress === 'function') agent.setProgressSink?.((jobId, payload) => threadHooks.onProgress(agent, jobId, payload));
+  if (typeof threadHooks.onRunStart === 'function') agent.onRunStart = (info) => threadHooks.onRunStart(agent, info);
+  if (typeof threadHooks.onExit === 'function') agent.onExit = (info) => threadHooks.onExit(agent, info);
+  if (typeof threadHooks.onForcedStop === 'function') agent.onForcedStop = (info) => threadHooks.onForcedStop(agent, info);
+  if (typeof threadHooks.onCompact === 'function') agent.onCompact = (info) => threadHooks.onCompact(agent, info);
+}
+
+function persistWorkspace(ws) {
+  const busyIds = new Set();
+  for (const t of ws.threads) {
+    const a = pool.get(keyOf(ws.id, t.id));
+    if (a && (a.busy || a.inUse)) busyIds.add(t.id);
+  }
+  const { dropped } = saveWorkspace(ws, { busyIds });
+  for (const t of dropped) {
+    const k = keyOf(ws.id, t.id);
+    const a = pool.get(k);
+    if (a) {
+      pool.delete(k);
+      a.shutdown({ clearQueue: false }).catch(() => {});
+    }
+  }
+}
+
 let resolveChain = Promise.resolve();
 function withResolveLock(fn) {
   const next = resolveChain.then(fn, fn);
@@ -86,9 +118,10 @@ function registerThread(ws, th) {
       th.sessionId = sid;
       th.lastActiveAt = new Date().toISOString();
       ws.updatedAt = th.lastActiveAt;
-      saveWorkspace(ws);
+      persistWorkspace(ws);
     },
   });
+  applyHooks(agent);
   pool.set(key, agent);
   return agent;
 }
@@ -208,7 +241,7 @@ export function getThreadView(key) {
   return viewThread(found.ws, found.th, liveByKey);
 }
 
-export function resolveThread({ cwd, topic = null, cli = null, role = null, model = null, effort = null, provider = undefined, dir = '.' } = {}) {
+export function resolveThread({ cwd, topic = null, cli = null, role = null, model = null, effort = null, provider = undefined, dir = '.', allowMutateExisting = true } = {}) {
   return withResolveLock(async () => {
     const root = canonicalDir(cwd);
     const relDir = relativeInside(root, dir);
@@ -227,6 +260,15 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       if (existing) {
         const key = keyOf(ws.id, existing.id);
         const requestedCli = cli || null;
+        const wantsMutation =
+          (requestedCli && requestedCli !== existing.type) ||
+          (role !== null && role !== undefined && role !== existing.role) ||
+          (model !== null && model !== undefined && model !== existing.model) ||
+          (effort !== null && effort !== undefined && cleanEffort(effort) !== existing.effort) ||
+          provider !== undefined;
+        if (wantsMutation && !allowMutateExisting) {
+          throw new Error(`managed child agent is not allowed to mutate existing thread "${cleanTopic}"`);
+        }
         if (requestedCli && requestedCli !== existing.type) {
           await updateThread(key, {
             type: requestedCli,
@@ -245,7 +287,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
         }
         existing.lastActiveAt = now;
         ws.updatedAt = now;
-        if (!existing.ephemeral) saveWorkspace(ws);
+        persistWorkspace(ws);
         return { key, created: false, thread: getThreadView(key) };
       }
 
@@ -278,7 +320,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       ws.threads.push(th);
       ws.updatedAt = now;
       registerThread(ws, th);
-      saveWorkspace(ws);
+      persistWorkspace(ws);
       const key = keyOf(ws.id, th.id);
       return { key, created: true, thread: getThreadView(key) };
     }
@@ -305,7 +347,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
     ws.threads.push(th);
     ws.updatedAt = now;
     registerThread(ws, th);
-    saveWorkspace(ws);
+    persistWorkspace(ws);
     const key = keyOf(ws.id, th.id);
     return { key, created: true, thread: getThreadView(key) };
   });
@@ -321,8 +363,8 @@ export async function updateThread(key, { type, role, model, effort, provider } 
   if (retype) {
     if (!AGENTS[type]) throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
     if (agent.inUse) throw new Error(`thread "${key}" is currently running; cancel it first or use a new topic`);
-    const nextProv = provider !== undefined ? provider : th.provider;
-    if (nextProv) normalizeProvider(nextProv, type, model ?? null);
+    // Only pre-validate an explicitly supplied provider; an inherited provider is gracefully cleared below if incompatible.
+    if (provider !== undefined && provider) normalizeProvider(provider, type, model ?? null);
     await agent.shutdown({ clearQueue: true });
     pool.delete(key);
     th.type = type;
@@ -368,7 +410,7 @@ export async function updateThread(key, { type, role, model, effort, provider } 
 
   th.lastActiveAt = new Date().toISOString();
   ws.updatedAt = th.lastActiveAt;
-  if (!th.ephemeral) saveWorkspace(ws);
+  persistWorkspace(ws);
   return getThreadView(key);
 }
 
@@ -387,7 +429,7 @@ export async function removeThread(key) {
     forgetRecordsWorkspace(ws.id);
   } else {
     ws.updatedAt = new Date().toISOString();
-    saveWorkspace(ws);
+    persistWorkspace(ws);
   }
   return { removed: key };
 }
@@ -415,8 +457,13 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
     }
     ws.threads = keep;
     if (dropped) {
-      if (ws.threads.length === 0) deleteWorkspace(ws.id);
-      else saveWorkspace(ws);
+      if (ws.threads.length === 0) {
+        deleteWorkspace(ws.id);
+        forgetPoolWorkspace(ws.id);
+        forgetRecordsWorkspace(ws.id);
+      } else {
+        persistWorkspace(ws);
+      }
     }
   }
   return stopped;

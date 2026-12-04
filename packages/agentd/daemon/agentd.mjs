@@ -2,7 +2,7 @@ import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadCon
 import { pool, seedContexts } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
-import { allocEvent, publish } from './events.mjs';
+import { allocEvent, publish, publishEphemeral, publishLive } from './events.mjs';
 import { scopeArgs } from './guard.mjs';
 import { startLifecycle } from './lifecycle.mjs';
 import { buildOps } from './ops/index.mjs';
@@ -20,6 +20,13 @@ export function boot() {
   if (pruned) log(`removed ${pruned} run logs older than 14 days`);
 
   initRecords();
+  threads.setThreadHooks({
+    onProgress: (agent, jobId, payload) => publishEphemeral(jobId, { thread: agent.name, agent: agent.name, ...payload }),
+    onRunStart: (agent, info) => publishLive('job.running', { thread: agent.name, agent: agent.name, ...info }),
+    onExit: (agent, info) => publishLive('agent.exit', { thread: agent.name, agent: agent.name, ...info }),
+    onForcedStop: (agent, info) => publishLive('agent.forced-stop', { thread: agent.name, agent: agent.name, ...info }),
+    onCompact: (agent, info) => publishLive('agent.compacted', { thread: agent.name, agent: agent.name, ...info }),
+  });
   threads.initThreads();
 
   const lostJobs = recordInterruptedJobs();

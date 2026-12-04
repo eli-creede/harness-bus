@@ -106,11 +106,20 @@ try {
 } catch {
 }
 
+function semverLte(a, b) {
+  const pa = String(a || '').split('.').map((x) => Number.parseInt(x, 10) || 0);
+  const pb = String(b || '').split('.').map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i];
+  }
+  return true;
+}
+
 if (!vulns) {
   const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
   const picoVer = lock.packages?.['node_modules/picomatch']?.version ?? '';
   vulns = {};
-  if (picoVer && picoVer <= '4.0.7') {
+  if (picoVer && semverLte(picoVer, '4.0.7')) {
     for (const pkg of ['picomatch', 'fdir', 'tinyglobby', 'vite', '@vitejs/plugin-react', '@tailwindcss/vite']) {
       if (lock.packages?.[`node_modules/${pkg}`]) vulns[pkg] = { name: pkg, severity: 'high' };
     }

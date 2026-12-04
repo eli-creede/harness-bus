@@ -15,7 +15,7 @@ const tag = Date.now().toString(36);
 const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-iso-${tag}` : join(root, 'agentd.sock');
 const env = { ...process.env, TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir, AGENTD_DATA_DIR: dataDir, AGENTD_PIPE: pipe, AGENTD_PORT: '', AGENTD_STOP_WAIT_MS: '5000' };
 delete env.AGENTD_PORT;
-const scripts = process.argv.slice(2).length ? process.argv.slice(2) : ['test:all'];
+const scripts = process.argv.slice(2).length ? process.argv.slice(2) : ['test:unit'];
 console.log(`private daemon: data ${dataDir}, pipe ${pipe}`);
 
 let code = 0;

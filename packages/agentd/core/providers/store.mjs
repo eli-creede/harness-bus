@@ -173,11 +173,6 @@ export function providerForSpawn({ driver, name, choice, env }) {
   return { env: r.env, args: r.args, model: r.model };
 }
 
-export function providerForDispatcher({ project, choice, env }) {
-  const r = providerForSpawn({ driver: getDriver('pi'), name: `${project}~dispatcher`, choice, env });
-  return { env: r.env, args: r.args };
-}
-
 export async function testProviderAll(id, { model, types } = {}) {
   const p = getProvider(id);
   const secrets = [p.apiKey];

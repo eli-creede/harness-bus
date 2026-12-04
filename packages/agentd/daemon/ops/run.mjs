@@ -110,7 +110,8 @@ async function executeRun(params, sock) {
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
-    const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir });
+    const isManaged = Boolean(callerAgent) || caller === 'managed';
+    const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
     targetKey = res.key;
     resolvedMeta = res.thread;
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
@@ -312,7 +313,18 @@ export function runOps(_ctx) {
             const owner = findJobOwner(jid);
             if (!owner) continue;
             const snap = tailSnapshot(owner, jid, 'summary');
-            if (snap && !snap.running) return { reason: 'done', jobId: jid, snapshot: snap };
+            if (snap && !snap.running) {
+              const outcome = snap.metrics?.outcome ?? null;
+              const errMsg = snap.metrics?.error ?? null;
+              const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
+              return {
+                reason: failed ? 'error' : 'done',
+                jobId: jid,
+                thread: owner.name,
+                ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
+                snapshot: snap,
+              };
+            }
           }
           const active = [...watchSet].filter((jid) => {
             if (inflightJobs.has(jid)) return true;

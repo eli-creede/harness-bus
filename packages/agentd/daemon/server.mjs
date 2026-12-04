@@ -6,6 +6,14 @@ import { addClient, dropClient } from './events.mjs';
 
 const MAX_LINE = 32 * 1024 * 1024;
 
+function safeWrite(sock, payload) {
+  if (!sock || sock.destroyed || !sock.writable) return;
+  try {
+    sock.write(JSON.stringify(payload) + '\n');
+  } catch {
+  }
+}
+
 function probeUnixSocket(pipe, timeoutMs = 500) {
   return new Promise((resolve) => {
     const sock = net.createConnection({ path: pipe });
@@ -49,19 +57,19 @@ export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, on
         try {
           msg = JSON.parse(line);
         } catch {
-          sock.write(JSON.stringify({ ok: false, error: 'invalid json' }) + '\n');
+          safeWrite(sock, { ok: false, error: 'invalid json' });
           continue;
         }
         stats.lastActivity = Date.now();
         const op = ops[msg.op];
         if (!op) {
-          sock.write(JSON.stringify({ id: msg.id, ok: false, error: `unknown op: ${msg.op}` }) + '\n');
+          safeWrite(sock, { id: msg.id, ok: false, error: `unknown op: ${msg.op}` });
           continue;
         }
         Promise.resolve()
           .then(() => op(scopeArgs(msg.op, msg.args ?? {}), sock))
-          .then((result) => sock.write(JSON.stringify({ id: msg.id, ok: true, result }) + '\n'))
-          .catch((err) => sock.write(JSON.stringify({ id: msg.id, ok: false, error: err?.message ?? String(err) }) + '\n'));
+          .then((result) => safeWrite(sock, { id: msg.id, ok: true, result }))
+          .catch((err) => safeWrite(sock, { id: msg.id, ok: false, error: err?.message ?? String(err) }));
       }
     });
 
