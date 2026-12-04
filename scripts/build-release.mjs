@@ -44,19 +44,20 @@ copyFiltered(join(ROOT, 'packages', 'agentd'), join(OUT, 'packages', 'agentd'), 
 copyFiltered(join(ROOT, 'packages', 'backend'), join(OUT, 'packages', 'backend'), SKIP);
 copyFiltered(webDist, join(OUT, 'packages', 'web', 'dist'));
 
-for (const doc of ['SETUP_FOR_AI.md', 'ARCHITECTURE.md', 'LICENSE']) {
+for (const doc of ['SETUP_FOR_AI.md', 'LICENSE']) {
   const src = join(ROOT, doc);
   if (existsSync(src)) cpSync(src, join(OUT, doc));
 }
 
-// Rewrite relative asset images & repo doc links in the published README so npmjs.com renders images and links cleanly.
-const readmeSrc = join(ROOT, 'README.md');
-if (existsSync(readmeSrc)) {
-  const readmeForNpm = readFileSync(readmeSrc, 'utf8')
-    .replace(/src="(assets\/[^"]+)"/g, `src="${RAW_BASE}/$1"`)
+// Rewrite relative asset images & repo doc links in published markdown docs so npmjs.com renders images and links cleanly.
+for (const doc of ['README.md', 'ARCHITECTURE.md']) {
+  const docSrc = join(ROOT, doc);
+  if (!existsSync(docSrc)) continue;
+  const rewritten = readFileSync(docSrc, 'utf8')
+    .replace(/(src|srcset)="(assets\/[^"]+)"/g, `$1="${RAW_BASE}/$2"`)
     .replace(/!\[([^\]]*)\]\((assets\/[^)]+)\)/g, `![$1](${RAW_BASE}/$2)`)
     .replace(/\]\(((?:SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`);
-  writeFileSync(join(OUT, 'README.md'), readmeForNpm, 'utf8');
+  writeFileSync(join(OUT, doc), rewritten, 'utf8');
 }
 
 // Rewrite internal workspace specifiers (@harness-bus/*) to relative ESM paths for standalone zero-dependency npm install.

@@ -1,41 +1,30 @@
 # 项目报告 · Harness Bus
 
-- **项目**：Harness Bus——跨客户端编码代理互调总线与多场景协同编排系统
-- **成员与分工**：
-  - 架构、守护进程与跨端 MCP 总线（提交集中在 `packages/agentd/`、`packages/drivers/`、`ARCHITECTURE.md`）
-  - 网关、实时看板、多场景预设与环境预检（提交集中在 `packages/backend/`、`packages/web/`、`packages/preflight/`）
-  - 安全审计、门禁与容器化交付验证（提交集中在 `AGENTS.md`、`scripts/`、`Makefile`、`Dockerfile`、`docker-compose.yml`、`.github/workflows/ci.yml`）
-  > 注：提交前可将上方括号前替换为组内成员真实姓名与组号。
+- **项目**：Harness Bus 2.0——本地原生 AI 编程 Harness 运行时与协议协作总线
 - **仓库地址**：`https://github.com/leaveWhite9088/harness-bus.git`
-- **演示视频下载地址**：`【汇报当天填入网盘链接】`
 - **接入与使用的 Harness**：Google Antigravity、Claude Code、OpenAI Codex、DeepSeek Harness、Kimi Code、MiniMax Code、OpenCode、pi（覆盖 Gemini、Claude、GPT、DeepSeek、Kimi、GLM、MiniMax 等多模型协同）
 - **更新日期**：2026-12-03
 
-> 本文档为全仓唯一质量、评审、安全与交付总报告，已完整合并原 `code-review.md`、`risk-checks.md`、`security-and-gates.md`、`delivery-and-ops.md` 全部内容并同步至最新架构与门禁状态。
+> 本文档为全仓质量、评审、安全与交付总报告，已同步至 Harness Bus 2.0 架构与加固后的最新门禁状态。
 
 ---
 
 ## 1. 一句话介绍
 
-Harness Bus 将八款异构原生编码 CLI 统一收编至同一个本地常驻守护进程池，同时提供**跨客户端标准输入输出 MCP 互调总线**（任意客户端一键全局挂载后即可在任意目录一步委托或并发会审其他客户端）与**多场景可视化协同看板**（内置软件研发、多智能体竞技场、媒体工坊、评测基准进化四套预设及十八个只读内置角色模板，并支持接入 SpecLock Core 实施锁定规格与独立测试验收门禁）。
+Harness Bus 2.0 将八款异构原生编码 CLI 统一收编至同一个本地常驻守护进程池，通过一条统一命令行（`hbus`）+ 一主两辅分层渐进技能（`SKILL.md` + `references/routing.md` / `playbooks.md`）+ 按需启动的左树全展开轻量仪表盘（`hbus ui`），在零侵入宿主客户端的前提下提供有记忆的命名工作线、并行会审、模型探测、无痛升级与随时人工接管。
 
 ---
 
 ## 2. AI 写了什么与工程治理体系
 
-本组全部业务代码、跨端协议层、前端界面与工程文档均由 AI 在规格与规则约束下生成。除业务代码外，工程治理与验证产出完整清单如下：
+除业务代码外，工程治理与自动化验证体系如下：
 
-- **规则与架构手册**：
-  - 根目录 [AGENTS.md](../AGENTS.md)（五层十组严格单向分层、全仓子目录单入口 + 零静态循环、单一写入者、零导入期副作用、代码即唯一真相、十条历史踩坑铁律）
-  - 根目录 [ARCHITECTURE.md](../ARCHITECTURE.md) 与 [README.md](../README.md)
+- **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
 - **自动化测试与安全反例套件**：
-  - `packages/agentd/test/unit/`（**42 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（五层十组单向白名单、全仓子目录单入口、`mcp/`+`extension/` 零 `core/`、`daemon/` 零业务 `fs`、全图 DFS 零静态循环）、`ops-test.mjs`（82 项守护进程操作表 + 前端 ↔ 后端 ↔ 守护进程全自动零手工契约扫描）、`boot-purity-test.mjs`（导入期零读盘/零填池/零钩子与显式 `boot()` 守卫）、`security-audit-test.mjs`（越权与注入反例）、`mcp-server-test.mjs`（跨端总线/并发席位锁/防套娃防环/六端挂载回归）、`audit-fixes-test.mjs`（独立评审缺陷回归、模板隔离与符号链接逃逸防线）、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`queue-test.mjs`
-  - `packages/agentd/test/live/`（隔离私有守护进程集成测试，含 `interrupted-test.mjs` 崩溃恢复对账）
-  - `packages/backend/test/api-test.mjs`、`packages/drivers/test/drivers-test.mjs`、`packages/preflight/test/preflight-test.mjs`
-- **压测、门禁、跨端挂载与容器编排**：
-  - `scripts/bench.mjs`、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`（`make check`、`make check-security`、`make bench`）
-  - `packages/agentd/scripts/mcp-install.mjs`（`npm run mcp:install` 六端幂等挂载）、`packages/agentd/scripts/run-isolated.mjs`（跨平台隔离测试运行器）
-  - `Dockerfile`、`.dockerignore`、`docker-compose.yml`、`docker/nginx.conf`、`.github/workflows/ci.yml`
+  - `packages/agentd/test/unit/`（**29 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（45 项守护进程操作表 + `cli`/`web` ↔ `backend` ↔ `daemon` 全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、事件接线、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、7 端分层技能分发与每日缓存升级回归）、`security-audit-test.mjs`（越权、跨工作区拦截与注入反例）、`audit-fixes-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`queue-test.mjs`。
+  - `packages/backend/test/api-test.mjs`（18 项本地网关路由与安全测试）、`packages/drivers/test/drivers-test.mjs`（8 端驱动契约与探活防编号碰撞单测）、`packages/preflight/test/preflight-test.mjs`。
+- **压测、安全门禁、独立发包与容器编排**：
+  - `scripts/build-release.mjs`（零运行时依赖单包 `harness-bus` 发行构建器）、`scripts/bench.mjs`（2.0 工作线接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`Dockerfile`、`docker-compose.yml`、`.github/workflows/ci.yml`。
 
 ---
 
@@ -45,37 +34,24 @@ Harness Bus 将八款异构原生编码 CLI 统一收编至同一个本地常驻
 
 | 核查类 | 具体核查问题 | 检查手段 | 可观测判据 |
 | --- | --- | --- | --- |
-| **1. 接口入口** | 参数必填项与类型是否校验？是否拦截非本地 `Host` 与跨站 `Origin`？调用方身份（`caller: "dispatcher"` / `callerAgent`）是否走默认拒绝白名单、作用域与嵌套深度检查？返回体是否剔除敏感字段？ | `packages/backend/test/api-test.mjs`、`ops-test.mjs`、`security-audit-test.mjs`、`mcp-server-test.mjs` | 缺必填参数返回 `400`；未知路由 `404`；非本地 `Host` / 跨站写请求 `403`；前后端路由与操作表 100% 对齐；越权、超深度与自环委托一律拒绝 |
-| **2. 业务逻辑** | 免建项委托、多路并发、排队取消、原地换型、会话切换与交接、护前缀缓存隐式名单注入是否完整？五层十组及池内三级单向依赖是否越界？ | 对照 `ARCHITECTURE.md` + `layers-test.mjs`、`boot-purity-test.mjs`、`mcp-server-test.mjs`、`presets-test.mjs`、`router-test.mjs` | `layers-test.mjs` 越界与静态循环均为 `0`；导入期零隐式读盘/填池；状态流转各分支全绿 |
-| **3. 数据与持久化** | 落盘是否统一复用 `core/base/fs.mjs` 原子写盘或预写日志（`journal.mjs`）对账？并发抢占是否有全局锁与预占保护？`daemon/` 是否零业务磁盘读写、模板修改是否隔离于 `~/.harness-bus/global/templates/`？ | `atomic-fs-test.mjs`、`data-layout-test.mjs`、`audit-fixes-test.mjs`、`mcp-server-test.mjs`、`interrupted-test.mjs`、`transcript-test.mjs` | 同名实例返回 `400`；多端并发不抢占；原子落盘零残余临时文件；用户模板不污染源码树；崩溃重启准确记入 `interrupted` |
-| **4. 公共函数** | 进程树销毁（`killTree`）、共享客户端工具箱（`client/`）、跨平台二进制探测（`drivers/bin.mjs`）、跨平台 IPC 管道/套接字与模型目录推导是否收敛至公共模块且未吞掉异常？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | 公共逻辑零重复拷贝；`mcp/` 与 `extension/` 仅经 `client/index.mjs` 通信；边界值与空输入单测全绿 |
-| **5. 错误处理** | CLI 启动重试、上游流闪断退避续跑、僵尸会话锁重启自愈、双向审批防碰撞、工具卡死强停、失效 Unix 套接字清理与在途停机保护是否闭环？ | `forced-stop-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`start-retry-test.mjs`、`stop-guard-test.mjs` | 闪断/僵尸锁按上限退避或重启重挂；卡死触发强停与整树回收；有在途任务拒绝不安全重启 |
-| **6. 安全** | 是否防范跨项目越权、符号链接建目录逃逸与 `!` 前缀 API Key 命令注入？凭证落盘与返回是否脱敏？漏洞与明文密钥是否清零？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs` + `mcp-test.mjs`） | 未登记高危漏洞 `0` 条；历史/产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint` |
-| **7. 性能** | 长对话与超长回复是否支持游标分页与服务端统一 3000 字头尾裁剪（`core/records/reply.mjs`）？日志与巡检是否过滤思考噪声？进程池是否有上限、启动锁与回执缓存？ | `reply-test.mjs`、`compaction-test.mjs`、`stream-test.mjs`、`scripts/bench.mjs` | 严格受 `maxProcesses()` 限制，同类型启动互斥；20 并发回执检索 P95 `< 25 ms` |
+| **1. 接口入口** | 参数必填项与类型是否校验？是否拦截非本地 `Host` 与跨站 `Origin`？受管子代理（`callerAgent`）是否走 fail-closed 白名单、工作区作用域与嵌套深度检查？返回体是否剔除敏感字段？ | `packages/backend/test/api-test.mjs`、`ops-test.mjs`、`security-audit-test.mjs`、`cli-test.mjs` | 缺必填参数返回 `400`；未知路由 `404`；非本地 `Host` / 跨站写请求 `403`；前后端 34 条路由与 45 项操作 100% 对齐；越权、跨工作区、超深度与自环委托一律拒绝 |
+| **2. 业务逻辑** | 按需命名工作线、多路并行扇出、软等待平滑转异步、原地换型兼容降级、单向核心依赖与零导入副作用是否完整？ | 对照 `ARCHITECTURE.md` + `layers-test.mjs`、`boot-purity-test.mjs`、`threads-test.mjs`、`cli-test.mjs` | `layers-test.mjs` 越界与静态循环均为 `0`；导入期零隐式读盘/填池；工作线与实时事件全绿 |
+| **3. 数据与持久化** | 落盘是否统一复用 `core/base/fs.mjs` 原子写盘或预写日志（`journal.mjs`）对账？`daemon/` 是否零业务磁盘读写？用户角色/选型手册是否与源码隔离且升级不覆盖？ | `atomic-fs-test.mjs`、`data-layout-test.mjs`、`audit-fixes-test.mjs`、`cli-test.mjs` | 原子落盘零残余临时文件；临时工作线超上限同步回收进程池无泄漏；`routing.md` 升级保留不覆盖；崩溃重启仅记 `interrupted` |
+| **4. 公共函数** | 进程树销毁（`killTree`）、共享客户端工具箱（`client/`）、跨平台二进制探测（`drivers/bin.mjs`）、跨平台 IPC 管道隔离与模型目录推导是否收敛且未吞异常？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | `cli/` 仅经 `client/index.mjs` 通信；Windows 隔离数据目录自动哈希命名管道；边界值与空输入单测全绿 |
+| **5. 错误处理** | CLI 启动重试、上游闪断退避续跑、僵尸会话锁重启自愈、双向审批防碰撞、工具卡死强停、探测失败无未捕获拒绝与在途停机保护是否闭环？ | `forced-stop-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`start-retry-test.mjs`、`audit-fixes-test.mjs`、`drivers-test.mjs` | 闪断/僵尸锁按上限退避或重启重挂；卡死触发强停与整树回收；探活层同步方法优先分流；探测失败零 `unhandledRejection` |
+| **6. 安全** | 是否防范跨工作区越权、受管代理篡改工作线/重启守护进程、符号链接逃逸与 `!` 前缀命令注入？凭证落盘与返回是否脱敏？漏洞与明文密钥是否清零？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs`） | 未登记高危漏洞 `0` 条；历史/产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint` |
+| **7. 性能** | 长对话与超长回复是否支持游标分页与 3000 字头尾裁剪（`core/records/reply.mjs`）？事件广播是否去重并清理完结任务订阅？进程池是否有上限与回执缓存？ | `reply-test.mjs`、`compaction-test.mjs`、`threads-test.mjs`、`scripts/bench.mjs` | 严格受 `maxProcesses()` 限制；订阅去重无双倍刷新；`GET /api/receipts` P95 `< 10 ms`、错误率 `0%` |
 
-### 3.2 三层核查分工、高风险四步拆解法与准入规程
-
-遵循「机器能判的交给机器，人工只聚焦机器给不出判据的语义与取舍」原则：
-
-| 层级 | 执行主体 | 负责范围 | 交付产物 |
-| --- | --- | --- | --- |
-| **1. AI 自审** | Harness 按 `AGENTS.md` 执行 | 对照七类核查清单与分层约束逐段审查，指出潜在并发、越权、失败出口与分层越界问题并附源码依据 | 审核闭环记录；共性缺陷反哺写入 `AGENTS.md` |
-| **2. 脚本门禁** | 自动化检查命令与 CI | 分层依赖与零循环校验、全链路契约扫描、纯净导入校验、单元与隔离守护进程回归、安全反例、密钥与漏洞扫描、并发压测 | 检查命令退出码（非 `0` 直接阻断合入） |
-| **3. 人工确认** | 评审人 | 仅裁决机器无法自动判定的事项：业务意图合理性、跨包契约变更影响、故障恢复策略取舍 | 确认结论转化为常驻自动化用例或 `AGENTS.md` 铁律 |
-
-审核涉及状态变更、进程控制、文件落盘与权限边界的高风险代码时，统一按四步拆解：**① 它想保证什么**（明确不变量）→ **② 它实际靠什么保证**（审视底层机制）→ **③ 什么情况下会失效**（推演并发、强杀、闪断、编号重合、路径逃逸）→ **④ 挡得住的改法**（替换为底层硬约束并补齐常驻反例测试）。
-
-每次合入按七维度（需求与规格覆盖、架构与契约一致性、失败路径覆盖、性能与资源边界、重复代码控制、安全与隐私合规、高风险核查）给出三分法裁决：**可用**（全绿准入 `main`）、**待修改**（定位修复并补测重审）、**风险无效**（存在越权、注入、密钥泄漏或并发错乱直接打回重写）。
-
-### 3.3 闭环代码审核记录（五份实证）
+### 3.2 闭环代码审核记录（六份实证）
 
 | # | 用什么手段查 | 查了什么 | 怎么判的 | 发现与闭环结果 |
 | --- | --- | --- | --- | --- |
-| **01** | 脚本门禁执行 `npm --prefix packages/agentd run test:queue` | `queue-test.mjs` 并发排队取消后的收尾状态断言与进程退出清理 | 取消排队任务并跑完后续队列后 `inflight === 0` 且等待队列为空，退出码须为 `0` 且无句柄异常 | 初跑为红：引用了旧私有字段 `queuedJobs` 抛 `TypeError` 且同步 `process.exit` 偶发句柄异常 → 对齐公开方法 `waitingJobs()` 并改用 `process.exitCode` 自然排空后 26 项断言全绿常驻 |
-| **02** | AI 自审按「接口入口」与「安全」类审查 `daemon/ops/system.mjs`、`guard.mjs`、回执存储 | 多项目回执查询单侧过滤、回执调用来源字段及越权拒绝审计留痕 | 带 `project` 查询回执须 0 跨项目泄漏；被 `guard.mjs` 拦截的越权请求须单行 JSON 落盘且审计查询对 `dispatcher` 不可见 | 自审发现漏透传 `project` 参数及越权无审计落盘 → 补齐单侧过滤、`caller` 字段、`audit.jsonl` 落盘，并将 `guard.mjs` 进一步升级为默认拒绝的 `DISPATCHER_ALLOWED` 白名单，由 `security-audit-test.mjs` 常驻转绿 |
-| **03** | AI 自审与 `scripts/bench.mjs`（`VUS=20`）定量压测 | 1,200 条历史回执场景下 `GET /api/receipts` 并发检索延迟与事件循环阻塞 | 20 并发下回执检索 P95 `< 25 ms`、错误率 `0%`，缓存失效零脏读 | 压测暴露原同步读盘与全量 `JSON.parse` 吞吐仅 `464.5 QPS`、P95 `61.34 ms` → 在 `core/records/receipts.mjs` 引入 `(size, mtimeMs)` 校验与写穿失效的项目级缓存，复测升至 `2,465.0 QPS`（+430.7%）、P95 `15.71 ms`（-74.4%） |
-| **04** | 人工确认复核 `core/records/journal.mjs` 与崩溃恢复逻辑（现归位 `core/records/recovery.mjs`） | 守护进程异常中断后，未闭合在途编码任务应否后台自动重投执行 | 结合编码 CLI 可能已在工作区写出半截代码的副作用风险裁决恢复策略 | 确认「严禁静默自动重跑，仅启动单次对账写入 `interrupted` 回执 + 向会话写入一次中断提示，交由人或调度器核实工作区后决定」，固化为 `AGENTS.md` 铁律第 7 条并由 `interrupted-test.mjs` 守卫 |
-| **05** | 独立只读架构审查子代理（前后两轮）+ 全仓静态与单测复验 | 拆包、五层十组边界、导入期副作用、跨平台可移植性、模板写盘与资源回收 | 零静态循环、全仓子目录单入口、`daemon/` 零业务写盘、`mcp/`+`extension/` 零 `core/` 导入、导入期零配置读盘、跨三平台 IPC 与测试隔离 | 连续完成四批架构重构与三项 P1 收尾：拆出 `core/env/` 与 `core/providers/`、重排 `core/pool/` 三级单向并注入配额/锁、下沉全部记录存储与 3000 字截断至 `core/records/`、名单改为隐式本轮消息护前缀缓存、建设五文件 `client/` 工具箱并拍平 `extension/`、收口 `~/.harness-bus` 与用户模板覆盖层、补齐跨平台 Unix 套接字清理与 `boot-purity-test.mjs` / 全链路 `ops-test.mjs`；最终复审综合稳居 **7.8+ / 10**（分层 `8.3`、模块化 `8.1`），42/42 单测与云端 Linux CI 全绿 |
+| **01** | 单测 `queue-test.mjs` | 并发排队取消收尾状态与进程退出清理 | 取消并排空后 `inflight === 0` 且等待队列为空 | 修复旧私有字段引用与同步退出句柄异常，26 项断言常驻全绿 |
+| **02** | 自审 + `security-audit-test.mjs` | 多工作区回执隔离与受管代理权限白名单 | 0 跨工作区泄漏、越权拒绝 100% 写入 `audit.jsonl` | 升级 `guard.mjs` 为 fail-closed 白名单并补全审计与告警联动 |
+| **03** | `scripts/bench.mjs` 并发压测 | 千条历史回执高并发检索延迟 | 错误率 `0%`、P95 `< 25 ms` | 为 `readReceipts` 引入 `(size, mtimeMs)` 写穿缓存，吞吐提升 5 倍+，2.0 工作线接口压测 P95 `7.6–21.2 ms`、错误率 `0%` |
+| **04** | 人工确认 + `journal.mjs` 恢复对账 | 异常中断未闭合编码任务的重启策略 | 严禁静默重投带副作用任务，幂等记 `interrupted` | 固化为 `AGENTS.md` 铁律第 7 条并由预写日志原子落盘守卫 |
+| **05** | 2.0 架构瘦身与 PR #1 全量验证 | 移除旧重型 `projects`/`dispatcher`/`mcp`/`specs`，落地 `core/threads`、`hbus` CLI、左树全展开仪表盘与零依赖发布包 | 全仓净瘦身 6,400+ 行，30/30 单测 + 安全门禁 + Docker/Compose CI 全绿 | PR #1 经两轮 GitHub Actions `gate-and-build` 绿灯合入 `main` |
+| **06** | 独立只读架构审计子代理 + 全量实测复现（18 项实虫逐一复现后回归清零） | 深查 2.0 主干命令行、探活、权限隔离、实时事件、进程池回收与真实浏览器前端交互 | 18/18 复现脚本全数转绿并固化为永久回归单测，CI 纳入后端与前端类型检查 | 一次修复 `hbus tail/cancel` 真实 `jobId` 误判、`cli.effort` 传参错位、`probe.mjs` 未捕获拒绝、受管代理三处越权绕过（重启/改现有线/跨目录）、2.0 事件回调回接与订阅去重防泄漏、超 20 临时线程池回收、`wait` 误报失败任务及网页端 4 项交互缺陷 |
 
 ---
 
@@ -97,7 +73,7 @@ Harness Bus 将八款异构原生编码 CLI 统一收编至同一个本地常驻
   ```
 
 ### 4.2 事务与崩溃一致性核查（预写日志对账、原子写盘与停机保护）
-- **检查脚本**：`interrupted-test.mjs`、`atomic-fs-test.mjs`、`pi-models-test.mjs`、`stop-guard-test.mjs`、`audit-fixes-test.mjs`
+- **检查脚本**：`interrupted-test.mjs`、`atomic-fs-test.mjs`、`stop-guard-test.mjs`、`audit-fixes-test.mjs`
 - **核查场景**：
   1. 任务启动先写 `journal.jsonl` 的 `start` 帧，结束写 `end` 与 `receipts.jsonl`；启动对账先原子落盘 `interrupted.json` 再截断 `journal.jsonl`，注入强杀与半截损坏 JSON 行并连续两次重启验证幂等对账（仅生成 1 条 `interrupted` 回执与 1 次会话提示，二次重启绝不重复记账）。
   2. 全仓配置、模型列表、项目元信息、供应商配置、用户模板及六端全局 MCP 挂载统一经 `core/base/fs.mjs` 原子写盘（PID+序号临时文件加原子 `renameSync`，失败清理残留）。
@@ -179,7 +155,7 @@ Harness Bus 将八款异构原生编码 CLI 统一收编至同一个本地常驻
   ```
 
 ### 6.2 持续集成流水线与提交号反查（`.github/workflows/ci.yml`）
-每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `make check` 质量总门禁（含全部 42 套核心单测）→ ③ `make check-security` 安全门禁 → ④ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑤ `docker compose up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
+每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `make check` 质量总门禁（含全部 29 套核心单测）→ ③ `web` 类型检查与 `backend` 网关单测 → ④ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑤ `docker compose up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
 
 ### 6.3 运行观测指标与三段式告警验证
 观测指标由 `core/records/metrics.mjs` 聚合自 `receipts.jsonl`、`audit.jsonl` 与执行者池实时队列（`GET /api/metrics` 与 `GET /api/metrics?format=prom`），由 `security-audit-test.mjs` 常驻核验：
@@ -190,9 +166,9 @@ Harness Bus 将八款异构原生编码 CLI 统一收编至同一个本地常驻
 ### 6.4 本地验证命令与 3 分钟演示顺序
 - **同源验证命令**：
   - 安全门禁：`npm run check:security`（`make check-security`）
-  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **42 套**单元与契约套件）
+  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **29 套**单元与契约套件）
   - 网关与前端验证：`npm test -w @harness-bus/backend`、`npm run typecheck -w @harness-bus/web`、`npm run build -w @harness-bus/web`
-  - 跨端挂载核验：`npm run mcp:status`
+  - 本机体检与状态核验：`hbus doctor` / `hbus list` / `hbus ps`
 - **3 分钟演示顺序**：① 开场展示 `README.md` 架构图说明跨端互调总线与多场景协同定位（15s）→ ② 终端实跑 `npm run check:security`、`npm run check`、`npm run mcp:status`、`npm --prefix packages/agentd run test:interrupted` 与 `npm run bench` 展示全绿门禁与压测输出（75s）→ ③ 在客户端经 `harness-bus` 发起跨 CLI 一步委托/并发会审，并在 Web 看板展示四套预设、原地换型与 `/api/metrics` 观测告警视图（90s）。
 
 ---

@@ -53,6 +53,9 @@ export function startLifecycle({ endpointFile, socketPath = null, pool, sweepIdl
   process.on('uncaughtException', (e) => {
     log('uncaught:', e?.stack ?? String(e));
   });
+  process.on('unhandledRejection', (e) => {
+    log('unhandledRejection:', e?.stack ?? String(e));
+  });
 
   return { shutdown };
 }

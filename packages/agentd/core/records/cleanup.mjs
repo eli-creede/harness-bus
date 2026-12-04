@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { GLOBAL_DIR, projectDir, projectIdsOnDisk } from '../base/index.mjs';
 import { forgetProject as forgetJournal } from './journal.mjs';
 import { forgetReceipts } from './receipts.mjs';
-import { forgetReports } from './reports.mjs';
 import { forgetProject as forgetTasks } from './tasks.mjs';
+import { forgetTranscripts } from './transcripts.mjs';
 
 export const RUN_LOG_KEEP_MS = 14 * 24 * 3600 * 1000;
 
@@ -38,7 +38,7 @@ export function forgetProject(project) {
   forgetJournal(project);
   forgetTasks(project);
   forgetReceipts(project);
-  forgetReports(project);
+  forgetTranscripts(project);
 }
 
 export function readDaemonLog(lines = 80) {

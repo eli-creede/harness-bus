@@ -129,6 +129,14 @@ export function saveRole({ id, name, role, dir, type, model, prompt }) {
   }
   const file = join(userDir(), `${id}.md`);
   atomicWriteFile(file, render(t));
+  // Clear any legacy global/roles/<id>.md shadow file so the newly saved role takes effect immediately.
+  const altRoleFile = join(userRolesDir(), `${id}.md`);
+  if (altRoleFile !== file && existsSync(altRoleFile)) {
+    try {
+      rmSync(altRoleFile, { force: true });
+    } catch {
+    }
+  }
   const deleted = readDeleted();
   if (deleted.delete(id)) writeDeleted(deleted);
   return read(id, { deleted });

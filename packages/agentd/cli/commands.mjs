@@ -74,7 +74,10 @@ export function parseArgv(argv) {
     }
     if (a === '-h') flags.help = true;
     else if (a === '-v') flags.version = true;
-    else positionals.push(a);
+    else if (a === '-n' && argv[i + 1] !== undefined) {
+      flags.n = argv[i + 1];
+      i += 1;
+    } else positionals.push(a);
   }
   return { positionals, flags };
 }
@@ -108,7 +111,7 @@ function callerMeta() {
 }
 
 async function withDaemon(fn, { start = true } = {}) {
-  const client = await connect({ start });
+  const client = await connect({ spawnOnDemand: start });
   try {
     return await fn(client);
   } finally {
@@ -457,10 +460,17 @@ async function dispatchCli(positionals, flags, io) {
     const mode = String(flags.mode || 'summary');
     const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
     const snap = await withDaemon(async (c) => {
-      if (String(target).includes('~')) return c.call('tail', { thread: target, mode, ...callerMeta() });
+      // Real jobIds always include '~' (workspace~thread-ts-rand), so check jobId first before thread key.
       const byJob = await c.call('tail', { jobId: target, mode, ...callerMeta() });
       if (byJob) return byJob;
-      return c.call('tail', { cwd, topic: target, mode, ...callerMeta() });
+      if (String(target).includes('~')) {
+        try {
+          return await c.call('tail', { thread: target, mode, ...callerMeta() });
+        } catch {
+          return null;
+        }
+      }
+      return c.call('tail', { cwd, topic: target, mode, ...callerMeta() }).catch(() => null);
     });
     print(snap, formatTail(snap, mode));
     return snap ? 0 : 1;
@@ -470,7 +480,8 @@ async function dispatchCli(positionals, flags, io) {
     const jobIds = rest.length ? rest : null;
     const timeoutMs = (Number(flags.timeout) || 60) * 1000;
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
-    const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }));
+    const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
+    const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
     const summary =
       res.reason === 'done'
         ? `任务完成: ${res.jobId}\n${formatTail(res.snapshot, 'summary')}`
@@ -496,11 +507,20 @@ async function dispatchCli(positionals, flags, io) {
       if (flags.remove) {
         return c.call('thread.remove', String(target).includes('~') ? { thread: target, ...callerMeta() } : { cwd, topic: target, ...callerMeta() });
       }
+      // Try cancelling by exact jobId first (covers real jobIds with '~', waitingJobs, and cross-cwd tasks).
+      try {
+        return await c.call('thread.cancel', { jobId: target, ...callerMeta() });
+      } catch (err) {
+        if (!/unknown job/i.test(err?.message ?? '')) throw err;
+      }
       if (String(target).includes('~')) return c.call('thread.cancel', { thread: target, ...callerMeta() });
       const byTopic = await c.call('thread.list', { cwd, ...callerMeta() });
-      const found = (byTopic.threads ?? []).find((t) => t.topic === target || t.id === target || t.activity?.jobId === target);
+      const found = (byTopic.threads ?? []).find(
+        (t) => t.topic === target || t.id === target || t.activity?.jobId === target || (t.waitingJobs ?? []).some((w) => w.jobId === target),
+      );
       if (!found) throw new Error(`未找到匹配的工作线或任务: ${target}`);
-      return c.call('thread.cancel', { thread: found.key, jobId: found.activity?.jobId === target ? target : undefined, ...callerMeta() });
+      const isJob = found.activity?.jobId === target || (found.waitingJobs ?? []).some((w) => w.jobId === target);
+      return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
     });
     print(res, flags.remove ? `已移除工作线: ${target}` : `已发送取消信号: ${target}`);
     return 0;
@@ -581,12 +601,20 @@ async function dispatchCli(positionals, flags, io) {
     }
     if (sub === 'show' || sub === 'get') {
       const id = rest[1] || flags.id;
+      if (!id) {
+        io.err('请指定要查看的角色 id，例如: hbus role show reviewer');
+        return 2;
+      }
       const res = await withDaemon((c) => c.call('role.get', { id: String(id), cwd, ...callerMeta() }));
       print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}\n\n${res.prompt}`);
       return 0;
     }
     if (sub === 'remove' || sub === 'rm') {
       const id = rest[1] || flags.id;
+      if (!id) {
+        io.err('请指定要移除的角色 id。');
+        return 2;
+      }
       const res = await withDaemon((c) => c.call('role.remove', { id: String(id), ...callerMeta() }));
       print(res, `已移除角色: ${id}`);
       return 0;
@@ -618,12 +646,21 @@ async function dispatchCli(positionals, flags, io) {
 
   if (cmd === 'logs') {
     const lines = Number(flags.lines || flags.n || 80);
+    if (!(await isRunning())) {
+      const payload = { running: false, lines: [] };
+      print(payload, '守护进程当前未运行，暂无法在线读取日志。');
+      return 0;
+    }
     const res = await withDaemon((c) => c.call('logs', { lines, ...callerMeta() }), { start: false });
     print(res, res.lines.length ? res.lines.join('\n') : `(暂无日志: ${res.file})`);
     return 0;
   }
 
   if (cmd === 'restart') {
+    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
+      io.err('受管子代理不允许重启守护进程。');
+      return 1;
+    }
     const script = join(AGENTD_ROOT, 'scripts', 'restart-daemon.mjs');
     const r = spawnSync(process.execPath, [script], { stdio: 'inherit', env: process.env });
     return r.status ?? 0;

@@ -35,7 +35,7 @@ export function systemOps(ctx) {
 
     'cli.models': ({ type, refresh = false }) => probeModels(type, { refresh }),
 
-    'cli.effort': ({ type, model, refresh = false, provider } = {}) => probeEffort(type, { model, refresh, provider }),
+    'cli.effort': ({ type, model, refresh = false, provider } = {}) => probeEffort(type, model, { refresh, provider }),
 
     'role.list': ({ cwd = null } = {}) => ({ roles: listRoles({ cwd }) }),
 

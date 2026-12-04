@@ -24,11 +24,13 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
 
-      - name: Run quality gate (make check)
-        run: make check
+      - name: Run security & core quality gate (npm run check)
+        run: npm run check
 
-      - name: Run security gate (make check-security)
-        run: make check-security
+      - name: Run web typecheck & backend API tests
+        run: |
+          npm run typecheck -w @harness-bus/web
+          npm test -w @harness-bus/backend
 
       - name: Build multi-stage Docker image tagged with commit SHA
         run: |

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const { resolveThread } = await import('../../core/threads/index.mjs');
-const { addPiProvider } = await import('../../core/pi/index.mjs');
+const { saveProvider } = await import('../../core/providers/index.mjs');
 const { appendReceipt, readAudits } = await import('../../core/records/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');
@@ -95,12 +95,11 @@ const allDeniedBlocked = deniedOps.every((op) => {
 });
 check('SEC-03 & SEC-08 managed child agent is blocked from provider/role/thread-delete/shutdown/audits ops', allDeniedBlocked);
 
-const piTmp = mkdtempSync(join(tmpdir(), 'sec-pi-'));
 let cmdInjBlocked = false;
 try {
-  addPiProvider({ provider: 'bad', baseUrl: 'https://api.example.test/v1', apiKey: '!echo key', models: [{ id: 'm1' }] }, piTmp);
+  saveProvider({ id: 'bad-cmd', name: 'Bad', endpoints: { openai: 'https://api.example.test/v1' }, apiKey: '!echo key', models: ['m1'] });
 } catch (err) {
-  cmdInjBlocked = /shell command/.test(err.message);
+  cmdInjBlocked = /must not start with "!"/.test(err.message);
 }
 check('Injection-1: apiKey starting with "!" (command prefix) is refused', cmdInjBlocked);
 
@@ -111,6 +110,20 @@ try {
   pathEscBlocked = /escapes workspace root/.test(err.message);
 }
 check('Injection-2: cwd escaping workspace root ("../outside-dir") is refused', pathEscBlocked);
+
+let childOutsideBlocked = false;
+try {
+  scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: rootB, topic: 'escape-ws' });
+} catch (err) {
+  childOutsideBlocked = /escapes workspace root/.test(err.message);
+}
+let childCrossCancelBlocked = false;
+try {
+  scopeArgs('thread.cancel', { callerAgent: resA.key, thread: resB.key });
+} catch (err) {
+  childCrossCancelBlocked = /outside its workspace/.test(err.message);
+}
+check('SEC-03b: managed child agent cannot create threads or cancel tasks outside its own workspace', childOutsideBlocked && childCrossCancelBlocked);
 
 function collectFiles(dir) {
   const out = [];

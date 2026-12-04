@@ -1,13 +1,11 @@
 import { initJournal, interruptedOf, reconcileJournal } from './journal.mjs';
 import { appendReceipt } from './receipts.mjs';
-import { reloadPendingReports } from './reports.mjs';
 import { endRun, initTasks } from './tasks.mjs';
 import { appendEntry, findJobSession } from './transcripts.mjs';
 
 export function initRecords() {
   initJournal();
   initTasks();
-  reloadPendingReports();
 }
 
 export function recordInterruptedJobs() {

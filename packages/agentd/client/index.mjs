@@ -1,4 +1,3 @@
 export { ENDPOINT_FILE, PIPE_NAME, PORT, PROJECT_SEP, PROTOCOL, resolveEndpoint } from './protocol.mjs';
 export { AgentdClient, connect, createConnector, isRunning } from './connection.mjs';
 export { attentionLines, flattenOptions, formatMetrics, parseDuration } from './format.mjs';
-export { waitForJob } from './wait.mjs';

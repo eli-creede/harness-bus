@@ -1,5 +1,7 @@
 import { readAudits, readReceipts } from './receipts.mjs';
 
+const escProm = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+
 export function computeMetrics({ windowSec, queues = [] } = {}) {
   const winMs = Math.max(10, Number(windowSec) || 300) * 1000;
   const cutoff = Date.now() - winMs;
@@ -45,14 +47,14 @@ export function computeMetrics({ windowSec, queues = [] } = {}) {
     '# TYPE agent_invocations_total counter',
     ...[...invCounts.entries()].map(([k, v]) => {
       const [ag, st] = k.split('|');
-      return `agent_invocations_total{agent="${ag}",status="${st}"} ${v}`;
+      return `agent_invocations_total{agent="${escProm(ag)}",status="${escProm(st)}"} ${v}`;
     }),
     '# HELP agent_invocation_p95_ms 95th percentile invocation duration in milliseconds.',
     '# TYPE agent_invocation_p95_ms gauge',
     `agent_invocation_p95_ms ${p95Ms}`,
     '# HELP agent_queue_depth Current waiting + inflight tasks per executor.',
     '# TYPE agent_queue_depth gauge',
-    ...queues.map((q) => `agent_queue_depth{agent="${q.agent}"} ${q.inflight}`),
+    ...queues.map((q) => `agent_queue_depth{agent="${escProm(q.agent)}"} ${q.inflight}`),
     '# HELP security_audit_denied_recent Rejected unauthorized calls within the alert window.',
     '# TYPE security_audit_denied_recent gauge',
     `security_audit_denied_recent ${recentDenied}`,

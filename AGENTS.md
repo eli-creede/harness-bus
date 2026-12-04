@@ -24,10 +24,19 @@
 1. **禁吞会话切换错误**：`session/resume` 必带 `cwd`；底层 CLI 报错（非内存 `live` 会话）立即中断上抛，严禁复用旧会话指针。
 2. **禁改写模型标识**：各 CLI 模型值原样透传，分组选项仅由 `describeModels()` 递归拍平。
 3. **禁路径越出工作区根**：创建工作线或指定子目录必经 `threads.resolveInside()`（含真实符号链接校验），拒绝对外逃逸。
-4. **禁受管子代理越权**：凡携 `HARNESS_BUS_MANAGED_AGENT`（`callerAgent`）的调用必经 `daemon/guard.mjs` fail-closed 白名单过滤并落盘 `audit.jsonl`，严禁改供应商密钥、删除/修改工作线、改角色或关停守护进程。
+4. **禁受管子代理越权**：凡携 `HARNESS_BUS_MANAGED_AGENT`（`callerAgent`）的调用必经 `daemon/guard.mjs` fail-closed 白名单过滤并落盘 `audit.jsonl`，严禁改供应商密钥、跨工作区建线/取消任务、修改已有命名工作线、删改角色、执行全局升级或重启/关停守护进程。
 5. **禁回显明文凭证**：API Key 只写不读（查询与 CLI 保存回执只返 `keyHint`，单测假密钥用 `sk-test-` 前缀），拒绝 `!` 开头密钥防命令注入。
 6. **子进程整树回收**：停止/强杀 CLI 统一调用 `core/base` 的 `killTree`，防 Windows / POSIX 孤儿进程。
 7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。
 8. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 中凡含 `method` 的入站帧必须先走入站请求/通知路由，不含 `method` 才匹配 `pending`，防双向编号碰撞。
 9. **跨端调用防套娃与成环**：受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth=1` 阻止递归派活，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
-10. **供应商兼容与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）。
+10. **供应商兼容与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）；删除全局作用域渠道前必先经 `isRegistered()` 核验，未注册时直接跳过，禁盲目同步拉起外部 CLI 阻塞守护进程或污染宿主环境。
+
+## 4. 品牌视觉、标志与手绘配图规范
+
+- **统一手绘工程笔记本风格（禁回退暖炭陶土配色）**：所有标志、图标、使用图与架构图统一采用**方格纸手绘彩铅风**——米白方格底纸（`#fbfaf6`）配淡蓝工程网格（`#7d9cc4`）、深石墨黑手绘双遍铅笔轮廓（`#252932` / `#2b2f38`）与右下斜线排线阴影、蓝图钢笔蓝主强调（`#2b6cb0`，深色模式 `#63b3ed`）及柔和荧光笔底色（蓝 `#e7f1fc`、青绿 `#e2f5f0`、暖黄 `#fef6d8`），严禁回退暖炭/陶土橙配色。
+- **所用技能与底层笔触引擎**：
+  - 核心手绘引擎：**`penciled`**（`~/.agents/skills/penciled`，复用 `src/stroke.js` 真实渐粗渐细铅笔描边算法 `strokeOutline` 与 `src/raster.js` 高清无头渲染管线）；
+  - 辅助设计规范：**`SVG Logo Designer`**（`rknall/claude-skills@SVG Logo Designer`，矢量多尺寸与深浅模式标志规范）与 **`sketch`**（`bergside/awesome-design-skills@sketch`，方格纸手绘彩铅视觉体系）。
+- **清晰度与文案红线**：不要直接导出素灰细字草图——架构图与使用图必须在 `penciled` 手绘轮廓上叠加清晰无衬线大号中文字体（主标题 28px、卡片标题 16–19px、说明 13–14.5px，2× 像素比高清导出），确保缩略图与移动端清晰可读；对外文档与配图统一使用 **Harness Bus**，不加版本号后缀；`README.md` 标配「日常使用图（`assets/usage.png`）」与「架构一览图（`assets/architecture.png`）」双图。
+

@@ -1,5 +1,5 @@
 import { AGENTS } from '../../core/env/index.mjs';
-import { aliveCount, getAgent, maxProcesses } from '../../core/pool/index.mjs';
+import { aliveCount, getAgent, maxProcesses, pool } from '../../core/pool/index.mjs';
 import { readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
@@ -37,7 +37,8 @@ export function threadOps(ctx) {
     'thread.get': (args) => threads.getThreadView(resolveKey(args)),
 
     'thread.resolve': async (args) => {
-      const res = await threads.resolveThread(args);
+      const isManaged = Boolean(args?.callerAgent) || args?.caller === 'managed';
+      const res = await threads.resolveThread({ ...args, allowMutateExisting: !isManaged });
       publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: res.key }));
       return res;
     },
@@ -111,6 +112,21 @@ export function threadOps(ctx) {
     },
 
     'thread.cancel': (args) => {
+      if (!keyArg(args) && args?.jobId) {
+        const jid = String(args.jobId);
+        const owner = [...pool.values()].find(
+          (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),
+        );
+        if (!owner) throw new Error(`unknown job "${jid}"`);
+        if (args?.callerAgent) {
+          const callerWs = threads.findThreadByKey(args.callerAgent)?.ws;
+          const ownerWs = threads.findThreadByKey(owner.name)?.ws;
+          if (!callerWs || !ownerWs || callerWs.id !== ownerWs.id) {
+            throw new Error(`managed child agent "agent:${args.callerAgent}" cannot cancel job outside its workspace`);
+          }
+        }
+        return owner.cancel(jid);
+      }
       const key = resolveKey(args);
       return getAgent(key).cancel(args.jobId);
     },
@@ -123,15 +139,15 @@ export function threadOps(ctx) {
     'thread.queue.clear': (args) => {
       const a = getAgent(resolveKey(args));
       const removed = a.clearQueue();
-      if (removed.length) publish(allocEvent('queue.changed', { thread: a.name, agent: a.name, waiting: a.waitingJobs() }));
+      if (removed?.cleared > 0) publish(allocEvent('queue.changed', { thread: a.name, agent: a.name, waiting: a.waitingJobs() }));
       return { thread: a.name, removed };
     },
 
     'thread.promote': (args) => {
       const a = getAgent(resolveKey(args));
       const ok = a.promote(args.jobId);
-      if (ok) publish(allocEvent('queue.changed', { thread: a.name, agent: a.name, waiting: a.waitingJobs() }));
-      return { thread: a.name, jobId: args.jobId, moved: ok, waiting: a.waitingJobs() };
+      if (ok?.promoted) publish(allocEvent('queue.changed', { thread: a.name, agent: a.name, waiting: a.waitingJobs() }));
+      return { thread: a.name, jobId: args.jobId, moved: Boolean(ok?.promoted), detail: ok, waiting: a.waitingJobs() };
     },
   };
 }

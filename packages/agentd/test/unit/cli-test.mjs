@@ -47,6 +47,8 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
     boolPos.flags.async === true && boolPos.positionals.join('|') === 'run|inspect auth flow',
     JSON.stringify(boolPos),
   );
+  const shortN = parseArgv(['logs', '-n', '5']);
+  check('parseArgv parses -n <count> short flag for logs', shortN.flags.n === '5', JSON.stringify(shortN));
 }
 
 // 2. Skill distribution: idempotent install, selective client detection, spotless uninstall
@@ -122,6 +124,14 @@ try {
     tail: { phase: 'tool', elapsedMs: 90_000, toolCalls: 4, openToolSummary: 'npm test' },
   });
   check('formatRunResult reports graceful async transition with follow-up wait/tail commands', timedText.includes('job-99') && timedText.includes('hbus wait job-99') && timedText.includes('hbus tail job-99'));
+
+  const truncText = formatRunResult({
+    cli: 'codex',
+    topic: 'auth',
+    metrics: { durationMs: 1200, toolCalls: 1 },
+    reply: { text: 'head...tail', omitted: 2500, file: '/tmp/full.md' },
+  });
+  check('formatRunResult prints full reply path when fitReply omits characters', truncText.includes('回复已自动头尾裁剪') && truncText.includes('/tmp/full.md'), truncText);
 
   const hint = authFixHint('codex', 'Error: Authentication required');
   check('authFixHint produces clear human-friendly guidance on auth failures', Boolean(hint && hint.includes('codex') && hint.includes('hbus ui')));
@@ -207,6 +217,10 @@ const runHbus = (args, extraEnv = {}) =>
   });
 
 try {
+  const stoppedLogs = runHbus(['logs', '--json']);
+  const stoppedLogsJson = stoppedLogs.status === 0 ? JSON.parse(stoppedLogs.stdout) : null;
+  check('hbus logs does not spawn daemon when stopped', stoppedLogs.status === 0 && stoppedLogsJson?.running === false, stoppedLogs.stdout + stoppedLogs.stderr);
+
   const helpRes = runHbus(['--help']);
   check(
     'hbus --help exits 0 with subcommand reference including models and upgrade',
@@ -224,9 +238,30 @@ try {
   const blockedUpgrade = runHbus(['upgrade'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
   check('managed child agent cannot invoke hbus upgrade', blockedUpgrade.status !== 0 && /受管子代理不允许/.test(blockedUpgrade.stderr + blockedUpgrade.stdout));
 
+  const blockedRestart = runHbus(['restart'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+  check('managed child agent cannot invoke hbus restart', blockedRestart.status !== 0 && /受管子代理不允许/.test(blockedRestart.stderr + blockedRestart.stdout));
+
+  const missingRoleShow = runHbus(['role', 'show']);
+  check('hbus role show without id exits 2 cleanly without querying undefined', missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr), missingRoleShow.stderr);
+
   const listRes = runHbus(['list', '--json']);
   const listJson = listRes.status === 0 ? JSON.parse(listRes.stdout) : null;
   check('hbus list --json auto-starts isolated daemon and returns clis + 6 built-in roles', Boolean(listJson && listJson.clis?.length >= 6 && listJson.roles?.length >= 6), listRes.stderr);
+
+  // Seed log lines and verify `hbus logs -n 3` honors short -n flag
+  const globalDir = join(process.env.AGENTD_DATA_DIR, 'global');
+  mkdirSync(globalDir, { recursive: true });
+  writeFileSync(join(globalDir, 'agentd.log'), Array.from({ length: 15 }, (_, i) => `line-${i + 1}`).join('\n') + '\n', 'utf8');
+  const shortLogs = runHbus(['logs', '-n', '3', '--json']);
+  const shortLogsJson = shortLogs.status === 0 ? JSON.parse(shortLogs.stdout) : null;
+  check('hbus logs -n 3 returns exactly 3 lines', shortLogsJson?.lines?.length === 3, shortLogs.stdout);
+
+  // Real-format jobId containing '~' must NOT crash with raw stack trace or misroute to thread error
+  const missTail = runHbus(['tail', 'ws-demo~topic-mx7abc-9z8y']);
+  check('hbus tail with real ~-containing jobId handles miss cleanly without raw stack trace', missTail.status === 1 && !/at AgentdClient\._onLine/.test(missTail.stderr), missTail.stderr + missTail.stdout);
+
+  const missCancel = runHbus(['cancel', 'ws-demo~topic-mx7abc-9z8y']);
+  check('hbus cancel with unknown ~-containing jobId exits cleanly without raw Node stack trace', missCancel.status === 1 && missCancel.stderr.includes('错误:') && !/at AgentdClient\._onLine/.test(missCancel.stderr), missCancel.stderr);
 
   const modelsOverview = runHbus(['models', '--json']);
   const modelsJson = modelsOverview.status === 0 ? JSON.parse(modelsOverview.stdout) : null;

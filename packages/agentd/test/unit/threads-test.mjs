@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { pool } = await import('../../core/pool/index.mjs');
-const { initThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, sweepIdle, updateThread } = await import('../../core/threads/index.mjs');
+const { removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
+const { initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, updateThread } = await import('../../core/threads/index.mjs');
+const { addClient, allocEvent, onEvent, publish, subscribe } = await import('../../daemon/events.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
+const { threadOps } = await import('../../daemon/ops/threads.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== core/threads & runOps ===\n');
@@ -103,6 +106,93 @@ try {
   pool.get(ep.key).lastActive = Date.now() - 10_000;
   await sweepIdle(1000, { ephemeralKeepMs: 5000 });
   check('sweepIdle removes expired ephemeral threads past retention window', !pool.has(ep.key));
+
+  // 11. allowMutateExisting: false blocks managed child agents from mutating existing named thread
+  let mutateBlocked = false;
+  try {
+    await resolveThread({ cwd: ws1, topic: '鉴权模块', cli: 'dsh', role: 'coder', allowMutateExisting: false });
+  } catch (err) {
+    mutateBlocked = /not allowed to mutate/.test(err.message);
+  }
+  check('resolveThread refuses mutating existing named thread when allowMutateExisting=false', mutateBlocked && pool.get(r1.key).type === 'kimi');
+
+  // 12. updateThread switching CLI clears incompatible inherited provider instead of throwing
+  saveProvider({
+    id: 'oai-retype-test',
+    name: 'OAI Retype',
+    endpoints: { openai: 'https://api.example.test/v1' },
+    apiKey: 'sk-test-1234567890abcdef',
+    models: ['oai-m1'],
+    types: ['codex'],
+  });
+  const provTh = await resolveThread({ cwd: ws2, topic: 'prov-switch', cli: 'codex', provider: 'oai-retype-test', model: 'oai-m1' });
+  const switchedView = await updateThread(provTh.key, { type: 'claude' });
+  check('updateThread switching CLI gracefully clears incompatible inherited provider', switchedView.type === 'claude' && switchedView.provider === null);
+  await removeThread(provTh.key);
+  removeProvider('oai-retype-test');
+
+  // 13. wait() reports already-failed job as reason:"error" instead of "done"
+  const failAgent = pool.get(c1.key);
+  const failedJobId = `${c1.key}-mx7fail-0001`;
+  const failRec = failAgent.runs.begin(failedJobId, { sessionId: 'S-FAIL', model: 'm1' });
+  failRec.error = 'Authentication required';
+  failAgent.runs.finish(failRec, (r) => ({ outcome: 'failed', error: r.error, durationMs: 40 }));
+  const waitedFail = await ops.wait({ jobIds: [failedJobId], timeoutMs: 1000 });
+  check('wait() reports already-failed job as reason:"error"', waitedFail.reason === 'error' && /Authentication required/.test(waitedFail.error ?? ''), JSON.stringify(waitedFail));
+
+  // 14. setThreadHooks wires live callbacks & queue.changed fires accurately
+  let progressHookHit = false;
+  setThreadHooks({
+    onProgress: () => {
+      progressHookHit = true;
+    },
+    onRunStart: () => {},
+    onExit: () => {},
+    onForcedStop: () => {},
+    onCompact: () => {},
+  });
+  const hookedAgent = pool.get(c1.key);
+  check('setThreadHooks attaches all live AcpClient callbacks', Boolean(hookedAgent.onRunStart && hookedAgent.onExit && hookedAgent.onForcedStop && hookedAgent.onCompact && hookedAgent.tracker.sink));
+  hookedAgent.tracker.sink('j1', {});
+  check('wired progress hook fires on tracker sink invocation', progressHookHit);
+  setThreadHooks(null);
+
+  const tOps = threadOps({ idleInstanceMs: 60_000 });
+  const origClear = hookedAgent.clearQueue.bind(hookedAgent);
+  const origPromote = hookedAgent.promote.bind(hookedAgent);
+  hookedAgent.clearQueue = () => ({ agent: hookedAgent.name, cleared: 2 });
+  hookedAgent.promote = () => ({ agent: hookedAgent.name, jobId: 'nope', promoted: false });
+  const qEvents = [];
+  const offQ = onEvent((ev) => qEvents.push(ev.event));
+  tOps['thread.queue.clear']({ thread: c1.key });
+  const clearFired = qEvents.includes('queue.changed');
+  qEvents.length = 0;
+  tOps['thread.promote']({ thread: c1.key, jobId: 'nope' });
+  const promoteFalseFired = qEvents.includes('queue.changed');
+  offQ();
+  hookedAgent.clearQueue = origClear;
+  hookedAgent.promote = origPromote;
+  check('thread.queue.clear emits queue.changed when cleared>0 and promote suppresses when promoted=false', clearFired && !promoteFalseFired);
+
+  // 15. events.mjs deduplicates '*' + jobId delivery and cleans up jobId subscription on job.done
+  const evDelivered = [];
+  const fakeSock = { destroyed: false, writableLength: 0, write: (line) => evDelivered.push(JSON.parse(line)) };
+  addClient(fakeSock);
+  subscribe(fakeSock, '*');
+  subscribe(fakeSock, 'job-dedup-1');
+  publish(allocEvent('job.done', { jobId: 'job-dedup-1', agent: c1.key }));
+  check('events.mjs delivers once when socket subscribes to both * and jobId', evDelivered.length === 1, String(evDelivered.length));
+
+  // 16. Pruning >20 ephemeral threads evicts dropped instances from pool (zero pool leak)
+  const wsLeak = join(tmp, 'app-ephemeral-prune');
+  mkdirSync(wsLeak, { recursive: true });
+  const beforePool = pool.size;
+  for (let i = 0; i < 24; i += 1) {
+    await resolveThread({ cwd: wsLeak, cli: 'dsh' });
+  }
+  const leakThreads = listThreads({ cwd: wsLeak });
+  check('pruning >20 ephemeral threads evicts dropped instances from pool', leakThreads.length === 20 && pool.size === beforePool + 20, `threads=${leakThreads.length}, poolDelta=${pool.size - beforePool}`);
+  for (const t of [...leakThreads]) await removeThread(t.key);
 
   await removeThread(e1.key);
   await removeThread(e2.key);

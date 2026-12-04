@@ -19,7 +19,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "import('@harness-bus/agentd/client').then(m => m.connect({ start: false })).then(c => c.call('hello')).then(() => process.exit(0)).catch(() => process.exit(1))"
+          "import('@harness-bus/agentd/client').then(m => m.connect({ spawnOnDemand: false })).then(c => c.call('hello')).then(() => process.exit(0)).catch(() => process.exit(1))"
         ]
       interval: 5s
       timeout: 5s

@@ -142,17 +142,17 @@ export function syncGlobalProvider({ driver, install, piAdapterPath, applied, di
 export function removeGlobalProvider({ driver, install, piAdapterPath, providerId }) {
   const cap = driver?.provider;
   if (!cap || cap.scope !== 'global') return;
+  const applied = cap.apply({ provider: { id: providerId, apiKey: 'placeholder', models: ['m'] }, endpoint: 'https://example.invalid', model: 'm' });
+  if (!applied?.global?.remove) return;
+  if (typeof applied.global.isRegistered === 'function' && !applied.global.isRegistered()) return;
   const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length || !launch.tool) return;
-  const applied = cap.apply({ provider: { id: providerId, apiKey: 'placeholder', models: ['m'] }, endpoint: 'https://example.invalid', model: 'm' });
-  if (applied?.global?.remove) {
-    spawnSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
-      env: { ...process.env, ...applied.env },
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 30_000,
-    });
-  }
+  spawnSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
+    env: { ...process.env, ...applied.env },
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30_000,
+  });
 }
 
 export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
@@ -169,7 +169,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   const base = {
     ...process.env,
     ...launch.env,
-    ...(driver.instanceEnv?.({ id: `provider-test-${type}`, conversationsDir: join(workRoot, 'conv') }) ?? {}),
+    ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
     ...(driver.envFn?.() ?? {}),
     ...(driver.spawnEnv?.({ cwd, mcpServers: [] }) ?? {}),
   };

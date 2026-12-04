@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" width="140" alt="Harness Bus" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
+    <img src="assets/logo.png" width="128" alt="Harness Bus" />
+  </picture>
 </p>
 
 <h1 align="center">Harness Bus</h1>
@@ -9,54 +12,65 @@
 </p>
 
 <p align="center">
-  架构交给 Claude Code、疑难交给 Codex、并行评审拉 DeepSeek 和 Kimi——把各家模型的原生 Harness 连成本地协作总线，任意入口皆可总控派活，保留完整原装实力，告别切窗口复制粘贴与套壳妥协。
+  隐身在后台的本地多模型原生 Harness 协作总线。<br />
+  不造套壳、不换工具，用一条 <code>hbus</code> 命令把本机八款原生 AI 编程工具连成团队，在任意客户端里直接跨端派活与并行会审。
 </p>
 
 ---
 
-大多数多模型编排工具要么造一个通用套壳抹平各家差异，要么做成一个重型桌面软件逼你搬家。
+## 日常怎么用
 
-**Harness Bus** 走的是另一条路：**隐身在后台的本地原生 Harness 运行时与协作总线。** 它不取代你正在使用的任何终端、编辑器或原生客户端，而是通过一条统一命令行（`hbus`）+ 一份极简技能，把本机八款原生工具（Claude Code、Codex、DeepSeek Harness、Kimi Code、MiniMax Code、Antigravity、OpenCode、Pi）连成一个稳定、有记忆、看得见、随时可接管的协作团队。
+![Harness Bus 日常使用一览](assets/usage.png)
 
-![核心理念：保留原生，总线互联](assets/philosophy.png)
+## 为什么不直接裸调另一个 CLI？
 
-## 为什么不能只靠让 AI 裸调另一个 CLI？
+| 裸调另一个 CLI 的痛点 | Harness Bus 的解法 |
+| --- | --- |
+| **一次性失忆**：跑完就销毁，八家会话参数各不相同 | **按需命名工作线（`--topic`）**：同主题无缝续聊并稳稳命中上游提示词缓存，无主题自动开干净线并发 |
+| **动辄卡死翻车**：无头审批挂死、闪断停摆、孤儿僵尸进程 | **四层异常自愈 + 整树回收**：原生协议直连、无头权限对齐、断连退避续跑、超时自动体面转异步 |
+| **日志淹死主会话**：海量思考过程与堆栈灌回总控上下文 | **结论提纯与落盘留档**：精准剥离噪声，返回 3000 字内清晰结论，完整记录归档至 `~/.harness-bus` |
+| **黑盒失控易套娃**：不知跑了几个子代理，甚至互相循环派活 | **透明观测 + 防套娃熔断**：`hbus ps` / `hbus ui` 随时可看可停可接管，默认限深与环路检测加工作区隔离 |
+| **中转渠道反复折腾**：每装一款 CLI 都要单独改配置填密钥 | **一次配置跨端透明注入**：私有权限落盘、接口绝不回显明文，按模型族自动适配思考格式 |
+| **每次重拼角色提示词**：审查、排障、架构标准难以复用 | **6 套内置角色按需注入**：点名 `--role` 由后台直接喂给执行者，支持项目级与全局覆写，不占总控上下文 |
 
-偶尔问一句小问题，裸调 CLI 确实能跑通；但一旦进入真实项目的日常重活，裸调会立刻撞上六堵硬墙——这正是 Harness Bus 存在的理由：
+## 60 秒上手
 
-1. **有连续记忆的命名工作线 vs 一次性失忆**：裸调跑完即销毁，八家会话恢复参数各异极易失忆；Harness Bus 通过常驻池与按需自建的命名工作线（`--topic`），让同一模块的连续开发与排障无缝续聊并稳稳命中上游提示词缓存。
-2. **工业级无头避坑与四层自愈 vs 动辄卡死翻车**：裸调必撞无头沙盒死锁、交互审批挂死、异常中断锁会话、网络闪断半途停摆、超时留孤儿僵尸进程；Harness Bus 通过原生协议（ACP）直连、无头权限对齐、四层异常自愈与整棵子进程树回收，跑重活不翻车。
-3. **守住主代理干净上下文 vs 几万字日志淹死总控**：裸调会把海量思考过程、报错堆栈和终端乱码直接灌回主对话框；Harness Bus 精准分离思考、工具轨迹与最终结论，自动头尾裁剪提纯、完整现场落盘留档。
-4. **可控并行与“看得见、停得住、接得上” vs 彻底黑盒失控**：提供多路并行扇出对比（`hbus fanout`）、跨端防套娃熔断、终端即时状态表（`hbus ps`），以及按需随开随关的左树全展开仪表盘（`hbus ui`），随时切入原装主会话人工接管。
-5. **第三方渠道一次配置跨端透明注入 vs 八端反复折腾**：在本地配一次即可透明注入多款原生工具且不覆盖原账号，并按模型族自动适配思考格式。
-6. **沉淀即插即用的角色与协作打法 vs 每次从头拼提示词**：主技能内置精炼的官方推荐角色菜单与经典协作打法（会诊、交叉会审、架构—实现—独立验收、赛马对照），点名 `--role` 即由后台自动注入细则，不占主总控上下文。
+> **最省心的方式（推荐）**：直接把本仓库或 `harness-bus` 发给你正在用的任意原生编码代理，对它说：**“请按照 `SETUP_FOR_AI.md` 帮我装好并初始化 Harness Bus。”**
 
-## 黄金 60 秒上手
-
-> **动嘴不动手（推荐）**：直接把本仓库或包名发给你正在用的 Claude Code、Codex、Antigravity 等原生代理，对它说：**“请按照 `SETUP_FOR_AI.md` 帮我装好并初始化 Harness Bus。”**
-
-前置：[Node.js](https://nodejs.org)（22+）及本机已登录的任意一款或多款原生编码 CLI。
+前置条件：[Node.js 22+](https://nodejs.org) 以及本机已登录的任意一款或多款原生编码 CLI。
 
 ```bash
-npm install -g harness-bus   # 1. 全局安装（源码开发可在仓库根目录 npm install 后使用 npm run hbus --）
-hbus init                    # 2. 一键体检本机 CLI、分发极简技能、自检守护进程并生成破冰指令
+npm install -g harness-bus   # 1. 全局安装（零运行时依赖单包；源码开发则在仓库根目录 npm install 后用 npm run hbus --）
+hbus init                    # 2. 体检本机 CLI、分发分层技能、自检守护进程并生成破冰指令
 ```
 
-随后直接回到你平时最顺手的客户端，无需改私有配置、无需重启，直接对话即可跨端派活或并行评审。
+完成后直接回到你最顺手的客户端，无需改私有配置、无需重启，直接说话就能派活或拉起多模型会审。
 
-### 常用命令速览（平时也可直接让你的 AI 代劳）
+## 常用命令速览
+
+日常可以让你的 AI 直接代劳，也可以自己在终端随时调用：
 
 ```bash
-hbus list                                                        # 查看本机可用工具、角色与当前目录工作线
-hbus models codex                                                # 查看某款工具实际可用模型、推理强度与适配渠道
-hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"   # 按命名工作线派活（长内容用 --stdin 或 --file）
-hbus fanout --targets claude,codex,dsh --role reviewer "并行评审" # 多模型并行会审并汇总对比
-hbus ps                                                          # 一眼看清全部活跃子代理数量与实时阶段（加 --watch 实时刷新）
-hbus ui                                                          # 随手弹开轻量浏览器仪表盘（左树全展开 · 渠道密钥配置 · 人工接管）
-hbus upgrade                                                     # 一键无痛升级到最新 npm 版本（保留个人选型手册并平滑重启）
-hbus uninstall                                                   # 一秒无痕卸载分发的技能并停止守护进程
+hbus list                                                         # 查看本机可用工具、内置角色与当前目录工作线
+hbus models codex                                                 # 探测某款工具可用模型、推理强度与已适配渠道
+hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在命名工作线上派活（长输入可用 --stdin 或 --file）
+hbus fanout --targets claude,codex,dsh --role reviewer "并行会审"  # 多款原生工具并行会审并汇总对比
+hbus ps                                                           # 一眼看清全部活跃任务与实时阶段（加 --watch 实时刷新）
+hbus ui                                                           # 按需弹开轻量仪表盘（左树全展开 · 渠道密钥配置 · 人工接管）
+hbus upgrade                                                      # 一键平滑升级到最新 npm 版本（保留个人 routing.md 不覆盖）
+hbus uninstall                                                    # 一秒无痕卸载分发的技能并停止后台守护进程
 ```
+
+> 个人偏好可直接写在技能目录下的 `references/routing.md`（写清你习惯把哪类活交给哪个工具和模型），后续运行 `hbus upgrade` 或 `hbus init` 时会自动保留不被覆盖。
+
+## 架构一览
+
+![Harness Bus 架构一览](assets/architecture.png)
+
+- **协作入口（零侵入）**：留在任意原生客户端里直接对话；「一主两辅」分层技能（`SKILL.md` + 可自定义 `references/routing.md` + 实战剧本 `references/playbooks.md`）按需触发，平时零上下文负担。
+- **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名工作线、常驻协议进程池、内置角色与第三方渠道注入、权限防套娃门禁，以及 3000 字裁剪与预写日志账本。
+- **八款原生 Harness（原装实力）**：通过零内部依赖的 8 端驱动层，以原生协议（ACP / RPC）直连本机 **Claude Code、Codex、DeepSeek Harness、Antigravity、Kimi Code、MiniMax Code、OpenCode、Pi**，自动对齐无头权限与思考格式。
 
 ---
 
-[AI 全自动安装指南](SETUP_FOR_AI.md) · [架构设计](ARCHITECTURE.md) · [工程规范](AGENTS.md) · [质量与安全验证报告](reports/report.md)
+[AI 自动安装指南](SETUP_FOR_AI.md) · [架构手册](ARCHITECTURE.md) · [工程红线](AGENTS.md) · [质量与安全报告](reports/report.md)

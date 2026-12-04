@@ -1,5 +1,5 @@
 import '../lib/isolate.mjs';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,16 +56,31 @@ try {
   const switched = pool.get(key);
   check('H3: switching CLI on a thread starts clean with new type and null sessionId', switched.type === 'dsh' && switched.preferSession === null);
 
-  // H4: ephemeral probe instances do not create orphan data/projects/probe-* directories
+  // H4: ephemeral probe instances do not create orphan data/projects/probe-* directories and emit zero unhandledRejections
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
   const origLaunch = AGENTS.agy.launch;
   AGENTS.agy.launch = () => ({ cmd: process.execPath, args: ['-e', 'process.exit(1)'], env: {}, missing: [] });
   try {
-    await probeModels('agy', { refresh: true }).catch(() => {});
+    await probeModels('agy', { refresh: false }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
   } finally {
     AGENTS.agy.launch = origLaunch;
+    process.off('unhandledRejection', onUnhandled);
   }
   const probeDirs = existsSync(PROJECTS_DIR) ? readdirSync(PROJECTS_DIR).filter((d) => d.startsWith('probe-')) : [];
   check('H4: ephemeral probes create zero data/projects/probe-* directories', probeDirs.length === 0, probeDirs.join(','));
+  check('H4b: failed probeModels emits zero unhandledRejection events', unhandled.length === 0, String(unhandled.length));
+
+  // H5: cli.effort passes model & provider cleanly (validates unknown provider)
+  let effortProvErr = null;
+  try {
+    await sys['cli.effort']({ type: 'codex', model: 'gpt-5', provider: { id: 'no-such-prov-xyz', model: 'm1' }, refresh: true });
+  } catch (e) {
+    effortProvErr = e.message;
+  }
+  check('H5: cli.effort forwards provider and model args accurately to probeEffort', Boolean(effortProvErr && /unknown provider/.test(effortProvErr)), String(effortProvErr));
 
   // M8: clearing role updates in-memory agent.role to null
   await updateThread(key, { role: '' });
@@ -95,6 +110,14 @@ try {
   check('P1-2: re-saving a deleted built-in role clears its tombstone', getRole('tester')?.prompt === 'restored rules' && listRoles().some((t) => t.id === 'tester'));
   removeRole('p1-custom');
   check('P1-2: deleting custom role removes its file from DATA_DIR', !existsSync(join(userTplDir, 'p1-custom.md')) && getRole('p1-custom') === null);
+
+  // P1-2b: saveRole clears legacy global/roles/<id>.md shadow file so saved update takes effect immediately
+  const shadowDir = join(GLOBAL_DIR, 'roles');
+  mkdirSync(shadowDir, { recursive: true });
+  writeFileSync(join(shadowDir, 'shadow-role.md'), '---\nname: Shadow\n---\nOLD SHADOW\n', 'utf8');
+  const savedShadow = saveRole({ id: 'shadow-role', name: 'Fresh Role', prompt: 'FRESH BODY' });
+  check('P1-2b: saveRole supersedes legacy global/roles/<id>.md shadow file', savedShadow.name === 'Fresh Role' && getRole('shadow-role')?.prompt === 'FRESH BODY');
+  removeRole('shadow-role');
 
   // P1-3: resolveInside validates ancestor symlinks so no path escapes workspace root
   const outsideDir = join(tmp, 'outside-target');

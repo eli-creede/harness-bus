@@ -31,10 +31,22 @@ export function allocEvent(type, payload = {}) {
   return { id: `${EPOCH}-${seq}`, seq, epoch: EPOCH, event: type, ts: new Date().toISOString(), ...payload };
 }
 
+function deliverTargets(jobId) {
+  const jobSet = subscribers.get(jobId);
+  if (!jobSet || jobSet.size === 0) return allSubscribers;
+  if (allSubscribers.size === 0) return jobSet;
+  const merged = new Set(jobSet);
+  for (const sock of allSubscribers) merged.add(sock);
+  return merged;
+}
+
 function deliver(ev) {
   if (!ev.jobId) return writeAll(clients, ev);
-  if (subscribers.has(ev.jobId)) writeAll(subscribers.get(ev.jobId), ev);
-  if (allSubscribers.size) writeAll(allSubscribers, ev);
+  const targets = deliverTargets(ev.jobId);
+  if (targets.size) writeAll(targets, ev);
+  if (ev.event === 'job.done' || ev.event === 'job.interrupted') {
+    subscribers.delete(ev.jobId);
+  }
 }
 
 export function publish(ev) {
@@ -57,8 +69,8 @@ export function onEvent(fn) {
 
 export function publishEphemeral(jobId, payload) {
   const ev = { event: 'progress', jobId, ts: new Date().toISOString(), ...payload };
-  if (subscribers.has(jobId)) writeAll(subscribers.get(jobId), ev);
-  if (allSubscribers.size) writeAll(allSubscribers, ev);
+  const targets = deliverTargets(jobId);
+  if (targets.size) writeAll(targets, ev);
 }
 
 export function publishLive(event, payload) {

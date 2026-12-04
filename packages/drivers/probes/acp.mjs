@@ -25,7 +25,7 @@ export class AcpProcess {
   }
 
   static start({ cmd, args, env, cwd }) {
-    return new AcpProcess(spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env, cwd }));
+    return new AcpProcess(spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, env, cwd }));
   }
 
   _onData(chunk) {
@@ -41,17 +41,20 @@ export class AcpProcess {
       } catch {
         continue;
       }
-      if (msg.id != null && this.pending.has(msg.id)) {
+      // Method-first routing prevents bidirectional JSON-RPC id collisions (server requests may reuse id=1).
+      if (typeof msg.method === 'string') {
+        if (msg.method === 'session/update') {
+          const u = msg.params?.update;
+          if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.text += u.content.text;
+        } else if (msg.method === 'session/request_permission' && msg.id != null) {
+          const opts = msg.params?.options ?? [];
+          const pick = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? '')) ?? opts[0];
+          this._write({ jsonrpc: '2.0', id: msg.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
+        }
+      } else if (msg.id != null && this.pending.has(msg.id)) {
         const p = this.pending.get(msg.id);
         this.pending.delete(msg.id);
         p.resolve(msg);
-      } else if (msg.method === 'session/update') {
-        const u = msg.params?.update;
-        if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.text += u.content.text;
-      } else if (msg.method === 'session/request_permission' && msg.id != null) {
-        const opts = msg.params?.options ?? [];
-        const pick = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? '')) ?? opts[0];
-        this._write({ jsonrpc: '2.0', id: msg.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
       }
     }
   }
@@ -87,8 +90,20 @@ export class AcpProcess {
       this.child.stdin.end();
     } catch {
     }
-    if (process.platform === 'win32' && this.child.pid) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    else this.child.kill('SIGKILL');
+    if (process.platform === 'win32' && this.child.pid) {
+      spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    } else if (this.child.pid) {
+      try {
+        process.kill(-this.child.pid, 'SIGKILL');
+      } catch {
+        try {
+          this.child.kill('SIGKILL');
+        } catch {
+        }
+      }
+    } else {
+      this.child.kill('SIGKILL');
+    }
     await new Promise((r) => setTimeout(r, 800));
   }
 }

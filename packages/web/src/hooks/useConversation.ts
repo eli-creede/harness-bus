@@ -42,9 +42,13 @@ export function useConversation(thread: ThreadItem | undefined) {
 
   const pullPage = useCallback(async (): Promise<boolean> => {
     const cur = threadRef.current;
+    if (!cur) return false;
+    if (!sessionId.current && !viewingOther && cur.sessionId) {
+      sessionId.current = cur.sessionId;
+    }
     const sid = sessionId.current;
     const g = gen.current;
-    if (!cur || !sid) return false;
+    if (!sid) return false;
     const r = await api<{ entries: TranscriptEntry[]; hasMore?: boolean }>(
       'GET',
       `/api/threads/${enc(cur.key)}/sessions/${enc(sid)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`,
@@ -143,7 +147,7 @@ export function useConversation(thread: ThreadItem | undefined) {
 
     commit();
     return Boolean(r.hasMore) && entries.length > 0;
-  }, []);
+  }, [viewingOther]);
 
   const pull = useCallback(async () => {
     const g = gen.current;
@@ -187,7 +191,28 @@ export function useConversation(thread: ThreadItem | undefined) {
     void load();
   }, [load, version, threadKey]);
 
+  const activeSid = thread?.sessionId ?? null;
+  useEffect(() => {
+    if (!threadKey || viewingOther || !activeSid) return;
+    if (!sessionId.current) {
+      sessionId.current = activeSid;
+      void pull().catch(() => {});
+    }
+  }, [threadKey, viewingOther, activeSid, pull]);
+
   const busy = Boolean(thread?.busy);
+  useEffect(() => {
+    if (busy) return;
+    let changed = false;
+    for (let i = 0; i < itemsRef.current.length; i += 1) {
+      const it = itemsRef.current[i];
+      if (it.kind === 'tool' && it.state === 'run') {
+        itemsRef.current[i] = { ...it, state: 'done', endedAt: it.endedAt ?? it.startedAt };
+        changed = true;
+      }
+    }
+    if (changed) commit();
+  }, [busy]);
   useEffect(() => {
     if (!busy || !threadKey || viewingOther) return;
     const refreshLive = async () => {
@@ -254,6 +279,10 @@ export function useConversation(thread: ThreadItem | undefined) {
         commit();
         if (startedHere) phaseOf('已收到，开始处理');
       } catch (e) {
+        itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
+        const idx = echoed.current.lastIndexOf(text.trim());
+        if (idx >= 0) echoed.current.splice(idx, 1);
+        commit();
         if (startedHere) putTurn(null);
         throw e;
       }

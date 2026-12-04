@@ -1,27 +1,30 @@
-# Harness Bus 2.0 架构手册
+# Harness Bus 架构手册
 
 ## 一、总体拓扑
 
-一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 极简技能）**与**按需随开随关的轻量仪表盘（Web）**，向下通过原生协议（ACP / RPC 适配层）驱动**八款原生编码 Harness**。
+![Harness Bus 架构一览](assets/architecture.png)
+
+一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主两辅分层技能）**与**按需随开随关的轻量仪表盘（Web）**，向下通过原生协议（ACP / RPC 适配层）驱动**八款原生编码 Harness**。
 
 ```
-┌───────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
-│ 唯一主入口：hbus 统一命令行 + 极简技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
-│ · 高频协作：list / run / fanout / tail     │    │   ── /api + SSE ──► backend（单进程静态托管）│
-│             wait / cancel                 │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
-│ · 运维观测：init / ps / ui / provider      │    │                                           │
-│             doctor / logs / restart / stop│    │                                           │
-└─────────────────────┬─────────────────────┘    └─────────────────────┬─────────────────────┘
-                      │                                                │
-                      └───────────────────────┬────────────────────────┘
-                                              │ 本地命名管道 / Unix Socket（@harness-bus/agentd/client）
-                                              ▼
+┌───────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
+│ 唯一主入口：hbus 统一命令行 + 分层技能          │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
+│ · 高频协作：list / models / run / fanout       │    │   ── /api + SSE ──► backend（单进程静态托管）│
+│             tail / wait / cancel / role       │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
+│ · 运维升级：init / ps / ui / provider / doctor │    │                                           │
+│             logs / restart / stop / upgrade   │    │                                           │
+│             uninstall                         │    │                                           │
+└───────────────────────┬───────────────────────┘    └─────────────────────┬─────────────────────┘
+                        │                                                  │
+                        └────────────────────────┬─────────────────────────┘
+                                                 │ 本地命名管道 / Unix Socket（@harness-bus/agentd/client）
+                                                 ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
 │ agentd（单例常驻守护进程，按需后台自启，空闲回收，有在途任务拒绝停机）                              │
 │                                                                                               │
 │  · core/threads    工作目录防逃逸、按需自建命名工作线（中文/英文 topic）、临时并发工作线、换型    │
 │  · core/pool       AcpClient 常驻进程池（串行排队、活跃会话集、渠道热注入、断连与僵尸锁自愈）     │
-│  · core/prompts    精简执行者基础守则 + 6 套官方内置角色 + 项目/全局三级覆盖                    │
+│  · core/prompts    精简执行者基础守则 + 6 套官方内置角色 + 工作区/全局多级覆盖                    │
 │  · core/providers  第三方兼容渠道一次配置、跨多端透明注入、模型族思考格式推导与明文脱敏          │
 │  · core/records    会话转录 JSONL、预写日志（journal）、长回复头尾裁剪、审计与 Prometheus 指标  │
 │  · daemon/         精简 4 模块操作表（threads / run / providers / system）、受管子代理护栏、事件环│
@@ -31,11 +34,11 @@
    mcode        dsh       opencode    claude       codex        pi         kimi        agy
 ```
 
-### 为什么采用「统一命令行 + 极简技能」直连单例守护进程
-1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用，配合一份跨端标准的极简 `SKILL.md` 按需触发；
+### 为什么采用「统一命令行 + 分层技能」直连单例守护进程
+1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用，配合一主两辅渐进式技能（精简主导航 `SKILL.md` + 可自定义且升级不覆盖的 `references/routing.md` + 按需读取的 `references/playbooks.md`）按需触发；
 2. **原生继承子进程环境与工作目录**：命令行子进程天然携带当前目录与 `HARNESS_BUS_MANAGED_AGENT` 标记，实现免建项委托、防套娃成环与受管子代理权限隔离；
 3. **超时自动体面转异步**：`hbus run` 默认短时同步等待（90s），超时绝不取消后台任务，体面退出并返回 `jobId` 与当前阶段，随后由 `hbus wait` / `hbus tail` 零延迟事件收结果；
-4. **单包零依赖发行**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `harness-bus`（提供 `hbus` 与 `harness-bus` 命令）。
+4. **单包零依赖发行与无打扰更新**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键升级与技能刷新。
 
 ---
 
@@ -43,10 +46,10 @@
 
 | 包名 | 入口 | 职责边界 |
 | --- | --- | --- |
-| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖驱动层：八款原生 CLI 一工具一文件，封装启动命令、无头沙盒对齐、规则注入、第三方渠道配置生成与用量读取 |
+| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖驱动层：八款原生 CLI 一工具一文件，封装启动命令、无头沙盒对齐、规则注入、第三方渠道配置生成、模型探活与用量读取 |
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包与独立二进制版本 |
-| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程、管道客户端、`hbus` 统一命令行与官方极简技能分发器 |
-| `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关，执行 `Host`/`Origin` 校验并支持单进程静态托管 `web/dist` |
+| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程、管道客户端、`hbus` 统一命令行、分层技能分发器与平滑升级器 |
+| `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关，执行 `Host`/`Origin` 校验、守护进程断线自动重连并支持单进程静态托管 `web/dist` |
 | `@harness-bus/web` | `packages/web/src/main.tsx` | 左树全展开极简实时仪表盘：全局透视各目录活跃工作线、人工插话接管与强停、第三方渠道与角色管理 |
 
 ### `packages/agentd/core` 单向有向无环依赖（由 `layers-test.mjs` 静态守卫）
@@ -64,15 +67,15 @@ core/base + prompts + records + env + providers + pool ◄── threads
 
 - **按需自建、去固定席位**：不再要求手工建项目或固定席位。派活时以当前工作目录 `cwd` 自动归一化归属 `workspaceId`；
 - **命名工作线（`--topic`）**：同目录首次提及主题名（支持中英文）自动建线并落盘 `workspaces/<wsId>/threads.json`，后续同模块连续问题点名同一主题即自动命中原装原生会话续聊、稳稳命中上游提示词缓存；忙碌时自动排队；
-- **一次性临时工作线**：不传 `--topic` 自动创建内存临时工作线支持同目录并发扇出，空闲超时自动回收；
-- **换工具简洁策略**：工作线原地切换 CLI 时停旧进程、清空旧 `sessionId`、新工具开干净会话，旧转录日志保留在磁盘供查；
-- **三级角色覆写**：工作区 `.harness-bus/roles/<id>.md` → 用户全局 `~/.harness-bus/global/templates/<id>.md`（或 `roles/`）→ 官方 6 套内置角色，点名 `--role` 由守护进程自动注入执行者，不占总控上下文。
+- **一次性临时工作线**：不传 `--topic` 自动创建临时工作线支持同目录并发扇出，近期最多保留 20 条（24 小时）供仪表盘复盘，超出上限或空闲超时自动停机并从进程池与内存转录缓存同步回收；
+- **换工具简洁策略**：工作线原地切换 CLI 时停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净会话，旧转录日志保留在磁盘供查；
+- **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 全局 `~/.harness-bus/global/templates/<id>.md` → 官方 6 套内置角色；通过接口或网页保存角色时原子写入 `global/templates/` 并自动清理 `global/roles/` 中同名旧文件，避免旧文件遮蔽更新；点名 `--role` 由守护进程自动注入执行者，不占总控上下文。
 
 ---
 
 ## 四、高可靠底层机制（完整继承与加固）
 
-1. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 优先分流含 `method` 的入站帧（如权限审批），再匹配挂起响应，避免双向编号碰撞；
+1. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 与驱动探活层 `probes/acp.mjs` 均优先分流含 `method` 的入站帧（如权限审批），再匹配挂起响应，避免双向编号碰撞；
 2. **四层异常自愈**：僵尸会话锁自动重启重挂载、上游闪断指数退避续跑、纯思考/伪文本工具调用半途停摆自动追问、软硬双阶段超时（15s 宽限 + `killTree` 整树回收 + 3 次熔断）；
 3. **预写日志崩溃对账**：未闭合任务重启仅记 `interrupted` 通知，绝不后台静默重投带副作用的编码任务；
-4. **安全与可观测**：受管子代理 fail-closed 护栏 + `audit.jsonl` 审计 + Prometheus 指标 + 重复越权告警。
+4. **安全隔离与运行防阻塞**：受管子代理 fail-closed 护栏（含工作区作用域锁定、禁止修改已有命名线与防越权升级/重启）+ `audit.jsonl` 审计 + Prometheus 指标与重复越权告警；Windows 本地管道按 `AGENTD_DATA_DIR` 自动哈希隔离；事件广播对通配与按任务订阅自动去重并在任务完结时回收订阅表；全局作用域渠道删除前先核验 `isRegistered()`，未注册时直接跳过不阻塞守护进程。

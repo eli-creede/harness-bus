@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { instanceIdOf, projectPath } from '../base/index.mjs';
+import { instanceIdOf, projectDir, projectPath } from '../base/index.mjs';
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._~-]/g, '_');
 const dirFor = (instance) => projectPath(instance, 'transcripts', safe(instanceIdOf(instance)));
@@ -112,4 +112,11 @@ export function readTranscript(instance, sessionId, { afterSeq = 0, limit = 200,
     });
   }
   return { agent: instance, sessionId, recorded: true, total, entries, hasMore: total - after > max };
+}
+
+export function forgetTranscripts(project) {
+  const prefix = projectDir(project);
+  for (const key of indexes.keys()) {
+    if (key.startsWith(prefix)) indexes.delete(key);
+  }
 }
