@@ -1,0 +1,52 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for secret scan)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify tag matches package.json version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          echo "Tag version: $TAG_VER | package.json version: $PKG_VER"
+          test "$TAG_VER" = "$PKG_VER"
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Run security & core quality gate
+        run: npm run check
+
+      - name: Run web typecheck & backend API tests
+        run: |
+          npm run typecheck -w @harness-bus/web
+          npm test -w @harness-bus/backend
+
+      - name: Build standalone release package
+        run: npm run release:build
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        run: npm install -g npm@latest
+
+      - name: Publish @leavewhite9088/harness-bus to npm via Trusted Publishing
+        run: npm publish ./dist-pkg --provenance --access public --registry=https://registry.npmjs.org
