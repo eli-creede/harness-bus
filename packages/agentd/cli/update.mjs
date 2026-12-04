@@ -4,9 +4,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PACKAGE_NAME = 'harness-bus';
+export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}/latest`;
+const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}`;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HBUS_ENTRY = join(HERE, 'hbus.mjs');
 
@@ -113,7 +113,7 @@ export async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = 
   const isCustomFetch = typeof fetchImpl === 'function';
   const doFetch = isCustomFetch ? fetchImpl : globalThis.fetch;
   const regBase = (process.env.npm_config_registry || '').replace(/\/+$/, '');
-  const targetUrl = url || process.env.HBUS_UPDATE_URL || (regBase ? `${regBase}/${PACKAGE_NAME}/latest` : DEFAULT_REGISTRY_URL);
+  const targetUrl = url || process.env.HBUS_UPDATE_URL || (regBase ? `${regBase}/${PACKAGE_NAME}` : DEFAULT_REGISTRY_URL);
 
   let directErr = 'fetch unavailable';
   if (typeof doFetch === 'function') {
@@ -127,7 +127,12 @@ export async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = 
       });
       if (res.ok) {
         const data = await res.json();
-        const latest = typeof data?.version === 'string' ? data.version.trim() : '';
+        const latest =
+          typeof data?.['dist-tags']?.latest === 'string'
+            ? data['dist-tags'].latest.trim()
+            : typeof data?.version === 'string'
+              ? data.version.trim()
+              : '';
         if (parseSemver(latest)) return { ok: true, latest };
         directErr = 'invalid version payload';
       } else {

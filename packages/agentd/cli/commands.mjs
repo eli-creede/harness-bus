@@ -14,9 +14,9 @@ const MONO_ROOT = dirname(dirname(AGENTD_ROOT));
 function readCurrentVersion() {
   try {
     const pkg = JSON.parse(readFileSync(join(AGENTD_ROOT, 'package.json'), 'utf8'));
-    return pkg.version || '2.0.0';
+    return pkg.version || '0.2.0';
   } catch {
-    return '2.0.0';
+    return '0.2.0';
   }
 }
 

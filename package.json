@@ -1,14 +1,14 @@
 {
   "name": "harness-bus",
-  "version": "2.0.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Local runtime and protocol bus uniting native AI coding harnesses via unified CLI (hbus), minimal skill, and optional lightweight dashboard.",
+  "description": "Stay in your favorite AI coding CLI and summon other local native CLIs for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.",
   "workspaces": [
     "packages/*"
   ],
   "bin": {
-    "hbus": "./packages/agentd/cli/hbus.mjs",
-    "harness-bus": "./packages/agentd/cli/hbus.mjs"
+    "hbus": "packages/agentd/cli/hbus.mjs",
+    "harness-bus": "packages/agentd/cli/hbus.mjs"
   },
   "scripts": {
     "hbus": "node packages/agentd/cli/hbus.mjs",

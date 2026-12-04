@@ -10,7 +10,7 @@ const RAW_BASE = `https://raw.githubusercontent.com/${REPO_SLUG}/${REPO_BRANCH}`
 const BLOB_BASE = `https://github.com/${REPO_SLUG}/blob/${REPO_BRANCH}`;
 
 const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const version = rootPkg.version || '2.0.0';
+const version = rootPkg.version || '0.2.0';
 
 const webDist = join(ROOT, 'packages', 'web', 'dist');
 if (!existsSync(join(webDist, 'index.html'))) {
@@ -108,9 +108,9 @@ writeFileSync(
 );
 
 const releasePkg = {
-  name: 'harness-bus',
+  name: '@leavewhite9088/harness-bus',
   version,
-  description: 'Local runtime & protocol bus uniting native AI coding harnesses (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi) via a unified CLI (hbus) and minimal skill.',
+  description: 'Stay in your favorite AI coding CLI and summon other local native CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.',
   type: 'module',
   author: 'leaveWhite9088',
   license: 'MIT',
@@ -123,9 +123,13 @@ const releasePkg = {
     url: `https://github.com/${REPO_SLUG}/issues`,
   },
   engines: { node: '>=22.0.0' },
+  publishConfig: {
+    registry: 'https://registry.npmjs.org',
+    access: 'public',
+  },
   bin: {
-    hbus: './bin/hbus.mjs',
-    'harness-bus': './bin/hbus.mjs',
+    hbus: 'bin/hbus.mjs',
+    'harness-bus': 'bin/hbus.mjs',
   },
   keywords: [
     'harness-bus',

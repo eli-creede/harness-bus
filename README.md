@@ -8,12 +8,18 @@
 <h1 align="center">Harness Bus</h1>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2b6cb0&label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-187c6c" alt="Node.js 22+" /></a>
+  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+</p>
+
+<p align="center">
   <strong>模型自己的 Harness，总是最适合自己的。</strong>
 </p>
 
 <p align="center">
-  隐身在后台的本地多模型原生 Harness 协作总线。<br />
-  不造套壳、不换工具，用一条 <code>hbus</code> 命令把本机八款原生 AI 编程工具连成团队，在任意客户端里直接跨端派活与并行会审。
+  留在你最顺手的 AI 编程客户端里，一句话调度本机多款原生 CLI 接力排障、并行会审或长线开发——<br />
+  完整保留各家原装实力，告别切窗口复制粘贴与套壳妥协。
 </p>
 
 ---
@@ -35,14 +41,18 @@
 
 ## 60 秒上手
 
-> **最省心的方式（推荐）**：直接把本仓库或 `harness-bus` 发给你正在用的任意原生编码代理，对它说：**“请按照 `SETUP_FOR_AI.md` 帮我装好并初始化 Harness Bus。”**
+> **最省心的方式（推荐）**：直接把 npm 包名 **`@leavewhite9088/harness-bus`** 或本仓库链接发给你正在用的任意原生编码代理，对它说：**“请帮我安装并按 `SETUP_FOR_AI.md` 初始化 npm 包 `@leavewhite9088/harness-bus`。”**
+
+**已正式发布至 npm 官方仓库**：[`@leavewhite9088/harness-bus`](https://www.npmjs.com/package/@leavewhite9088/harness-bus)（零运行时依赖单包，无需克隆源码；装完后命令仍是简短的 `hbus`）。
 
 前置条件：[Node.js 22+](https://nodejs.org) 以及本机已登录的任意一款或多款原生编码 CLI。
 
 ```bash
-npm install -g harness-bus   # 1. 全局安装（零运行时依赖单包；源码开发则在仓库根目录 npm install 后用 npm run hbus --）
-hbus init                    # 2. 体检本机 CLI、分发分层技能、自检守护进程并生成破冰指令
+npm install -g @leavewhite9088/harness-bus   # 1. 全局安装公开 npm 包（若镜像源暂未同步，可加 --registry=https://registry.npmjs.org）
+hbus init                                    # 2. 体检本机 CLI、分发分层技能、自检守护进程并生成破冰指令
 ```
+
+> 源码开发模式：克隆仓库后在根目录执行 `npm install`，后续使用 `npm run hbus -- <子命令>`。
 
 完成后直接回到你最顺手的客户端，无需改私有配置、无需重启，直接说话就能派活或拉起多模型会审。
 

@@ -8,7 +8,7 @@
 
 ## 执行前必守的三条准则
 
-1. **优先零折腾路径**：优先全局安装公开包 `harness-bus`（若当前处于本地开发仓库，则使用仓库内 `npm install` + `npm run hbus --`）。
+1. **优先零折腾路径**：Harness Bus 已正式发布公开 npm 包 [`@leavewhite9088/harness-bus`](https://www.npmjs.com/package/@leavewhite9088/harness-bus)（零运行时依赖单包，装完即提供 `hbus` 命令），默认直接全局安装公开包，无需克隆仓库；仅当当前本身处于本地源码开发目录时，才使用仓库内 `npm install` + `npm run hbus --`。
 2. **第三方渠道安全提醒**：若用户需要配置第三方兼容 API 渠道，默认优先推荐通过 `hbus ui` 在本地浏览器安全录入；如用户希望直接在对话中配置，可使用 `hbus provider add` 完成，但**严禁在回复中回显任何明文 API Key**。
 3. **不擅自替用户安装全局 CLI 或消耗模型额度**：体检只做离线只读探测；发现某款原生 CLI 尚未登录时，给出清晰官方登录提示交由用户完成浏览器授权。
 
@@ -23,13 +23,15 @@ node -v
 ```
 - 要求 **Node.js 22+**。若未安装或版本过低，暂停并提醒用户先升级 Node.js 22+。
 
-### 第 2 步：安装 `harness-bus`（二选一）
+### 第 2 步：安装公开 npm 包 `@leavewhite9088/harness-bus`（二选一）
 
-- **标准公开包方式（推荐，无需克隆源码）**：
+- **标准公开包方式（推荐，已上架 npm，无需克隆源码）**：
   ```bash
-  npm install -g harness-bus
+  npm install -g @leavewhite9088/harness-bus
   ```
-- **源码仓库方式（若你当前就在克隆下来的仓库目录内）**：
+  > 若用户本机配置了第三方镜像源且提示 `404`（刚发新版尚未同步），自动改用官方源重试：
+  > `npm install -g @leavewhite9088/harness-bus --registry=https://registry.npmjs.org`
+- **源码仓库方式（仅当你当前就在克隆下来的仓库目录内）**：
   ```bash
   npm install
   npm run build -w @harness-bus/web
@@ -74,4 +76,4 @@ hbus init --json
 | 检查或一键平滑升级到最新公开版（保留个人选型手册） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启 | `hbus logs` / `hbus restart` |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |
-| 一秒无痕卸载（清理全部分发技能并停机） | `hbus uninstall`（若全局装包可再执行 `npm uninstall -g harness-bus`） |
+| 一秒无痕卸载（清理全部分发技能并停机） | `hbus uninstall`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |
