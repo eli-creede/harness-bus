@@ -8,10 +8,10 @@ console.log('\n=== daemon load ===\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const { appendEntry, readTranscript } = await import('../../core/records/transcripts.mjs');
-const { projectPath, projectDir } = await import('../../core/base/index.mjs');
+const { workspacePath, workspaceDir } = await import('../../core/base/index.mjs');
 const inst = 'demo~worker';
 const sid = 's1';
-const file = join(projectPath(inst, 'transcripts', 'worker'), `${sid}.jsonl`);
+const file = join(workspacePath(inst, 'transcripts', 'worker'), `${sid}.jsonl`);
 const naive = (afterSeq = 0, limit = 200, tail = false) => {
   const max = Math.min(Math.max(Number(limit) || 200, 1), 1000);
   const all = [];
@@ -60,25 +60,21 @@ check('a file that was replaced by a shorter one is read again from the start', 
 check('an unknown session says it was not recorded', readTranscript(inst, 'nope').recorded === false);
 
 const store = await import('../../core/pool/support/index.mjs');
-const path = join(projectDir('demo'), 'session-labels.json');
-store.noteSession(inst, 'probe', { label: 'p' });
-store.flushStore();
-check('the store file exists after a flush', existsSync(path), path);
-rmSync(path, { force: true });
+const legacyLabelsPath = join(workspaceDir('demo'), 'session-labels.json');
 for (let i = 0; i < 200; i += 1) store.noteSession(inst, 's1', { context: { used: i, size: 1000, percent: i / 10 } });
-check('200 changes in a row are not 200 writes: the file waits', !existsSync(path));
-store.flushStore();
-check('and one write has the last figure', JSON.parse(readFileSync(path, 'utf8'))[inst].s1.context.used === 199);
-rmSync(path, { force: true });
-store.noteSession(inst, 's1', { context: { used: 199, size: 1000, percent: 19.9 } });
-store.flushStore();
-check('a figure that did not change writes nothing', !existsSync(path));
-store.noteSession(inst, 's1', { label: 'Talk' });
-await sleep(700);
-check('a change is written by itself a little later', existsSync(path) && JSON.parse(readFileSync(path, 'utf8'))[inst].s1.label === 'Talk');
+check(
+  'in-memory session cache keeps latest context without writing session-labels.json',
+  store.saved(inst, 's1')?.context?.used === 199 && !existsSync(legacyLabelsPath) && typeof store.saveStore === 'undefined' && typeof store.flushStore === 'undefined',
+);
+store.forgetProject('demo');
+store.seedContexts([{ agent: inst, sessionId: 's1', context: { used: 400, size: 1000, percent: 40 } }]);
+check(
+  'seedContexts restores context usage into memory from receipts without touching disk',
+  store.saved(inst, 's1')?.context?.percent === 40 && !existsSync(legacyLabelsPath),
+);
 
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
-const log = join(projectPath(inst, 'runs'), 'job.log');
+const log = join(workspacePath(inst, 'runs'), 'job.log');
 mkdirSync(dirname(log), { recursive: true });
 writeFileSync(log, '');
 for (let i = 0; i < 500; i += 1) appendLog(log, `piece ${i}\n`);

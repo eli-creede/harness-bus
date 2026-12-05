@@ -1,11 +1,11 @@
 import { join } from 'node:path';
-import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
+import { GLOBAL_DIR, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
 
-export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, mcpServers = [], provider = null, ephemeral = false }) {
+export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, ephemeral = false }) {
   const base = AGENTS[type];
   if (!base) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (!cwd || typeof cwd !== 'string') throw new Error('an instance needs a directory (cwd)');
@@ -15,7 +15,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
         id,
         sessionsDir: ephemeral
           ? join(GLOBAL_DIR, 'probe', `${type}-sessions`, id)
-          : projectPath(id, `${type}-sessions`, instanceIdOf(id)),
+          : workspacePath(id, `${type}-sessions`, instanceIdOf(id)),
       })
     : {};
   const spec = {
@@ -26,8 +26,8 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     sessionId,
     onSession,
     systemPrompt,
-    mcpServers,
     provider,
+    ephemeral: Boolean(ephemeral),
     project,
     shortId,
     role,
