@@ -27,6 +27,7 @@ const {
   parseArgv,
   statusSkills,
   uninstallSkills,
+  updateCacheFile,
 } = await import('../../cli/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
@@ -116,11 +117,33 @@ try {
 
   const removed = uninstallSkills({ homeDir: fakeHome });
   check(
-    'uninstallSkills removes every installed skill folder without leaving remnants',
-    removed.filter((r) => r.removed).length === 3 &&
+    'uninstallSkills removes every installed skill folder without leaving remnants when custom.md is untouched',
+    removed.filter((r) => r.removed && !r.customPreserved).length === 3 &&
       !existsSync(join(fakeHome, '.claude', 'skills', 'harness-bus')) &&
       !existsSync(join(fakeHome, '.codex', 'skills', 'harness-bus')) &&
       !existsSync(join(fakeHome, '.agents', 'skills', 'harness-bus')),
+  );
+
+  // When user customized references/custom.md, default uninstall preserves it while removing official skill files; purgeCustom removes everything
+  installSkills({ homeDir: fakeHome });
+  writeFileSync(claudeCustom, '# User Personal Rules\nPrefer codex for Go.\n', 'utf8');
+  const keepCustomRemoved = uninstallSkills({ homeDir: fakeHome });
+  const claudeKeepRow = keepCustomRemoved.find((r) => r.id === 'claude');
+  check(
+    'uninstallSkills preserves customized references/custom.md by default while removing official skill files',
+    claudeKeepRow?.removed === true &&
+      claudeKeepRow?.customPreserved === true &&
+      !existsSync(join(fakeHome, '.claude', 'skills', 'harness-bus', 'SKILL.md')) &&
+      !existsSync(claudeRouting) &&
+      !existsSync(claudePlaybooks) &&
+      existsSync(claudeCustom) &&
+      readFileSync(claudeCustom, 'utf8').includes('Prefer codex for Go.'),
+    JSON.stringify(claudeKeepRow),
+  );
+  const purged = uninstallSkills({ homeDir: fakeHome, purgeCustom: true });
+  check(
+    'uninstallSkills with purgeCustom=true deletes customized references/custom.md and removes skill folder cleanly',
+    purged.find((r) => r.id === 'claude')?.removed === true && !existsSync(join(fakeHome, '.claude', 'skills', 'harness-bus')),
   );
 } finally {
   rmSync(fakeHome, { recursive: true, force: true });
@@ -381,7 +404,16 @@ try {
     };
     const t0 = 1_700_000_000_000;
     const firstCheck = await checkForUpdate({ currentVersion: '2.0.0', dataDir: updDir, now: t0, fetchImpl: mockFetch });
-    check('checkForUpdate detects newer version and caches it', firstCheck.ok && firstCheck.hasUpdate && firstCheck.latest === '2.1.0' && fetchCalls === 1);
+    check(
+      'checkForUpdate detects newer version and caches it inside global/update-check.json',
+      firstCheck.ok &&
+        firstCheck.hasUpdate &&
+        firstCheck.latest === '2.1.0' &&
+        fetchCalls === 1 &&
+        updateCacheFile(updDir) === join(updDir, 'global', 'update-check.json') &&
+        existsSync(join(updDir, 'global', 'update-check.json')) &&
+        !existsSync(join(updDir, 'update-check.json')),
+    );
 
     const secondCheck = await checkForUpdate({ currentVersion: '2.0.0', dataDir: updDir, now: t0 + 60_000, fetchImpl: mockFetch });
     check('checkForUpdate uses 24h cache without hitting network again', secondCheck.ok && secondCheck.fromCache && secondCheck.hasUpdate && fetchCalls === 1);
@@ -425,9 +457,12 @@ try {
 
   const helpRes = runHbus(['--help']);
   check(
-    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, effort, timeout, models, and upgrade',
+    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, recover, fanout --provider/--dir, effort, timeout, models, and upgrade',
     helpRes.status === 0 &&
       helpRes.stdout.includes('hbus run') &&
+      helpRes.stdout.includes('hbus recover') &&
+      helpRes.stdout.includes('--provider') &&
+      helpRes.stdout.includes('--dir') &&
       helpRes.stdout.includes('-C') &&
       helpRes.stdout.includes('HBUS_CWD') &&
       helpRes.stdout.includes('--sync-wait') &&
@@ -448,6 +483,12 @@ try {
 
   const blockedRestart = runHbus(['restart'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
   check('managed child agent cannot invoke hbus restart', blockedRestart.status !== 0 && /受管子代理不允许/.test(blockedRestart.stderr + blockedRestart.stdout));
+
+  const blockedRecover = runHbus(['recover', 'core'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+  check('managed child agent cannot invoke hbus recover', blockedRecover.status !== 0 && /受管子代理不允许/.test(blockedRecover.stderr + blockedRecover.stdout));
+
+  const missingRecover = runHbus(['recover']);
+  check('hbus recover without target exits 2 cleanly', missingRecover.status === 2, missingRecover.stderr);
 
   const missingRoleShow = runHbus(['role', 'show']);
   check('hbus role show without id exits 2 cleanly without querying undefined', missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr), missingRoleShow.stderr);

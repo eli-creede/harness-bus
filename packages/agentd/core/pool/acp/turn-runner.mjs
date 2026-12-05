@@ -54,14 +54,14 @@ async function restartProcessForRecovery(client, sessionId, cwd) {
   await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
 }
 
-async function promptTurn(client, promptText, timeoutMs, run = client.run) {
+async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       return await client._request(
         'session/prompt',
         { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
-        { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+        { timeoutMs: hardCapMs, idleMs: timeoutMs, toolLimitMs },
       );
     } catch (err) {
       lastErr = err;
@@ -76,7 +76,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run) {
           return await client._request(
             'session/prompt',
             { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
-            { timeoutMs: MAX_RUN_MS, idleMs: timeoutMs },
+            { timeoutMs: hardCapMs, idleMs: timeoutMs, toolLimitMs },
           );
         }
         throw err;
@@ -89,11 +89,11 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run) {
   throw lastErr;
 }
 
-async function promptWithRecovery(client, run, promptText, { timeoutMs, meta }) {
+async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimitMs = null, hardCapMs = MAX_RUN_MS, meta }) {
   let currentPrompt = promptText;
   for (;;) {
     try {
-      return await promptTurn(client, currentPrompt, timeoutMs, run);
+      return await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
     } catch (err) {
       const retries = run.netRetries ?? 0;
       const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0);
@@ -108,9 +108,10 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, meta }) 
       if (!canRecover) throw err;
       run.netRetries = retries + 1;
       run.netRetried = true;
+      const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const baseWait = retries === 0 ? 2000 : 5000;
       const waitMs = Math.min(baseWait, Math.max(60, Math.floor(timeoutMs / 5)));
-      log(`[${client.name}] transient stream drop (${err.message}); continuing (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
+      log(`[${client.name}] transient stream drop (${err.message}); ${hadProgress ? 'continuing' : 'retrying original prompt'} (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
       client.tracker.flushPieces(run);
       client.tracker.closeOpenTools(run, err.message);
       await new Promise((r) => setTimeout(r, waitMs));
@@ -124,27 +125,30 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, meta }) 
         role: 'user',
         jobId: run.jobId,
         ...meta,
-        text: `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`,
+        text: hadProgress
+          ? `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`
+          : `（网络闪断自动重试 ${run.netRetries}/${MAX_NET_RETRIES}）首轮请求尚未产出，正在重发原始任务…`,
         model: run.model,
       });
       client.tracker.lastKind = null;
       client.tracker.textMark = client.tracker.streamedText.length;
-      currentPrompt = NET_CONTINUE;
+      currentPrompt = hadProgress ? NET_CONTINUE : promptText;
     }
   }
 }
 
 // Some CLIs reply without stopReason while tools are still executing; wait until stream and open tools go quiet.
-export async function waitUntilQuiet(client, run, idleMs) {
+export async function waitUntilQuiet(client, run, idleMs, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
   const started = Date.now();
-  while (client.child && client.run === run && !run.cancelRequested && Date.now() - started < MAX_RUN_MS) {
+  const toolWait = Math.min(hardCapMs, toolLimitMs ?? idleMs);
+  while (client.child && client.run === run && !run.cancelRequested && Date.now() - started < hardCapMs) {
     const q = client.tracker.quiet();
-    if (q.forMs >= (q.waitingOnTool ? idleMs : QUIET_MS)) return;
+    if (q.forMs >= (q.waitingOnTool ? toolWait : QUIET_MS)) return;
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
 
-async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
+async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hardCapMs = MAX_RUN_MS, meta, display }) {
   run.promptSent = true;
   appendEntry(client.name, client.sessionId, {
     role: 'user',
@@ -153,8 +157,8 @@ async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
     text: display ?? text,
     model: run.model,
   });
-  let res = await promptWithRecovery(client, run, text, { timeoutMs, meta });
-  if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs);
+  let res = await promptWithRecovery(client, run, text, { timeoutMs, toolLimitMs, hardCapMs, meta });
+  if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
     const cliErr = client.spec.driver.turnError({ sessionId: client.sessionId, env: client.spawnedEnv, sinceMs: run.startedAt });
     if (cliErr) {
@@ -191,7 +195,7 @@ async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
     client.tracker.lastKind = null;
     client.tracker.textMark = client.tracker.streamedText.length;
     try {
-      res = await promptWithRecovery(client, run, NUDGE[whyAfterSettle], { timeoutMs, meta });
+      res = await promptWithRecovery(client, run, NUDGE[whyAfterSettle], { timeoutMs, toolLimitMs, hardCapMs, meta });
     } catch (err) {
       if (BUSY_CONFLICT_RE.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0)) {
         log(`[${client.name}] session stayed busy on nudge (${err.message}); preserving partial work`);
@@ -199,7 +203,7 @@ async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
       }
       throw err;
     }
-    if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs);
+    if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   }
   run.unfinished = nudgeable && client.child && client.run === run && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
   return res;

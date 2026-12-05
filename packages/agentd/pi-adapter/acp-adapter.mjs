@@ -90,7 +90,7 @@ class AdapterPi extends PiRpc {
     this.sessionFile = null;
     this.activeAcpId = null;
 
-    const args = [PI_CLI, '--mode', 'rpc', '--no-mcp', '--no-extensions', '--session-dir', SESSION_DIR];
+    const args = [PI_CLI, '--mode', 'rpc', '--session-dir', SESSION_DIR];
     if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) args.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
     log(`spawning pi rpc (cwd=${this.cwd})`);
     this.start({ cmd: NODE_BIN, args, cwd: this.cwd, env: process.env });
@@ -117,7 +117,7 @@ class AdapterPi extends PiRpc {
     }
   }
 
-  command(type, params = {}, timeoutMs = 300_000) {
+  command(type, params = {}, timeoutMs = 60_000) {
     return super.command(type, params, timeoutMs);
   }
 }

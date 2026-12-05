@@ -17,24 +17,27 @@ export function spawnProcess(client) {
   revokeManagedTokens(client.name);
   const { token: managedToken } = issueManagedToken(client.name);
   try {
+    const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
     let env = {
       ...process.env,
       ...l.env,
       ...(client.spec.env ?? {}),
-      ...(client.spec.envFn?.() ?? {}),
+      ...(!choice ? (client.spec.envFn?.() ?? {}) : {}),
       ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, model: client.preferModel }) ?? {}),
       ...inj.env,
       // Marks managed child processes so Harness Bus daemon attests identity and enforces delegation guards.
       HARNESS_BUS_MANAGED_AGENT: client.name,
       HARNESS_BUS_MANAGED_TOKEN: managedToken,
     };
-    const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
     let extraArgs = [];
     if (choice) {
-      const prov = providerForSpawn({ driver, name: client.name, choice, env, ephemeral: Boolean(client.spec.ephemeral) });
-      env = { ...env, ...prov.env };
+      const prov = providerForSpawn({ driver, name: client.name, choice, env, probe: Boolean(client.spec.probe) });
+      for (const [k, v] of Object.entries(prov.env ?? {})) {
+        if (v === undefined || v === null) delete env[k];
+        else env[k] = v;
+      }
       extraArgs = prov.args;
-      if (prov.model) client.preferModel = prov.model;
+      client.preferModel = prov.model || null;
     }
     client.spawnedEnv = env;
     client.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
