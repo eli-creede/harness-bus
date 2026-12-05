@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
-const { saved } = await import('../../core/pool/index.mjs');
+const { entry, saveStore, saved } = await import('../../core/pool/support/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== executor client: sessions and models ===\n');
@@ -19,17 +19,20 @@ let counter = 0;
 const failing = new Set();
 const failMessage = {};
 let remoteSessions = [];
+let activeOpts = OPTIONS();
 const request = async (method, params) => {
   calls.push({ method, params });
   if (failing.has(method)) throw new Error(failMessage[method] ?? `${method} failed`);
   switch (method) {
     case 'session/new':
-      return { sessionId: `S${++counter}`, configOptions: OPTIONS() };
+      activeOpts = OPTIONS();
+      return { sessionId: `S${++counter}`, configOptions: activeOpts };
     case 'session/resume':
-      return { sessionId: params.sessionId, configOptions: OPTIONS() };
+      activeOpts = OPTIONS();
+      return { sessionId: params.sessionId, configOptions: activeOpts };
     case 'session/set_config_option': {
-      const opts = OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
-      return { configOptions: opts };
+      activeOpts = activeOpts.map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
+      return { configOptions: activeOpts };
     }
     case 'session/list':
       return { sessions: remoteSessions };
@@ -48,7 +51,7 @@ check('before the first use it is on no session, in the directory it will start 
 const id1 = await s.ensureReady();
 check('the first use starts a session', id1 === 'S1' && s.sessionId === 'S1' && calls[0].method === 'session/new' && calls[0].params.cwd === 'C:/work/a');
 check('with the rules in its `_meta`, for the CLIs that take them there', calls[0].params._meta?.rules === 1);
-check("it takes the CLI's options, and the session is live", s.configOptions.length === 2 && s.live.has('S1') && s.currentModel() === 'fast');
+check("it takes the CLI's options and tracks the active session", s.configOptions.length === 2 && s.sessionId === 'S1' && s.currentModel() === 'fast');
 check("the instance's model is applied (the CLI's default differed)", calls.some((c) => c.method === 'session/set_config_option' && c.params.configId === 'model' && c.params.value === 'fast'));
 check('the session is remembered, and the daemon told once', s.preferSession === 'S1' && noted.join() === 'S1');
 
@@ -59,7 +62,7 @@ await s.ensureReady('C:/work/b');
 check('another directory starts a new one', s.sessionId === 'S2' && s.cwd === 'C:/work/b');
 
 s.forgetProcess();
-check('when the process goes away nothing is live, but the session is remembered', s.sessionId === null && s.live.size === 0 && s.preferSession === 'S2');
+check('when the process goes away active session and currentModel clear while preferSession is remembered', s.sessionId === null && s.currentModel() === null && s.preferSession === 'S2');
 calls.length = 0;
 await s.ensureReady('C:/work/b');
 check('the remembered session is resumed', s.sessionId === 'S2' && calls[0].method === 'session/resume' && calls[0].params.sessionId === 'S2');
@@ -76,75 +79,75 @@ await s.ensureReady('C:/work/b');
 check('one that cannot resume gets a fresh session, and the old one is forgotten as the one to return to', calls.map((c) => c.method).includes('session/new') && s.sessionId !== 'S2' && s.preferSession === s.sessionId, `${s.sessionId} / ${s.preferSession}`);
 failing.clear();
 
-s = make();
-await s.ensureReady();
-const first = s.sessionId;
-await s.ensureReady('C:/work/other');
-const second = s.sessionId;
-calls.length = 0;
-const back = await s.useSession(first);
-check('switching to a session that is live only moves the pointer', back.live === true && back.resumed === false && s.sessionId === first && !calls.some((c) => c.method === 'session/resume'));
-check("and the options of that session are the ones in use", s.configOptions.length === 2);
+{
+  // Thread preferModel / preferEffort is the single source of truth, even when legacy session-labels.json has stale config.
+  const sLegacy = make({ name: 'sess-legacy-override', spec: { defaultCwd: 'C:/work/legacy', model: 'fast', effort: 'high' } });
+  const legacySid = await sLegacy.ensureReady();
+  check('applyPreferredModel / applyPreferredEffort never write config into session-labels.json', !saved('sess-legacy-override', legacySid)?.config);
 
-s = make({ spec: { defaultCwd: 'C:/work/a' } });
-await s.ensureReady();
-calls.length = 0;
-const set = await s.setConfigOption('effort', 'high');
-check('an option is set and remembered for the session', set.sessionId === s.sessionId && calls[0].params.value === 'high');
-s.forgetProcess();
-s.live.clear();
-calls.length = 0;
-await s.attach(set.sessionId, 'C:/work/a');
-check('after a restart what the session was given is put back', calls.some((c) => c.method === 'session/set_config_option' && c.params.configId === 'effort' && c.params.value === 'high'), names());
-s.preferModel = 'fast';
-const busyAgent = make({ spec: { defaultCwd: 'C:/work/a', model: 'fast' }, busy: true });
-await busyAgent.ensureReady();
-busyAgent.modelDirty = false;
-calls.length = 0;
-await busyAgent.chooseModel('cli-default');
-check('a model chosen while it works waits for the next prompt', busyAgent.modelDirty === true && busyAgent.preferModel === 'cli-default' && !calls.length);
-const idle = make({ spec: { defaultCwd: 'C:/work/a', model: 'cli-default' } });
-await idle.ensureReady();
-calls.length = 0;
-await idle.chooseModel('fast');
-check('when idle it is applied at once', calls.some((c) => c.method === 'session/set_config_option' && c.params.value === 'fast'));
+  const meta = entry('sess-legacy-override', legacySid);
+  meta.config = { model: 'cli-default', effort: 'low' };
+  saveStore('sess-legacy-override');
+
+  sLegacy.forgetProcess();
+  calls.length = 0;
+  await sLegacy.ensureReady('C:/work/legacy');
+  const modelSet = calls.find((c) => c.method === 'session/set_config_option' && c.params.configId === 'model');
+  const effortSet = calls.find((c) => c.method === 'session/set_config_option' && c.params.configId === 'effort');
+  check(
+    'thread preferModel/preferEffort overrides stale legacy session-labels.json config on resume',
+    sLegacy.currentModel() === 'fast' && modelSet?.params?.value === 'fast' && effortSet?.params?.value === 'high',
+    JSON.stringify({ model: sLegacy.currentModel(), modelSet: modelSet?.params, effortSet: effortSet?.params }),
+  );
+
+  // When thread config is null (CLI default), stale legacy session-labels.json config must NOT be ghost-reapplied.
+  const sDefault = make({ name: 'sess-legacy-default', spec: { defaultCwd: 'C:/work/legacy-def' } });
+  const defSid = await sDefault.ensureReady();
+  const defMeta = entry('sess-legacy-default', defSid);
+  defMeta.config = { model: 'fast', effort: 'high' };
+  saveStore('sess-legacy-default');
+
+  sDefault.forgetProcess();
+  calls.length = 0;
+  await sDefault.ensureReady('C:/work/legacy-def');
+  check(
+    'legacy session-labels.json config is ignored when thread config uses CLI defaults',
+    !calls.some((c) => c.method === 'session/set_config_option') && sDefault.currentModel() === 'cli-default',
+    names(),
+  );
+
+  check(
+    'all online hot-switch and multi-session methods are removed from Sessions and AcpClient',
+    typeof sLegacy.chooseModel === 'undefined' &&
+      typeof sLegacy.chooseEffort === 'undefined' &&
+      typeof sLegacy.reapplyStoredConfig === 'undefined' &&
+      typeof sLegacy.setConfigOption === 'undefined' &&
+      typeof sLegacy.useSession === 'undefined' &&
+      typeof sLegacy.list === 'undefined' &&
+      typeof sLegacy.remove === 'undefined' &&
+      typeof sLegacy.rename === 'undefined' &&
+      !('modelDirty' in sLegacy) &&
+      !('live' in sLegacy) &&
+      !('sessionConfig' in sLegacy) &&
+      typeof AcpClient.prototype.setConfigOption === 'undefined' &&
+      typeof AcpClient.prototype.useSession === 'undefined' &&
+      typeof AcpClient.prototype.listSessions === 'undefined' &&
+      typeof AcpClient.prototype.deleteSession === 'undefined' &&
+      typeof AcpClient.prototype.renameSession === 'undefined',
+  );
+}
 
 const d = await s.describeModels();
 check('models are listed flat, whatever the grouping', d.configOptions.find((o) => o.id === 'model').options.map((o) => o.value).join() === 'cli-default,fast');
+calls.length = 0;
+await s.describeModels({ forceModel: true });
+check(
+  'describeModels({ forceModel: true }) explicitly re-applies preferModel for ephemeral effort probes',
+  calls.some((c) => c.method === 'session/set_config_option' && c.params.configId === 'model' && c.params.value === 'fast'),
+);
 const old = s.sessionId;
 const fresh = await s.newSession('C:/work/a');
-check('a new session is a new one, not the remembered one', fresh !== old && s.preferSession === fresh);
-
-s = make({ spec: { defaultCwd: 'C:/work/a' } });
-await s.ensureReady();
-const mine = s.sessionId;
-remoteSessions = [
-  { sessionId: 'R1', cwd: 'C:/work/a', title: 'old talk', updatedAt: '2026-01-02T00:00:00Z' },
-  { sessionId: 'R2', cwd: 'C:/work/a', title: 'hidden talk', updatedAt: '2026-01-01T00:00:00Z' },
-  { sessionId: 'R3', cwd: 'C:/elsewhere', title: "another executor's talk", updatedAt: '2026-01-03T00:00:00Z' },
-];
-s.remove('R2');
-const plain = (await s.list()).sessions;
-check("by default the CLI's own list is not asked: only what agentd recorded", !plain.some((r) => r.sessionId === 'R1') && plain.some((r) => r.sessionId === mine), plain.map((r) => r.sessionId).join());
-const listed = (await s.list({ remote: true })).sessions;
-check("the sessions in its own directory, the live one and the active one are listed", listed.some((r) => r.sessionId === 'R1' && r.source === 'agent') && listed.some((r) => r.sessionId === mine && r.active), listed.map((r) => r.sessionId).join());
-check('a hidden one is not', !listed.some((r) => r.sessionId === 'R2'));
-check("another directory's sessions are not its own (two executors of one CLI do not mix)", !listed.some((r) => r.sessionId === 'R3'), listed.map((r) => r.sessionId).join());
-check('naming one', s.rename('R1', 'Talk').label === 'Talk' && (await s.list({ remote: true })).sessions.find((r) => r.sessionId === 'R1').label === 'Talk');
-check('an empty name removes it', s.rename('R1', '').label === null);
-check('with no id it names the active one', s.rename(null, 'Mine').sessionId === mine);
-try {
-  s.remove(mine);
-  check('the active one cannot be hidden', false);
-} catch (e) {
-  check('the active one cannot be hidden', /active session/.test(e.message));
-}
-try {
-  s.remove('');
-  check('an id is required', false);
-} catch (e) {
-  check('an id is required', /sessionId is required/.test(e.message));
-}
+check('a new session (reset context) is a new one, not the remembered one', fresh !== old && s.preferSession === fresh);
 
 {
   calls.length = 0;
@@ -159,10 +162,11 @@ try {
   const none = make({ spec: { defaultCwd: 'C:/work/g' } });
   await none.ensureReady();
   check('no level chosen: the CLI keeps its own', !calls.some((c) => c.params?.configId === 'effort'));
+  none.preferEffort = 'high';
+  none.forgetProcess();
   calls.length = 0;
-  await none.chooseEffort('low');
-  await none.chooseEffort('high');
-  check('changing it applies to the session it is in', calls.filter((c) => c.params?.configId === 'effort').map((c) => c.params.value).join() === 'high');
+  await none.ensureReady('C:/work/g');
+  check('updated preferEffort applies cleanly after process restart & resume', calls.some((c) => c.method === 'session/set_config_option' && c.params?.configId === 'effort' && c.params?.value === 'high'), names());
 }
 
 {

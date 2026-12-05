@@ -9,7 +9,7 @@ export interface ProviderSupport {
   label: string;
   supported: boolean;
   protocol?: 'anthropic' | 'openai';
-  scope?: 'process' | 'global';
+  scope?: 'process';
   enabled?: boolean;
   reason?: string | null;
 }
@@ -19,7 +19,7 @@ export interface ProviderCli {
   label: string;
   protocol: 'anthropic' | 'openai';
   protocols?: ('anthropic' | 'openai')[];
-  scope: 'process' | 'global';
+  scope: 'process';
 }
 
 export interface Provider {
@@ -149,16 +149,9 @@ export interface ModelOption {
 export interface ModelCatalog {
   models: ModelOption[];
   default: string | null;
+  current?: string | null;
   effort?: { id: string; current: string | null; options: { value: string; name: string }[] } | null;
   endpoint?: EndpointInfo;
-}
-
-export interface Session {
-  sessionId: string;
-  label?: string | null;
-  title?: string | null;
-  updatedAt?: string | null;
-  active?: boolean;
 }
 
 export interface TranscriptEntry {

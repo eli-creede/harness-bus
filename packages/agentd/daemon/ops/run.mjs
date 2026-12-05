@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from 'node:path';
 import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
@@ -58,11 +59,7 @@ function serverMaxDepth() {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
 }
 
-function checkCallChain(a, { callerAgent, maxDepth }) {
-  let callDepth = 1;
-  let callChain = [a.name];
-  if (!callerAgent) return { callDepth, callChain };
-
+function resolveDelegationContext({ callerAgent, maxDepth }) {
   let parent = null;
   try {
     parent = getAgent(callerAgent);
@@ -71,20 +68,27 @@ function checkCallChain(a, { callerAgent, maxDepth }) {
   }
   const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
   const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
-  if (a.name === callerAgent || parentChain.includes(a.name)) {
-    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
-  }
   const cap = serverMaxDepth();
   const requested = Number(maxDepth);
   const limit = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), cap) : cap;
+  return { parentDepth, parentChain, limit };
+}
+
+function checkCallChain(targetName, { callerAgent, maxDepth }) {
+  if (!callerAgent) return { callDepth: 1, callChain: targetName ? [targetName] : [] };
+  const { parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
+  if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
+    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`);
+  }
   if (parentDepth >= limit) {
     throw new Error(
       `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
     );
   }
-  callDepth = parentDepth + 1;
-  callChain = [...parentChain, a.name];
-  return { callDepth, callChain };
+  return {
+    callDepth: parentDepth + 1,
+    callChain: targetName ? [...parentChain, targetName] : [...parentChain],
+  };
 }
 
 async function executeRun(params, sock) {
@@ -115,9 +119,24 @@ async function executeRun(params, sock) {
   if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
     throw new Error('prompt is required');
   }
+  if (sessionId !== undefined && sessionId !== null && String(sessionId).trim() !== '') {
+    throw new Error('threads are 1:1 with sessions; cannot target an arbitrary sessionId in run');
+  }
 
   const isManaged = Boolean(callerAgent) || caller === 'managed';
   let targetKey = thread ?? agent ?? null;
+  if (callerAgent) {
+    let previewKey = targetKey;
+    if (!previewKey && cwd && topic) {
+      try {
+        previewKey = threads.findThread({ cwd, topic })?.key ?? null;
+      } catch {
+        previewKey = null;
+      }
+    }
+    checkCallChain(previewKey, { callerAgent, maxDepth });
+  }
+
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
@@ -127,12 +146,55 @@ async function executeRun(params, sock) {
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
   }
 
-  const a = getAgent(targetKey);
-  const { callDepth, callChain } = checkCallChain(a, { callerAgent, maxDepth });
+  let a = getAgent(targetKey);
+  const { callDepth, callChain } = checkCallChain(a.name, { callerAgent, maxDepth });
 
   const found = threads.findThreadByKey(a.name);
+  const hasExplicitConfig =
+    cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
+  if (!resolvedMeta && hasExplicitConfig) {
+    if (!found) {
+      if (model && String(model) !== String(a.preferModel ?? '')) {
+        throw new Error(`cannot hot-switch model on live instance "${a.name}"; update thread config while idle`);
+      }
+    } else {
+      try {
+        await threads.updateThread(a.name, {
+          ...(cli !== undefined ? { type: cli } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(model !== undefined ? { model } : {}),
+          ...(effort !== undefined ? { effort } : {}),
+          ...(provider !== undefined ? { provider } : {}),
+          allowMutate: !isManaged,
+        });
+      } catch (err) {
+        if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
+          const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+          appendAudit({ actor, project: found.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail: err.message });
+        }
+        throw err;
+      }
+      a = getAgent(targetKey);
+      publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+    }
+  }
+
+  if (reset && (a.inUse || a.waitingJobs().length > 0)) {
+    throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+  }
+
   if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
-  const effectiveCwd = cwd ? (found ? threads.resolveInside(found.ws.root, cwd) : cwd) : undefined;
+  let effectiveCwd;
+  if (resolvedMeta) {
+    effectiveCwd = resolvedMeta.cwd;
+  } else if (cwd) {
+    if (found) {
+      const baseCwd = threads.resolveInside(found.ws.root, cwd);
+      effectiveCwd = dir ? threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir))) : baseCwd;
+    } else {
+      effectiveCwd = cwd;
+    }
+  }
   const plan = planRun({ agent: a.name, prompt, retryOf, counted: false });
   const task = {
     taskId: plan.taskId,
@@ -146,21 +208,10 @@ async function executeRun(params, sock) {
     role: a.role ?? null,
   };
 
-  if (model && !resolvedMeta) {
-    if (isManaged && String(model) !== String(found?.th?.model ?? '')) {
-      const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
-      const detail = `managed child agent "${actor}" is not allowed to mutate model on existing thread "${a.name}"`;
-      appendAudit({ actor, project: found?.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail });
-      throw new Error(detail);
-    }
-    await a.setConfigOption('model', model, sessionId);
-  }
-
   const started = a.startPrompt(prompt, {
     timeoutMs,
     cwd: effectiveCwd,
     reset,
-    sessionId,
     callDepth,
     callChain,
     meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },
@@ -257,7 +308,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
 
@@ -275,7 +326,7 @@ export function runOps(_ctx) {
               model: item.model ?? null,
               effort: item.effort ?? null,
               provider: item.provider,
-              dir: item.dir ?? '.',
+              dir: item.dir ?? dir ?? '.',
               prompt: itemPrompt,
               timeoutMs: item.timeoutMs ?? timeoutMs,
               waitMs: item.waitMs ?? waitMs,

@@ -1,6 +1,6 @@
 import { CANCEL_GRACE_MS, idleRunMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
-import { entry, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
+import { entry, modelName, noteSession, runMetrics } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
 import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
@@ -42,13 +42,6 @@ export class AcpClient {
 
     this.line = new PromptQueue({
       touch: () => (this.lastActive = Date.now()),
-      switcher: {
-        current: () => this.sessionId,
-        use: async (id) => {
-          await this._init();
-          return this.sessions.attach(id);
-        },
-      },
     });
     this.agentInfo = null;
     this.capabilities = null;
@@ -57,7 +50,7 @@ export class AcpClient {
       agent: this,
       request: (method, params, reqOpts) => this._request(method, params, reqOpts),
       init: () => this._init(),
-      enqueue: (fn, meta) => this._enqueue(fn, meta),
+      enqueue: (fn) => this._enqueue(fn),
       rulesMeta: () => this.rulesChannel.meta(),
     });
 
@@ -171,8 +164,8 @@ export class AcpClient {
     return { agent: this.name, unstable: false };
   }
 
-  _enqueue(task, meta) {
-    return this.line.enqueue(task, meta);
+  _enqueue(task) {
+    return this.line.enqueue(task);
   }
 
   get run() {
@@ -246,12 +239,6 @@ export class AcpClient {
   set preferModel(v) {
     this.sessions.preferModel = v;
   }
-  get modelDirty() {
-    return this.sessions.modelDirty;
-  }
-  set modelDirty(v) {
-    this.sessions.modelDirty = v;
-  }
   get configOptions() {
     return this.sessions.configOptions;
   }
@@ -261,15 +248,8 @@ export class AcpClient {
   get models() {
     return this.sessions.models;
   }
-  get live() {
-    return this.sessions.live;
-  }
-
   currentModel() {
     return this.sessions.currentModel();
-  }
-  chooseEffort(value) {
-    return this.sessions.chooseEffort(value);
   }
   get preferEffort() {
     return this.sessions.preferEffort;
@@ -277,32 +257,14 @@ export class AcpClient {
   set preferEffort(v) {
     this.sessions.preferEffort = v;
   }
-  chooseModel(value) {
-    return this.sessions.chooseModel(value);
-  }
   ensureReady(cwd) {
     return this.sessions.ensureReady(cwd);
   }
-  setConfigOption(configId, value, sessionId) {
-    return this.sessions.setConfigOption(configId, value, sessionId);
-  }
-  describeModels(sessionId) {
-    return this.sessions.describeModels(sessionId);
-  }
-  useSession(sessionId, cwd) {
-    return this.sessions.useSession(sessionId, cwd);
+  describeModels(opts) {
+    return this.sessions.describeModels(opts);
   }
   newSession(cwd) {
     return this.sessions.newSession(cwd);
-  }
-  listSessions(opts) {
-    return this.sessions.list(opts);
-  }
-  deleteSession(sessionId) {
-    return this.sessions.remove(sessionId);
-  }
-  renameSession(sessionId, label) {
-    return this.sessions.rename(sessionId, label);
   }
 
   serialized(fn) {
@@ -321,14 +283,13 @@ export class AcpClient {
     this.tracker.sink = fn;
   }
 
-  startPrompt(text, { timeoutMs = idleRunMs(this.preferEffort), cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs = idleRunMs(this.preferEffort), cwd, reset, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,
       display ?? text,
-      () => executeTurn(this, jobId, text, { timeoutMs, cwd, reset, sessionId, callDepth, callChain, meta, display }),
+      () => executeTurn(this, jobId, text, { timeoutMs, cwd, reset, callDepth, callChain, meta, display }),
       () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true }),
-      { session: reset ? { kind: 'other' } : sessionId ? { kind: 'use', id: sessionId } : null },
     );
     return { jobId, done, ahead };
   }
@@ -373,13 +334,11 @@ export class AcpClient {
       label: this.spec.label,
       alive: Boolean(this.child),
       sessionId: this.sessionId,
-      sessionLabel: this.sessionId ? (saved(this.name, this.sessionId)?.label ?? null) : null,
       model: this.currentModel(),
       modelName: this._modelName(this.currentModel()),
       cwd: this.cwd,
       defaultCwd: this.spec.defaultCwd ?? null,
       spawns: this.spawnCount,
-      liveSessions: [...this.live],
       pid: this.child?.pid ?? null,
       agentInfo: this.agentInfo,
       lastError: this.lastError,
@@ -433,55 +392,6 @@ export class AcpClient {
 
   get inUse() {
     return this.busy || this.waitingJobs().length > 0;
-  }
-
-  currentSessionLabel() {
-    const id = this.sessionId ?? this.preferSession;
-    return id ? (saved(this.name, id)?.label ?? null) : null;
-  }
-
-  async probe({ timeoutMs = 45_000 } = {}) {
-    if (this.inUse) throw new Error(`${this.name} is busy; wait for it to finish before probing`);
-    const prevSession = this.sessionId ?? this.preferSession ?? null;
-    const savedOnSession = this.onSession;
-    this.onSession = null;
-    const t0 = Date.now();
-    let probeSid = null;
-    try {
-      probeSid = await this.newSession();
-      const res = await this.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
-      return {
-        ok: true,
-        agent: this.name,
-        type: this.type,
-        ms: Date.now() - t0,
-        model: res.metrics?.modelName ?? res.metrics?.model ?? this.currentModel(),
-        reply: String(res.text ?? '').trim().slice(0, 80),
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        agent: this.name,
-        type: this.type,
-        ms: Date.now() - t0,
-        model: this.currentModel(),
-        error: err?.message ?? String(err),
-      };
-    } finally {
-      this.onSession = savedOnSession;
-      if (prevSession && prevSession !== probeSid) {
-        await this.useSession(prevSession).catch(() => {});
-      } else if (!prevSession) {
-        this.sessionId = null;
-        this.preferSession = null;
-      }
-      if (probeSid && probeSid !== this.sessionId) {
-        try {
-          this.deleteSession(probeSid);
-        } catch {
-        }
-      }
-    }
   }
 
   shutdown(opts) {
