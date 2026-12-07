@@ -14,47 +14,73 @@ interface Props {
 }
 
 export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [sendingMap, setSendingMap] = useState<Record<string, boolean>>({});
+  const [stoppingMap, setStoppingMap] = useState<Record<string, boolean>>({});
   const box = useRef<HTMLTextAreaElement>(null);
+  const activeKeyRef = useRef(threadKey);
+  activeKeyRef.current = threadKey;
+
+  const text = drafts[threadKey] ?? '';
+  const sending = Boolean(sendingMap[threadKey]);
+  const stopping = Boolean(stoppingMap[threadKey]);
   const creating = useUi((s) => Boolean(s.creatingSession[threadKey]));
+
+  const setThreadDraft = (key: string, next: string | ((cur: string) => string)) =>
+    setDrafts((prev) => {
+      const cur = prev[key] ?? '';
+      const val = typeof next === 'function' ? next(cur) : next;
+      if (!val) {
+        if (!(key in prev)) return prev;
+        const { [key]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [key]: val };
+    });
 
   useLayoutEffect(() => {
     const t = box.current;
     if (!t) return;
     t.style.height = 'auto';
     t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
-  }, [text]);
+  }, [text, threadKey]);
 
   const submit = async () => {
-    if (creating || sending) return;
-    const raw = text;
+    const originKey = threadKey;
+    if (creating || sendingMap[originKey]) return;
+    const raw = drafts[originKey] ?? '';
     const t = raw.trim();
     if (!t) return;
-    setSending(true);
-    setText('');
+    setSendingMap((m) => ({ ...m, [originKey]: true }));
+    setThreadDraft(originKey, '');
     try {
       await onSend(t);
     } catch (e) {
-      // Restore draft when send fails so user input is never lost.
-      setText((cur) => (cur ? cur : raw));
+      // Restore draft only into the originating thread so switching threads never leaks input.
+      setThreadDraft(originKey, (cur) => (cur ? cur : raw));
       toast((e as Error).message);
-      box.current?.focus();
+      if (activeKeyRef.current === originKey) box.current?.focus();
     } finally {
-      setSending(false);
+      setSendingMap((m) => {
+        const { [originKey]: _drop, ...rest } = m;
+        return rest;
+      });
     }
   };
 
   const abort = async () => {
-    if (stopping) return;
-    setStopping(true);
+    const originKey = threadKey;
+    if (stoppingMap[originKey]) return;
+    setStoppingMap((m) => ({ ...m, [originKey]: true }));
     try {
-      await api('POST', `/api/threads/${enc(threadKey)}/cancel`, {});
+      await api('POST', `/api/threads/${enc(originKey)}/cancel`, {});
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setStopping(false);
+      setStoppingMap((m) => {
+        const { [originKey]: _drop, ...rest } = m;
+        return rest;
+      });
     }
   };
 
@@ -64,7 +90,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         e.preventDefault();
         void submit();
       }}
-      className="mx-auto mb-5 flex w-[calc(100%-48px)] max-w-[740px] items-end gap-1.5 field rounded-xl py-1 pr-1 pl-3 shadow-sm focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25"
+      className="mx-auto mb-5 flex w-[calc(100%-48px)] max-w-[740px] items-end gap-1.5 field rounded-xl py-1.5 pr-1.5 pl-3.5 shadow-card focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20"
     >
       <textarea
         ref={box}
@@ -72,9 +98,9 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         value={text}
         placeholder={creating ? '正在重置上下文，完成后即可发送…' : placeholder}
         aria-label="消息"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => setThreadDraft(threadKey, e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
             e.preventDefault();
             void submit();
           }
@@ -90,7 +116,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         type="submit"
         variant="primary"
         size="none"
-        className="size-8 disabled:opacity-20"
+        className="size-8 rounded-lg disabled:bg-hover disabled:text-muted disabled:opacity-100"
         title={creating ? '正在重置上下文…' : sending ? '发送中…' : '发送'}
         aria-label="发送"
         disabled={creating || sending || !text.trim()}

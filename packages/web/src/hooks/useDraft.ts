@@ -33,6 +33,7 @@ export function useDraft<T extends Record<string, string>>(key: string, saved: T
   };
   const clear = () => {
     removeStorage(key);
+    setValues(saved);
   };
 
   return { values, set, dirty, undo, clear };

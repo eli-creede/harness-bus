@@ -61,7 +61,7 @@ hbus init                                    # 2. 体检本机 CLI、分发分�
 日常可以让你的 AI 直接代劳，也可以自己在终端随时调用：
 
 ```bash
-hbus list                                                         # 查看本机 10 款原生工具就绪状态、内置角色与当前目录工作线
+hbus list                                                         # 查看本机 11 款原生工具就绪状态、内置角色与当前目录工作线
 hbus models codex                                                 # 探测某款工具可用模型、推理强度与已适配渠道
 hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在命名工作线上派活（长输入首选 --stdin <<'EOF'，亦支持 --file）
 hbus fanout --targets claude,codex,dsh --role reviewer "并行会审"  # 多款原生工具并行会审并汇总对比
@@ -75,15 +75,15 @@ hbus upgrade                                                      # 一键平滑
 hbus uninstall                                                    # 无痕卸载分发的官方技能并停止后台守护进程（默认保留已修改的 custom.md，加 --force 彻底清除）
 ```
 
-> 技能分发自动覆盖本机 **11 类目标**（共享目录 `~/.agents` 以及 Antigravity、Claude Code、Codex、DeepSeek Harness、Kimi Code、MiniMax Code、OpenCode、Pi、Qoder、Grok Build，并兼容各 CLI 自定义主目录环境变量）。个人偏好与覆盖规则可直接写在技能目录下的 `references/custom.md`（优先级高于官方默认选型 `references/routing.md`）；后续运行 `hbus upgrade` 或 `hbus init` 时会自动覆盖刷新官方文件，同时永远保留你的 `custom.md`。
+> 技能分发自动覆盖本机 **12 类目标**（共享目录 `~/.agents` 以及 Antigravity、Claude Code、Codex、DeepSeek Harness、Kimi Code、MiniMax Code、OpenCode、Pi、Qoder、Grok Build、Step Code，并兼容各 CLI 自定义主目录环境变量）。个人偏好与覆盖规则可直接写在技能目录下的 `references/custom.md`（优先级高于官方默认选型 `references/routing.md`）；后续运行 `hbus upgrade` 或 `hbus init` 时会自动覆盖刷新官方文件，同时永远保留你的 `custom.md`。
 
 ## 架构一览
 
 ![Harness Bus 架构一览](assets/architecture.png)
 
-- **协作入口（零侵入）**：留在任意原生客户端里直接对话；一主三辅分层技能自动分发至 **11 类客户端与共享技能目录**（随升级自动刷新的 `SKILL.md` + 官方默认选型 `references/routing.md` + 实战剧本 `references/playbooks.md`，以及最高优先级、永不覆盖的个人定制 `references/custom.md`），按需触发、平时零上下文负担。
+- **协作入口（零侵入）**：留在任意原生客户端里直接对话；一主三辅分层技能自动分发至 **12 类客户端与共享技能目录**（随升级自动刷新的 `SKILL.md` + 官方默认选型 `references/routing.md` + 实战剧本 `references/playbooks.md`，以及最高优先级、永不覆盖的个人定制 `references/custom.md`），按需触发、平时零上下文负担。
 - **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名工作线、常驻协议进程池、内置角色与进程级第三方渠道注入、权限防套娃门禁、上游重连透视与熔断自愈，以及 3000 字裁剪、5 MB 日志轮转与预写日志账本。
-- **10 款原生 Harness（原装实力 · 持续扩展）**：通过零内部依赖、按厂商独立子目录组织的可插拔驱动层，以原生协议（ACP / RPC）直连本机 **Claude Code、Codex、DeepSeek Harness、Antigravity、Kimi Code、MiniMax Code、Qoder、Grok Build、OpenCode、Pi**（8 款 npm 分发 + `agy`/`grok` 2 款独立二进制；其中 8 款支持进程级无痕第三方渠道，`agy`/`qoder` 走自带登录），自动对齐无头权限与思考格式。
+- **11 款原生 Harness（原装实力 · 持续扩展）**：通过零内部依赖、按厂商独立子目录组织的可插拔驱动层，以原生协议（ACP / RPC）直连本机 **Claude Code、Codex、DeepSeek Harness、Antigravity、Kimi Code、MiniMax Code、Qoder、Grok Build、Step Code、OpenCode、Pi**（8 款 npm 分发 + `agy`/`grok`/`stepcode` 3 款独立二进制；其中 9 款支持进程级无痕第三方渠道，`agy`/`qoder` 走自带登录），自动对齐无头权限与思考格式。
 
 ## 容器运行提示
 

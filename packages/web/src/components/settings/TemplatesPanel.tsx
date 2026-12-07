@@ -17,6 +17,7 @@ import { slug } from '@/lib/format';
 import type { RoleTemplate } from '@/lib/types';
 
 const EMPTY: RoleTemplate = { id: '', name: '', role: '', dir: '.', type: '', model: '', prompt: '' };
+const ROLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 export function TemplatesPanel() {
   const qc = useQueryClient();
@@ -31,9 +32,23 @@ export function TemplatesPanel() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!edit || saving) return;
+    let id = edit.r.id.trim();
+    if (edit.isNew) {
+      if (id) {
+        if (!ROLE_ID_RE.test(id)) {
+          toast('标识 ID 仅支持字母、数字、短横线或下划线（1–40 位，且需以字母或数字开头）');
+          return;
+        }
+        if (roles.some((x) => x.id === id)) {
+          toast(`标识 ID「${id}」已存在，请换一个或直接编辑原角色`);
+          return;
+        }
+      } else {
+        id = slug(edit.r.name, roles.map((x) => x.id), 'role');
+      }
+    }
     setSaving(true);
     try {
-      const id = edit.isNew ? slug(edit.r.id || edit.r.name, roles.map((x) => x.id), 'role') : edit.r.id;
       await api('PUT', `/api/roles/${enc(id)}`, { ...edit.r, id });
       setEdit(null);
       await qc.invalidateQueries({ queryKey: ['roles'] });
@@ -57,6 +72,10 @@ export function TemplatesPanel() {
   };
 
   if (edit) {
+    const cliOptions = [{ value: '', label: '不限（按调用指定）' }, ...types.map((t) => ({ value: t, label: t }))];
+    if (edit.r.type && !cliOptions.some((o) => o.value === edit.r.type)) {
+      cliOptions.push({ value: edit.r.type, label: edit.r.type });
+    }
     return (
       <form onSubmit={submit} className="grid gap-2.5">
         {edit.isNew ? (
@@ -74,7 +93,7 @@ export function TemplatesPanel() {
           <Select
             value={edit.r.type}
             onChange={(v) => set({ type: v })}
-            options={[{ value: '', label: '不限（按调用指定）' }, ...types.map((t) => ({ value: t, label: t }))]}
+            options={cliOptions}
           />
         </Field>
         <Field label="推荐模型">
@@ -119,27 +138,41 @@ export function TemplatesPanel() {
         <Empty>暂无角色模板</Empty>
       ) : (
         <ul className="m-0 grid list-none gap-2 p-0">
-          {roles.map((r) => (
-            <li key={r.id} className="card flex items-center gap-3 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[13px] font-semibold text-ink">{r.name}</span>
-                  <span className="rounded border border-line-2 bg-side px-1.5 py-0.5 font-mono text-[11px] text-muted">{r.id}</span>
-                  {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}
-                  {r.source && r.source !== 'builtin' ? (
-                    <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">{r.source}</span>
-                  ) : null}
+          {roles.map((r) => {
+            const isWorkspace = r.source === 'workspace';
+            return (
+              <li key={r.id} className="card flex items-center gap-3 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-semibold text-ink">{r.name}</span>
+                    <span className="rounded border border-line-2 bg-side px-1.5 py-0.5 font-mono text-[11px] text-muted">{r.id}</span>
+                    {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}
+                    {r.source && r.source !== 'builtin' ? (
+                      <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">
+                        {isWorkspace ? '项目级只读' : r.source}
+                      </span>
+                    ) : null}
+                  </div>
+                  {r.role ? <div className="mt-0.5 truncate text-[12px] text-muted">{r.role}</div> : null}
                 </div>
-                {r.role ? <div className="mt-0.5 truncate text-[12px] text-muted">{r.role}</div> : null}
-              </div>
-              <IconButton label="编辑角色" onClick={() => setEdit({ r: { ...r }, isNew: false })}>
-                <Pencil className="size-3.5" />
-              </IconButton>
-              <IconButton label="删除角色" className="hover:text-danger" onClick={() => void remove(r)}>
-                <Trash2 className="size-3.5" />
-              </IconButton>
-            </li>
-          ))}
+                <IconButton
+                  label={isWorkspace ? '项目目录 .harness-bus/roles/ 下的角色请直接编辑对应文件' : '编辑角色'}
+                  disabled={isWorkspace}
+                  onClick={() => setEdit({ r: { ...r }, isNew: false })}
+                >
+                  <Pencil className="size-3.5" />
+                </IconButton>
+                <IconButton
+                  label={isWorkspace ? '项目目录 .harness-bus/roles/ 下的角色请在项目中删除' : '删除角色'}
+                  disabled={isWorkspace}
+                  className="hover:text-danger"
+                  onClick={() => void remove(r)}
+                >
+                  <Trash2 className="size-3.5" />
+                </IconButton>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

@@ -1,0 +1,247 @@
+/* ==========================================================================
+   Harness Bus Web UI — 全局主题与界面风格唯一配置源（Single Source of Truth）
+   调整配色、方格底纹、阴影层次、选中态卡片、对话气泡或轨迹区块时，只需改这一个文件。
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 1. 纸面与文字（暖米白纸系 + 深石墨文字，左右栏保持同一色温） */
+  --bg: #fbfaf6;
+  --side: #f3efe5;
+  --raised: #fffefb;
+  --ink: #24262b;
+  --ink-2: #3d4149;
+  --muted: #6c6c68;
+  --line: #e4ded0;
+  --line-2: #cfc7b5;
+  --hover: #eae4d6;
+
+  /* 2. 点缀色（清透带钢笔墨水沉稳质感的靛蓝 — 保留蓝图蓝通透感，微调偏深靛） */
+  --accent: #2c5896;
+  --accent-hover: #214578;
+  --accent-ink: #fbfaf6;
+  --accent-soft: #e6edf6;
+  --accent-line: #c2d1e4;
+
+  /* 3. 工程方格底纹（淡蓝靛细线，通透清爽） */
+  --grid-size: 24px;
+  --grid-line: rgba(110, 140, 180, 0.125);
+
+  /* 4. 语义状态与高亮纸底（薄荷绿 / 暖黄 / 柔和朱红） */
+  --ok: #2d7a53;
+  --ok-bg: #e4f2eb;
+  --ok-line: #bcdbc9;
+  --warn: #945d10;
+  --warn-bg: #fef6d8;
+  --warn-line: #e5cf84;
+  --danger: #b83b36;
+  --danger-ink: #ffffff;
+  --bad-bg: #fcebe8;
+  --bad-line: #ecc4bc;
+
+  /* 5. 对话便签气泡与代码块（气泡用清淡钢笔靛蓝晕色呼应点缀色，代码块保持暖纸底） */
+  --bubble: #eaf0f7;
+  --bubble-line: #c7d5e6;
+  --code: #f5f1e6;
+
+  /* 6. 字体、圆角与克制的纸张偏移微影 */
+  --ui-font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --ui-font-mono: 'Cascadia Code', 'Cascadia Mono', 'SF Mono', Consolas, monospace;
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 8px;
+  --ui-radius-lg: 12px;
+  --bubble-shadow: 1.5px 1.5px 0 rgba(36, 38, 43, 0.06);
+  --card-shadow: 2px 2px 0 rgba(36, 38, 43, 0.08);
+  --pop-shadow: 0 6px 20px rgba(36, 38, 43, 0.09), 2px 2px 0 rgba(36, 38, 43, 0.07);
+
+  /* 7. 各原生 CLI 马卡龙标签 */
+  --mcode-bg: #e5ddf3;
+  --mcode-ink: #5d4b8c;
+  --dsh-bg: #dae7f4;
+  --dsh-ink: #3c618c;
+  --pi-bg: #dbe9d5;
+  --pi-ink: #4b7549;
+  --opencode-bg: #d4e9e4;
+  --opencode-ink: #3d706a;
+  --claude-bg: #f6e0cf;
+  --claude-ink: #9a5b34;
+  --codex-bg: #e6e3da;
+  --codex-ink: #4a4f5c;
+  --kimi-bg: #f4dde6;
+  --kimi-ink: #8a4162;
+  --agy-bg: #dde3f6;
+  --agy-ink: #3f5194;
+  --qoder-bg: #d6eef5;
+  --qoder-ink: #2c677a;
+  --grok-bg: #efe3d2;
+  --grok-ink: #7a5228;
+  --stepcode-bg: #dcebf4;
+  --stepcode-ink: #2b5c7a;
+  --other-bg: #eae5d9;
+  --other-ink: #575c68;
+}
+
+/* 深色模式（暖炭制图板 + 柔雾钢笔靛蓝，由 data-theme="dark" 统一驱动） */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #18191c;
+  --side: #131417;
+  --raised: #202227;
+  --ink: #eceae3;
+  --ink-2: #c6c4bd;
+  --muted: #8e8d87;
+  --line: #2b2d34;
+  --line-2: #3d404a;
+  --hover: #272930;
+
+  --accent: #6da0e0;
+  --accent-hover: #8cb7eb;
+  --accent-ink: #101620;
+  --accent-soft: rgba(109, 160, 224, 0.15);
+  --accent-line: rgba(109, 160, 224, 0.34);
+
+  --grid-line: rgba(132, 162, 204, 0.075);
+
+  --ok: #6cc08b;
+  --ok-bg: #1d2d25;
+  --ok-line: #2d4739;
+  --warn: #e6b450;
+  --warn-bg: rgba(230, 180, 80, 0.12);
+  --warn-line: rgba(230, 180, 80, 0.34);
+  --danger: #f08a82;
+  --danger-ink: #1a0f10;
+  --bad-bg: #322021;
+  --bad-line: #4d3032;
+
+  --bubble: #1d2633;
+  --bubble-line: #31425a;
+  --code: #1d1f24;
+
+  --bubble-shadow: 1.5px 1.5px 0 rgba(0, 0, 0, 0.28);
+  --card-shadow: 2px 2px 0 rgba(0, 0, 0, 0.34);
+  --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.44), 2px 2px 0 rgba(0, 0, 0, 0.32);
+
+  --mcode-bg: #352f4a;
+  --mcode-ink: #cdc1ee;
+  --dsh-bg: #263649;
+  --dsh-ink: #aac7e8;
+  --pi-bg: #293b2a;
+  --pi-ink: #bad9b2;
+  --opencode-bg: #243d3b;
+  --opencode-ink: #a9d4cd;
+  --claude-bg: #443328;
+  --claude-ink: #f0c5a7;
+  --codex-bg: #2d3442;
+  --codex-ink: #c6d0df;
+  --kimi-bg: #432a36;
+  --kimi-ink: #ebbad0;
+  --agy-bg: #29304d;
+  --agy-ink: #b8c6f2;
+  --qoder-bg: #223b44;
+  --qoder-ink: #9ed7e8;
+  --grok-bg: #3f3326;
+  --grok-ink: #e8c79e;
+  --stepcode-bg: #233847;
+  --stepcode-ink: #a6d0eb;
+  --other-bg: #2c303a;
+  --other-ink: #b8bcc7;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-hover: var(--hover);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-line: var(--warn-line);
+  --color-ok: var(--ok);
+  --color-bubble: var(--bubble);
+  --color-bubble-line: var(--bubble-line);
+  --color-code: var(--code);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-line: var(--ok-line);
+  --color-bad-bg: var(--bad-bg);
+  --color-bad-line: var(--bad-line);
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+  --radius-sm: var(--ui-radius-sm);
+  --radius-md: var(--ui-radius-md);
+  --radius-lg: var(--ui-radius-lg);
+  --shadow-bubble: var(--bubble-shadow);
+  --shadow-card: var(--card-shadow);
+  --shadow-pop: var(--pop-shadow);
+}
+
+/* ==========================================================================
+   全局语义表面样式（组件只需引用语义类名，风格调整集中在此一处维护）
+   ========================================================================== */
+@layer components {
+  /* 主画布工程方格底纸 */
+  .bg-graph-paper {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: var(--grid-size) var(--grid-size);
+    background-position: -1px -1px;
+  }
+
+  /* 通用控件与浮层表面 */
+  .ctl { @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md leading-none whitespace-nowrap transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45; }
+  .field { @apply rounded-md border border-line-2 bg-raised text-[13.5px] text-ink transition-colors placeholder:text-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20; }
+  .surface { @apply rounded-lg border border-line-2/85 bg-raised shadow-pop; }
+  .card { @apply rounded-lg border border-line-2/80 bg-raised shadow-card; }
+
+  /* 侧栏与设置导航项（选中态采用淡钢笔靛蓝纸卡，无额外竖线） */
+  .nav-item { @apply rounded-md border border-transparent text-ink-2 transition-colors hover:bg-hover/85 hover:text-ink; }
+  .nav-active { @apply rounded-md border border-accent-line bg-accent-soft text-ink shadow-card transition-colors; }
+
+  /* 笔记本虚线提示卡（空状态、断连、加载异常） */
+  .notebook-card { @apply rounded-xl border border-dashed border-line-2 bg-raised/95 px-6 py-5 shadow-card; }
+
+  /* 用户对话与排队便签气泡 */
+  .chat-bubble { @apply rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-3.5 py-2.5 shadow-bubble; }
+  .chat-bubble-queued { @apply rounded-lg border border-bubble-line bg-bubble px-3 py-[7px] text-sm text-ink opacity-80 shadow-bubble; }
+
+  /* 折叠思考过程与工具调用轨迹 */
+  .trace-summary { @apply -mx-1.5 cursor-pointer list-none rounded-md px-1.5 py-1 transition-colors hover:bg-hover/75 hover:text-ink [&::-webkit-details-marker]:hidden; }
+  .trace-panel { @apply mt-1 ml-2 rounded-r-md border-l-2 border-line-2 bg-raised/80; }
+
+  /* 温和暖黄荧光警示条 */
+  .notice-warn { @apply rounded-lg border border-warn-line bg-warn-bg text-warn; }
+
+  /* 原生 CLI 马卡龙标签 */
+  .cli-chip { background: var(--other-bg); color: var(--other-ink); }
+  .cli-chip[data-cli='mcode'] { background: var(--mcode-bg); color: var(--mcode-ink); }
+  .cli-chip[data-cli='dsh'] { background: var(--dsh-bg); color: var(--dsh-ink); }
+  .cli-chip[data-cli='pi'] { background: var(--pi-bg); color: var(--pi-ink); }
+  .cli-chip[data-cli='opencode'] { background: var(--opencode-bg); color: var(--opencode-ink); }
+  .cli-chip[data-cli='claude'] { background: var(--claude-bg); color: var(--claude-ink); }
+  .cli-chip[data-cli='codex'] { background: var(--codex-bg); color: var(--codex-ink); }
+  .cli-chip[data-cli='kimi'] { background: var(--kimi-bg); color: var(--kimi-ink); }
+  .cli-chip[data-cli='agy'] { background: var(--agy-bg); color: var(--agy-ink); }
+  .cli-chip[data-cli='qoder'] { background: var(--qoder-bg); color: var(--qoder-ink); }
+  .cli-chip[data-cli='grok'] { background: var(--grok-bg); color: var(--grok-ink); }
+  .cli-chip[data-cli='stepcode'] { background: var(--stepcode-bg); color: var(--stepcode-ink); }
+
+  /* 工具输出块：默认暖纸底，成功薄荷绿、失败柔和朱红 */
+  .tint-block { @apply m-0 max-h-64 overflow-auto rounded-md border border-line-2/80 bg-code px-3 py-2 font-mono text-xs leading-[1.55] wrap-anywhere whitespace-pre-wrap text-ink-2; }
+  .tint-block.ok { @apply border-ok-line bg-ok-bg; }
+  .tint-block.bad { @apply border-bad-line bg-bad-bg; }
+  .menu-item { @apply flex w-full flex-col items-start rounded-sm px-2.5 py-1.5 text-left hover:bg-hover aria-selected:bg-hover aria-selected:font-semibold; }
+}

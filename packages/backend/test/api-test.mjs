@@ -108,10 +108,15 @@ try {
 
   const crossSitePage = await fetch(BASE + '/', { headers: { 'sec-fetch-site': 'cross-site' } });
   check(
-    'GET / with Sec-Fetch-Site: cross-site still serves dashboard HTML (200)',
-    crossSitePage.status === 200 && /text\/html/i.test(crossSitePage.headers.get('content-type') ?? ''),
-    `${crossSitePage.status} ${crossSitePage.headers.get('content-type')}`,
+    'GET / with Sec-Fetch-Site: cross-site still serves dashboard HTML with no-store (200)',
+    crossSitePage.status === 200 &&
+      /text\/html/i.test(crossSitePage.headers.get('content-type') ?? '') &&
+      /no-store/i.test(crossSitePage.headers.get('cache-control') ?? ''),
+    `${crossSitePage.status} ${crossSitePage.headers.get('content-type')} ${crossSitePage.headers.get('cache-control')}`,
   );
+
+  const headPage = await fetch(BASE + '/', { method: 'HEAD' });
+  check('HEAD / serves dashboard headers (200)', headPage.status === 200 && /text\/html/i.test(headPage.headers.get('content-type') ?? ''));
 
   const okAsset = await fetch(BASE + '/assets/app.js');
   check(
@@ -124,6 +129,14 @@ try {
     'GET /assets/missing-chunk.js returns 404 (not 200 text/html)',
     missingAsset.status === 404 && !/text\/html/i.test(missingAsset.headers.get('content-type') ?? ''),
     `${missingAsset.status} ${missingAsset.headers.get('content-type')}`,
+  );
+
+  const missingUpperAsset = await fetch(BASE + '/ASSETS/missing.js');
+  const missingFavicon = await fetch(BASE + '/favicon.ico');
+  check(
+    'missing /ASSETS/* and non-HTML files return 404 instead of SPA fallback',
+    missingUpperAsset.status === 404 && missingFavicon.status === 404,
+    `${missingUpperAsset.status}/${missingFavicon.status}`,
   );
 
   const assetDir = await fetch(BASE + '/assets/');
@@ -236,6 +249,25 @@ try {
 
     const noSpawnHealth = await fetch(`http://127.0.0.1:${PORT2}/api/health`);
     check('BACKEND_SPAWN_DAEMON=0 fails with 502 instead of spawning agentd', noSpawnHealth.status === 502, String(noSpawnHealth.status));
+
+    const ac2 = new AbortController();
+    const noSpawnSse = await fetch(`http://127.0.0.1:${PORT2}/api/events`, { signal: ac2.signal });
+    const reader = noSpawnSse.body?.getReader();
+    let sseChunk = '';
+    if (reader) {
+      const dec = new TextDecoder();
+      for (let i = 0; i < 4 && !sseChunk.includes('daemon.disconnected'); i++) {
+        const next = await reader.read();
+        if (next.done) break;
+        sseChunk += dec.decode(next.value, { stream: true });
+      }
+    }
+    ac2.abort();
+    check(
+      'GET /api/events stays 200 event-stream and emits daemon.disconnected when daemon is down',
+      noSpawnSse.status === 200 && /event-stream/.test(noSpawnSse.headers.get('content-type') ?? '') && sseChunk.includes('daemon.disconnected'),
+      String(noSpawnSse.status),
+    );
   } finally {
     server2.kill();
     await new Promise((r) => server2.once('exit', r));

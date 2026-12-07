@@ -95,7 +95,11 @@ export function threadOps(ctx) {
       return a.status();
     },
 
-    'thread.probe': (args) => probeThread(getAgent(resolveKey(args)), { timeoutMs: args?.timeoutMs ?? 45_000 }),
+    'thread.probe': (args) => {
+      const a = getAgent(resolveKey(args));
+      threads.assertThreadConfigured(a.name);
+      return probeThread(a, { timeoutMs: args?.timeoutMs ?? 45_000 });
+    },
 
     'thread.recover': (args) => {
       const a = getAgent(resolveKey(args));
@@ -106,6 +110,7 @@ export function threadOps(ctx) {
 
     'thread.new': async (args) => {
       const a = getAgent(resolveKey(args));
+      threads.assertThreadConfigured(a.name);
       if (a.inUse || a.waitingJobs().length > 0) {
         throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }

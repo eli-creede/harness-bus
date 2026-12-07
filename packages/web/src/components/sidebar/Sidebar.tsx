@@ -1,13 +1,12 @@
-import { Settings } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { Moon, Settings, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { SettingsDialog } from '@/components/settings/SettingsDialog';
+import { Dot } from '@/components/ui/dot';
 import { IconButton } from '@/components/ui/icon-button';
-import { Logo } from '@/components/ui/logo';
 import { Resizer } from '@/components/ui/resizer';
 import { useThreadsQuery } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';
 import { WorkspaceTree } from './WorkspaceTree';
-
-const SettingsDialog = lazy(() => import('../settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })));
 
 function StatusBar() {
   const conn = useUi((s) => s.conn);
@@ -15,11 +14,12 @@ function StatusBar() {
   const l = data?.limits;
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-muted">
+      <Dot state={conn === 'on' ? 'on' : conn === 'off' ? 'off' : 'busy'} className="size-1.5" />
       <span>{conn === 'on' ? '已连接' : conn === 'off' ? '未连接' : '连接中'}</span>
       {l ? (
         <>
           <span className="size-0.5 shrink-0 rounded-full bg-muted" aria-hidden />
-          <span className="shrink-0">
+          <span className="shrink-0 tabular-nums">
             进程 {l.alive}/{l.maxProcesses}
           </span>
         </>
@@ -31,7 +31,8 @@ function StatusBar() {
 export function Sidebar() {
   const [settings, setSettings] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
-  const conn = useUi((s) => s.conn);
+  const resolvedTheme = useUi((s) => s.resolvedTheme);
+  const toggleTheme = useUi((s) => s.toggleTheme);
   const width = useUi((s) => s.widths.side);
   const setWidth = useUi((s) => s.setWidth);
 
@@ -52,18 +53,22 @@ export function Sidebar() {
         onReset={() => setWidth('side', null)}
       />
       <WorkspaceTree />
-      <div className="mt-auto flex min-w-0 items-center gap-1.5 border-t border-line px-3 py-2">
-        <Logo state={conn} className="mr-0.5" />
-        <IconButton label="渠道与角色设置" className="shrink-0" onClick={openSettings}>
-          <Settings />
-        </IconButton>
+      <div className="mt-auto flex min-w-0 items-center justify-between gap-2 border-t border-line px-3 py-2">
         <StatusBar />
+        <div className="flex shrink-0 items-center gap-0.5">
+          <IconButton
+            label={resolvedTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
+            className="shrink-0"
+            onClick={toggleTheme}
+          >
+            {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
+          </IconButton>
+          <IconButton label="渠道与角色设置" className="shrink-0" onClick={openSettings}>
+            <Settings />
+          </IconButton>
+        </div>
       </div>
-      {settingsMounted ? (
-        <Suspense fallback={null}>
-          <SettingsDialog open={settings} onOpenChange={setSettings} />
-        </Suspense>
-      ) : null}
+      {settingsMounted ? <SettingsDialog open={settings} onOpenChange={setSettings} /> : null}
     </aside>
   );
 }

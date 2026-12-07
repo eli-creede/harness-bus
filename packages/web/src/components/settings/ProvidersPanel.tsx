@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Pencil, Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Spinner } from '@/components/ui/spinner';
@@ -40,12 +40,20 @@ export function ProvidersPanel() {
   const { data, isPending, isError, error, refetch } = useProviders();
   const providers = data?.providers ?? [];
   const clis = data?.clis ?? [];
-  const [edit, setEdit] = useState<{ d: Draft; isNew: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ d: Draft; isNew: boolean; session: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const set = (patch: Partial<Draft>) => setEdit((e) => (e ? { ...e, d: { ...e.d, ...patch } } : e));
+  const editSeq = useRef(0);
+  const provRev = useRef<Record<string, number>>({});
+  const bumpRev = (id: string) => {
+    provRev.current[id] = (provRev.current[id] ?? 0) + 1;
+    return provRev.current[id];
+  };
+  const openEdit = (d: Draft, isNew: boolean) => setEdit({ d, isNew, session: ++editSeq.current });
+  const set = (patch: Partial<Draft>, session?: number) =>
+    setEdit((e) => (e && (session === undefined || e.session === session) ? { ...e, d: { ...e.d, ...patch } } : e));
   const toggle = (id: string) =>
     setOpen((s) => {
       const n = new Set(s);
@@ -69,6 +77,7 @@ export function ProvidersPanel() {
         types: d.types,
       });
       setEdit(null);
+      if (d.id) bumpRev(d.id);
       setResults((r) => {
         const { [d.id]: _old, ...rest } = r;
         return rest;
@@ -94,6 +103,11 @@ export function ProvidersPanel() {
     if (!(await confirm({ title: `删除供应商「${p.name}」？`, description: desc, confirmText: '删除', danger: true }))) return;
     try {
       const res = await api<{ detachedThreads?: string[] }>('DELETE', `/api/providers/${enc(p.id)}`);
+      bumpRev(p.id);
+      setResults((r) => {
+        const { [p.id]: _old, ...rest } = r;
+        return rest;
+      });
       toast(
         res?.detachedThreads?.length
           ? `已删除供应商，${res.detachedThreads.length} 条工作线已自动解绑`
@@ -107,10 +121,12 @@ export function ProvidersPanel() {
   };
 
   const test = async (p: Provider, type?: string) => {
+    const rev = provRev.current[p.id] ?? 0;
     setTesting(`${p.id}${type ? `:${type}` : ''}`);
     setOpen((s) => new Set(s).add(p.id));
     try {
       const r = await api<ProviderTest>('POST', `/api/providers/${enc(p.id)}/test`, type ? { types: [type] } : {});
+      if ((provRev.current[p.id] ?? 0) !== rev) return;
       const usableTypes = new Set(p.support.filter((s) => s.enabled && s.supported).map((s) => s.type));
       const relevant = type ? r.results : r.results.filter((x) => usableTypes.has(x.type));
       const good = relevant.filter((x) => x.ok).length;
@@ -121,6 +137,7 @@ export function ProvidersPanel() {
         return { ...x, [p.id]: { ...r, endpoints: { ...old.endpoints, ...r.endpoints }, results: [...old.results.filter((o) => o.type !== type), ...r.results] } };
       });
     } catch (err) {
+      if ((provRev.current[p.id] ?? 0) !== rev) return;
       setResults((x) => ({ ...x, [p.id]: { error: (err as Error).message } }));
     } finally {
       setTesting(null);
@@ -144,7 +161,17 @@ export function ProvidersPanel() {
         <Field label="Anthropic" className={label}>
           <Input placeholder="https://…/anthropic" value={edit.d.anthropic} onChange={(e) => set({ anthropic: e.target.value })} />
         </Field>
-        <ModelPicker id={edit.isNew ? undefined : edit.d.id} apiKey={edit.d.apiKey} openai={edit.d.openai} anthropic={edit.d.anthropic} value={edit.d.models} onChange={(models) => set({ models })} contexts={edit.d.contexts} onContexts={(contexts) => set({ contexts })} />
+        <ModelPicker
+          key={edit.session}
+          id={edit.isNew ? undefined : edit.d.id}
+          apiKey={edit.d.apiKey}
+          openai={edit.d.openai}
+          anthropic={edit.d.anthropic}
+          value={edit.d.models}
+          onChange={(models) => set({ models }, edit.session)}
+          contexts={edit.d.contexts}
+          onContexts={(contexts) => set({ contexts }, edit.session)}
+        />
         <div className="grid grid-cols-[5.5em_minmax(0,1fr)] items-start gap-x-2 text-[12.5px] text-muted">
           <span className="pt-0.5">CLI</span>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink">
@@ -169,7 +196,7 @@ export function ProvidersPanel() {
     <div className="grid gap-3">
       <ul className="m-0 grid list-none gap-2 p-0">
         {providers.map((p) => (
-          <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => setEdit({ d: draftOf(p), isNew: false })} onRemove={() => void remove(p)} />
+          <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => openEdit(draftOf(p), false)} onRemove={() => void remove(p)} />
         ))}
         {!providers.length ? (
           isError ? (
@@ -187,7 +214,7 @@ export function ProvidersPanel() {
         ) : null}
       </ul>
       <div>
-        <Button size="sm" onClick={() => setEdit({ d: emptyDraft(clis), isNew: true })}>
+        <Button size="sm" disabled={isPending || isError} onClick={() => openEdit(emptyDraft(clis), true)}>
           ＋ 添加供应商
         </Button>
       </div>
@@ -201,7 +228,9 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
   const usable = p.support.filter((s) => s.enabled && s.supported);
   const ok = usable.filter((s) => byType.get(s.type)?.ok).length;
   const ran = usable.filter((s) => byType.has(s.type)).length;
+  const failed = usable.filter((s) => byType.has(s.type) && !byType.get(s.type)?.ok).length;
   const busy = testing !== null;
+  const thisBusy = testing === p.id || Boolean(testing?.startsWith(`${p.id}:`));
   const precheckWarn = tested
     ? Object.entries(tested.endpoints)
         .filter(([, ep]) => !ep.ok && ep.status != null)
@@ -216,14 +245,14 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
           <span className="truncate text-[12.5px] text-muted">{p.models.join(', ')}</span>
         </button>
         {ran > 0 ? (
-          ok === usable.length ? (
-            <span className="inline-flex items-center gap-0.5 text-[12px] text-ok" title="已启用的 CLI 都能用">
+          failed === 0 ? (
+            <span className="inline-flex items-center gap-0.5 text-[12px] text-ok" title={ran === usable.length ? '已启用的 CLI 都能用' : '本次测试的 CLI 均已通过'}>
               <Check className="size-3.5" />
-              {ok}
+              {ran === usable.length ? ok : `${ok}/${ran}`}
             </span>
           ) : (
             <span className="text-[12px] text-danger" title="有 CLI 没通过，展开看原因">
-              {ok}/{usable.length}
+              {ok}/{ran}
             </span>
           )
         ) : null}
@@ -231,17 +260,17 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
           {testing === p.id ? <Spinner /> : null}
           {testing === p.id ? '测试中' : '测试'}
         </Button>
-        <IconButton label="编辑" onClick={onEdit}>
+        <IconButton label="编辑" disabled={thisBusy} onClick={onEdit}>
           <Pencil />
         </IconButton>
-        <IconButton label="删除" className="hover:text-danger" onClick={onRemove}>
+        <IconButton label="删除" disabled={thisBusy} className="hover:text-danger" onClick={onRemove}>
           <Trash2 />
         </IconButton>
       </div>
       {result && 'error' in result ? <div className="px-3 pb-2 text-[12.5px] text-danger">{result.error}</div> : null}
       {expanded ? (
         <div className="border-t border-line px-3 py-2 text-[12.5px]">
-          {precheckWarn.length > 0 || (ran > 0 && ok < usable.length) ? (
+          {precheckWarn.length > 0 || failed > 0 ? (
             <div className="mb-2 rounded bg-hover/60 px-2.5 py-1.5 text-[12px] leading-snug text-muted">
               {precheckWarn.length > 0
                 ? `接口预检未放行（${precheckWarn.join('、')}），已按各工具真实进程逐一实测；预检或单项未通过不影响保存供执行者尝试。`

@@ -60,18 +60,38 @@ export function defaultBinDirs(env = process.env, platform = process.platform) {
     const profile = env.USERPROFILE || home;
     add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(profile, 'AppData', 'Local', 'agy', 'bin'));
     add('local', join(profile, '.grok', 'bin'));
+    add('local', join(profile, '.stepcode', 'bin'));
     add('local', join(profile, '.local', 'bin'));
     add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(profile, 'AppData', 'Roaming', 'npm'));
     add('local', join(profile, '.volta', 'bin'));
   } else {
     const unixHome = env.HOME || home;
     add('local', join(unixHome, '.grok', 'bin'));
+    add('local', join(unixHome, '.stepcode', 'bin'));
     add('local', join(unixHome, '.local', 'bin'));
     add('local', '/opt/homebrew/bin');
     add('local', '/usr/local/bin');
     add('local', join(unixHome, '.volta', 'bin'));
   }
   return dirs;
+}
+
+export function prioritizeBinDirs(dirs = [], preferDirs = [], platform = process.platform) {
+  if (!Array.isArray(preferDirs) || preferDirs.length === 0) return dirs;
+  const norm = (p) => {
+    const s = String(p ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+    return platform === 'win32' ? s.toLowerCase() : s;
+  };
+  const suffixes = preferDirs.map((s) => norm(s).replace(/^\/+/, '')).filter(Boolean);
+  if (!suffixes.length) return dirs;
+  const isPreferred = (entry) => {
+    const p = norm(typeof entry === 'string' ? entry : entry?.path);
+    return suffixes.some((suf) => p === suf || p.endsWith(`/${suf}`));
+  };
+  const preferred = [];
+  const rest = [];
+  for (const d of dirs) (isPreferred(d) ? preferred : rest).push(d);
+  return [...preferred, ...rest];
 }
 
 export function findBinary(dir, name, platform = process.platform) {
@@ -89,12 +109,13 @@ export function findBinary(dir, name, platform = process.platform) {
   return null;
 }
 
-export function findBinaryInDirs(name, dirs = defaultBinDirs(), platform = process.platform) {
-  for (const d of dirs) {
+export function findBinaryInDirs(name, dirs = defaultBinDirs(), platform = process.platform, opts = {}) {
+  const ordered = prioritizeBinDirs(dirs, opts?.preferDirs, platform);
+  for (const d of ordered) {
     const dir = typeof d === 'string' ? d : d?.path;
     if (!dir) continue;
     const file = findBinary(dir, name, platform);
-    if (file) return file;
+    if (file && (!opts?.filter || opts.filter(file))) return file;
   }
   return null;
 }

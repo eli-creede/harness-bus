@@ -149,7 +149,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   const out = (ok, detail, extra = {}) => {
     let text = scrub(detail, [provider.apiKey]);
     if (!ok && !extra.skipped && type === 'codex' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
-      text = `${text}（提示：Codex 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 opencode/dsh/pi/mcode/kimi/grok）`;
+      text = `${text}（提示：Codex 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 opencode/dsh/pi/mcode/kimi/grok/stepcode）`;
     }
     return { type, ok, detail: text, ms: Date.now() - t0, ...extra };
   };

@@ -290,25 +290,30 @@ try {
     KIMI_CODE_HOME: join(fakeHome, 'env-kimi'),
     MINIMAX_DATA_DIR: join(fakeHome, 'env-mcode'),
     PI_CODING_AGENT_DIR: join(fakeHome, 'env-pi-agent'),
+    STEP_CODING_AGENT_DIR: join(fakeHome, 'env-stepcode', 'agent'),
     XDG_CONFIG_HOME: join(fakeHome, 'env-xdg'),
   };
   mkdirSync(customEnv.DSH_HOME, { recursive: true });
   mkdirSync(customEnv.MINIMAX_DATA_DIR, { recursive: true });
   mkdirSync(customEnv.CLAUDE_CONFIG_DIR, { recursive: true });
+  mkdirSync(join(fakeHome, 'env-stepcode'), { recursive: true });
   const envTargets = skillTargets(fakeHome, customEnv);
   const envInstall = installSkills({ homeDir: fakeHome, env: customEnv });
   check(
-    'skillTargets covers dsh and mcode (11 targets total) and honors custom CLI home env vars',
-    envTargets.length === 11 &&
+    'skillTargets covers dsh, mcode and stepcode (12 targets total) and honors custom CLI home env vars',
+    envTargets.length === 12 &&
       envTargets.some((t) => t.id === 'dsh' && t.skillDir === join(customEnv.DSH_HOME, 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'mcode' && t.skillDir === join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'claude' && t.skillDir === join(customEnv.CLAUDE_CONFIG_DIR, 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'opencode' && t.skillDir === join(customEnv.XDG_CONFIG_HOME, 'opencode', 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'pi' && t.skillDir === join(customEnv.PI_CODING_AGENT_DIR, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'stepcode' && t.skillDir === join(fakeHome, 'env-stepcode', 'skills', 'harness-bus')) &&
       existsSync(join(customEnv.DSH_HOME, 'skills', 'harness-bus', 'SKILL.md')) &&
       existsSync(join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus', 'SKILL.md')) &&
+      existsSync(join(fakeHome, 'env-stepcode', 'skills', 'harness-bus', 'SKILL.md')) &&
       envInstall.some((r) => r.id === 'dsh' && r.installed) &&
-      envInstall.some((r) => r.id === 'mcode' && r.installed),
+      envInstall.some((r) => r.id === 'mcode' && r.installed) &&
+      envInstall.some((r) => r.id === 'stepcode' && r.installed),
     JSON.stringify(envTargets.map((t) => [t.id, t.skillDir])),
   );
 } finally {

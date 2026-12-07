@@ -2,14 +2,37 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, getDriver } from '@harness-bus/drivers';
+import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries } from '@harness-bus/drivers';
 import { GLOBAL_DIR } from '../base/index.mjs';
 
 export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.json');
 
 let cached = { mtime: -1, data: null };
 let npmRootCache = { at: 0, path: null };
+const binCompatCache = new Map();
 const NPM_ROOT_TTL_MS = 60_000;
+
+function isBinaryCompatible(file, match) {
+  if (!match?.rejectVersionRe) return true;
+  try {
+    const mtime = statSync(file).mtimeMs;
+    const key = `${file}|${mtime}|${match.rejectVersionRe.source}`;
+    if (binCompatCache.has(key)) return binCompatCache.get(key);
+    const spec = spawnCommandSpec(file, ['--version']);
+    const r = spawnSync(spec.cmd, spec.args, {
+      encoding: 'utf8',
+      timeout: 5_000,
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+    });
+    const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+    const ok = !match.rejectVersionRe.test(text);
+    binCompatCache.set(key, ok);
+    return ok;
+  } catch {
+    return true;
+  }
+}
 
 export function readManifest() {
   try {
@@ -120,12 +143,17 @@ export function currentInstall() {
     }
     return null;
   };
+  const binMatchByName = new Map(wantedBinaries().map((b) => [b.name, b.match ?? null]));
   const findBin = (name) => {
     const override = process.env[binaryEnvKey(name)];
     if (override && existsSync(override)) return override;
+    const match = binMatchByName.get(name) ?? null;
     const m = manifest?.binaries?.[name];
-    if (m?.path && existsSync(m.path)) return m.path;
-    return findBinaryInDirs(name, defaultBinDirs());
+    if (m?.path && existsSync(m.path) && isBinaryCompatible(m.path, match)) return m.path;
+    return findBinaryInDirs(name, defaultBinDirs(), process.platform, {
+      preferDirs: match?.preferDirs,
+      filter: match?.rejectVersionRe ? (file) => isBinaryCompatible(file, match) : undefined,
+    });
   };
   return {
     node,

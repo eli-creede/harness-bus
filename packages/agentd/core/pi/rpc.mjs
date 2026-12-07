@@ -3,6 +3,38 @@ import { killTree } from '../base/index.mjs';
 
 const defaultLog = (...a) => process.stderr.write(`[pi-rpc] ${a.join(' ')}\n`);
 
+function escapeCmdExe(cmd) {
+  const s = String(cmd ?? '');
+  if (/[\r\n\0]/.test(s)) throw new Error('command path must not contain newlines or NUL bytes');
+  if (!s) return '""';
+  if (!/[\s"&|<>^()%!]/.test(s)) return s;
+  if (!/["%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+  return s.replace(/([()%!^"<>&| ])/g, '^$1');
+}
+
+function quoteCmdArg(arg) {
+  let s = String(arg ?? '');
+  if (/[\r\n\0]/.test(s)) throw new Error('command argument must not contain newlines or NUL bytes');
+  if (!s) return '""';
+  if (!/[\s"&|<>^()%!;,=]/.test(s)) return s;
+  if (!/["&|<>^()%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+  s = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  s = `"${s}"`;
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  return s;
+}
+
+function spawnSpecFor(cmd, args = []) {
+  const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
+    const cmdExe = process.env.ComSpec || 'cmd.exe';
+    const cmdLine = [escapeCmdExe(cmd), ...list.map(quoteCmdArg)].join(' ');
+    return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
+  }
+  return { cmd, args: list, windowsVerbatimArguments: false };
+}
+
 export class PiRpc {
   constructor({ label = 'pi', log = defaultLog } = {}) {
     this.label = label;
@@ -25,7 +57,15 @@ export class PiRpc {
 
   start({ cmd, args, cwd, env }) {
     if (this.child) throw new Error(`${this.label} is already running`);
-    const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+    const spec = spawnSpecFor(cmd, args);
+    const child = spawn(spec.cmd, spec.args, {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+      detached: process.platform !== 'win32',
+    });
     this.child = child;
     this.buf = '';
 

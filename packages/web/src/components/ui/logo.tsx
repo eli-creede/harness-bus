@@ -33,9 +33,9 @@ export function Logo({ state = 'on', className }: { state?: LogoState; className
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="18" cy="32" r="4.6" className={cn('fill-side', busStroke)} strokeWidth="3.2" />
+      <circle cx="18" cy="32" r="4.6" className={cn('fill-raised', busStroke)} strokeWidth="3.2" />
       <circle cx="18" cy="32" r="1.5" className={busFill} />
-      <circle cx="46.2" cy="32" r="4.6" className={cn('fill-side', busStroke)} strokeWidth="3.2" />
+      <circle cx="46.2" cy="32" r="4.6" className={cn('fill-raised', busStroke)} strokeWidth="3.2" />
       <circle cx="46.2" cy="32" r="1.5" className={busFill} />
     </svg>
   );

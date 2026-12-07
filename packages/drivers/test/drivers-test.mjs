@@ -18,7 +18,7 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the ten CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok', driverTypes.join());
+check('the eleven CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
@@ -65,6 +65,27 @@ check(
     !('GROK_CLAUDE_MCPS_ENABLED' in L('grok').env) &&
     !('GROK_CURSOR_MCPS_ENABLED' in L('grok').env),
 );
+{
+  const sl = L('stepcode');
+  const sArgs = JSON.parse(sl.env.PI_RPC_ARGS || '[]');
+  check(
+    'stepcode: runs through pi-adapter targeting step binary with live events, full-access auto-approval and telemetry disabled',
+    sl.cmd === 'N:/node.exe' &&
+      /agentd[\\/]pi-adapter[\\/]acp-adapter\.mjs$/.test(sl.args[0]) &&
+      sl.env.PI_RPC_BIN === 'B:/bin/step.exe' &&
+      sl.env.PI_ADAPTER_NAME === 'stepcode' &&
+      sl.env.PI_RPC_AUTO_APPROVE_UI === '1' &&
+      sl.env.STEP_PERMISSION_PRESET === 'full-access' &&
+      sl.env.STEPCODE_DISABLE_TELEMETRY === '1' &&
+      sl.env.STEPCODE_DISABLE_UPDATE_CHECK === '1' &&
+      sArgs.includes('--include-live-events') &&
+      sArgs.includes('--approval-mode') &&
+      sArgs.includes('--non-interactive-approval') &&
+      sArgs.includes('--approve') &&
+      sArgs.includes('--no-update-check'),
+    JSON.stringify(sl),
+  );
+}
 
 const R = (t, env = {}) => getDriver(t).rules({ text: 'RULES', file: 'R:/rules.md', env });
 check('mcode: a flag with the file', R('mcode').args.join() === '--append-system-prompt-file,R:/rules.md');
@@ -81,11 +102,18 @@ check('opencode: keeps what the user already passes that way', (() => {
 check('dsh: no channel, the text goes in front of the first prompt', R('dsh').prefix === true && R('dsh').args.length === 0);
 check('kimi: no channel, the text goes in front of the first prompt', R('kimi').prefix === true && R('kimi').args.length === 0);
 check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
+check('stepcode: rules go in front of the first prompt for reliable rule retention', R('stepcode').prefix === true && R('stepcode').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
 
 check('pi: the session folder is the one it is given, per instance', getDriver('pi').instanceEnv({ id: 'p~x', sessionsDir: 'C:/c/p/pi-sessions/x' }).PI_SESSION_DIR === 'C:/c/p/pi-sessions/x');
+check(
+  'stepcode: instanceEnv pins both PI_SESSION_DIR and STEP_CODING_AGENT_SESSION_DIR and spawnEnv passes AGENTD_BASE_CWD',
+  getDriver('stepcode').instanceEnv({ id: 'p~s', sessionsDir: 'C:/c/p/stepcode-sessions/s' }).PI_SESSION_DIR === 'C:/c/p/stepcode-sessions/s' &&
+    getDriver('stepcode').instanceEnv({ id: 'p~s', sessionsDir: 'C:/c/p/stepcode-sessions/s' }).STEP_CODING_AGENT_SESSION_DIR === 'C:/c/p/stepcode-sessions/s' &&
+    getDriver('stepcode').spawnEnv({ cwd: 'W:/w' }).AGENTD_BASE_CWD === 'W:/w',
+);
 const piSpawnWithCwd = getDriver('pi').spawnEnv({ cwd: 'W:/w' });
 const piSpawnNoCwd = getDriver('pi').spawnEnv({ cwd: null });
 check(
@@ -98,7 +126,7 @@ check(
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
-check('providers: every CLI except agy and qoder takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok' && !getDriver('agy').provider && !getDriver('qoder').provider);
+check('providers: every CLI except agy and qoder takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode' && !getDriver('agy').provider && !getDriver('qoder').provider);
 check('providers: applyProvider skips a CLI that takes none', (() => {
   const r1 = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
   const r2 = applyProvider({ driver: getDriver('qoder'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
@@ -251,6 +279,89 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
     grokAnth.files[0].content,
   );
 }
+{
+  const scModels = JSON.parse(applied.stepcode.files.find((f) => f.name === 'models.json')?.content ?? '{}');
+  const scToml = applied.stepcode.files.find((f) => f.name === 'config.toml')?.content ?? '';
+  const scAuth = applied.stepcode.files.find((f) => f.name === 'auth.json')?.content ?? '';
+  check(
+    'providers: stepcode isolates STEP_CODING_AGENT_DIR under <dir>/agent, writes models.json/config.toml/auth.json in <dir>, and never leaks plaintext key',
+    applied.stepcode.env.STEP_CODING_AGENT_DIR === 'C:/cfg/agent' &&
+      applied.stepcode.env.STEPCODE_LEGACY_AUTH_PATH === 'C:/cfg/auth.json' &&
+      applied.stepcode.env.SCAFFOLD_PROVIDER_KEY === P.apiKey &&
+      applied.stepcode.env.STEP_PROVIDER === 'mm' &&
+      applied.stepcode.env.STEP_MODEL === 'mm/m1' &&
+      applied.stepcode.model === 'mm/m1' &&
+      scModels.providers?.mm?.api === 'openai-completions' &&
+      scModels.providers?.mm?.apiKey === '$SCAFFOLD_PROVIDER_KEY' &&
+      scToml.includes('defaultProvider = "mm"') &&
+      scToml.includes('fullAccessAcknowledged = true') &&
+      scAuth.trim() === '{}' &&
+      !applied.stepcode.files.some((f) => f.content.includes(P.apiKey)),
+    JSON.stringify({ env: applied.stepcode.env, models: scModels, toml: scToml }),
+  );
+  const scCompat = getDriver('stepcode').provider.apply({
+    provider: { ...P, models: ['deepseek-v4', 'glm-5', 'qwen3-coder'], contexts: { 'glm-5': 32000 } },
+    endpoint: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'glm-5',
+    dir: 'C:/cfg/sc-oai',
+    protocol: 'openai',
+  });
+  const scCompatJson = JSON.parse(scCompat.files.find((f) => f.name === 'models.json').content);
+  const dsM = scCompatJson.providers.mm.models.find((m) => m.id === 'deepseek-v4');
+  const glmM = scCompatJson.providers.mm.models.find((m) => m.id === 'glm-5');
+  const qwenM = scCompatJson.providers.mm.models.find((m) => m.id === 'qwen3-coder');
+  check(
+    'providers: stepcode openai-completions preserves deepseek/zai/qwen thinkingFormat compat and opencode.ai headers',
+    dsM?.compat?.thinkingFormat === 'deepseek' &&
+      dsM?.compat?.requiresReasoningContentOnAssistantMessages === true &&
+      glmM?.compat?.thinkingFormat === 'zai' &&
+      glmM?.maxTokens === 16000 &&
+      qwenM?.compat?.thinkingFormat === 'qwen' &&
+      /^ses_[0-9a-f]{24}$/.test(scCompatJson.providers.mm.headers?.['x-opencode-session'] ?? ''),
+    JSON.stringify(scCompatJson.providers.mm),
+  );
+  const scAnth = getDriver('stepcode').provider.apply({
+    provider: P,
+    endpoint: 'https://e.example/anthropic/v1',
+    model: 'claude-sonnet',
+    dir: 'C:/cfg/sc-anth',
+    protocol: 'anthropic',
+  });
+  const scAnthJson = JSON.parse(scAnth.files.find((f) => f.name === 'models.json').content);
+  check(
+    'providers: stepcode supports anthropic-messages protocol and strips trailing /v1',
+    scAnthJson.providers.mm.api === 'anthropic-messages' &&
+      scAnthJson.providers.mm.baseUrl === 'https://e.example/anthropic' &&
+      !scAnthJson.providers.mm.models[0].compat,
+    JSON.stringify(scAnthJson.providers.mm),
+  );
+  // defaultBinDirs includes ~/.stepcode/bin and findBinaryInDirs honors preferDirs
+  const winDirs = defaultBinDirs({ PATH: 'C:\\tools', USERPROFILE: 'C:\\Users\\demo' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
+  const posixDirs = defaultBinDirs({ PATH: '/usr/bin', HOME: '/home/demo' }, 'linux').map((d) => d.path.replace(/\\/g, '/'));
+  check(
+    'bin: defaultBinDirs includes ~/.stepcode/bin on Windows and POSIX',
+    winDirs.some((p) => p.endsWith('/.stepcode/bin')) && posixDirs.includes('/home/demo/.stepcode/bin'),
+    JSON.stringify({ winDirs, posixDirs }),
+  );
+  const tmpPref = mkdtempSync(join(tmpdir(), 'drivers-step-prefer-'));
+  try {
+    const genericDir = join(tmpPref, 'usr-bin');
+    const stepDir = join(tmpPref, '.stepcode', 'bin');
+    mkdirSync(genericDir, { recursive: true });
+    mkdirSync(stepDir, { recursive: true });
+    const binName = process.platform === 'win32' ? 'step.exe' : 'step';
+    writeFileSync(join(genericDir, binName), '');
+    writeFileSync(join(stepDir, binName), '');
+    if (process.platform !== 'win32') {
+      chmodSync(join(genericDir, binName), 0o755);
+      chmodSync(join(stepDir, binName), 0o755);
+    }
+    const picked = findBinaryInDirs('step', [{ path: genericDir }, { path: stepDir }], process.platform, { preferDirs: ['.stepcode/bin'] });
+    check('bin: findBinaryInDirs prioritizes preferDirs (.stepcode/bin) over generic PATH', picked === join(stepDir, binName), String(picked));
+  } finally {
+    rmSync(tmpPref, { recursive: true, force: true });
+  }
+}
 const prevDshPerm = process.env.DSH_PERMISSION_MODE;
 delete process.env.DSH_PERMISSION_MODE;
 check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
@@ -320,7 +431,7 @@ check('nine npm packages in all', wanted.length === 9, String(wanted.length));
 const bins = wantedBinaries();
 check(
   'standalone binaries are listed separately from npm packages',
-  bins.length === 2 && bins.map((b) => b.name).join() === 'agy,grok' && bins[1].types.join() === 'grok',
+  bins.length === 3 && bins.map((b) => b.name).join() === 'agy,grok,step' && bins[1].types.join() === 'grok' && bins[2].types.join() === 'stepcode',
   JSON.stringify(bins),
 );
 

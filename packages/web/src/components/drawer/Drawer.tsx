@@ -16,7 +16,9 @@ export function Drawer() {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawer(false);
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
+      setDrawer(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -33,7 +35,7 @@ export function Drawer() {
       <aside
         aria-label="工作线设置"
         style={{ width }}
-        className="surface relative m-2 ml-0 flex min-h-0 flex-col max-[900px]:fixed max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-20 max-[900px]:ml-2 max-[900px]:max-w-[92vw]"
+        className="surface relative m-2 ml-0 flex min-h-0 max-w-[calc(100vw-240px)] flex-col max-[900px]:fixed max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-20 max-[900px]:ml-2 max-[900px]:max-w-[92vw]"
       >
         <Resizer
           edge="left"

@@ -9,7 +9,7 @@ const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== compaction passthrough & context tracking ===\n');
 
-check('canCompact is true for all CLIs except dsh', canCompact('claude') && canCompact('agy') && canCompact('kimi') && canCompact('grok') && canCompact('qoder') && !canCompact('dsh'));
+check('canCompact is true for all CLIs except dsh', canCompact('claude') && canCompact('agy') && canCompact('kimi') && canCompact('grok') && canCompact('qoder') && canCompact('stepcode') && !canCompact('dsh'));
 check(
   'isCompactCommand matches /compact only for compaction-capable CLIs',
   isCompactCommand('kimi', ' /compact ') && isCompactCommand('claude', '/compact') && !isCompactCommand('dsh', '/compact') && !isCompactCommand('kimi', 'please compact'),

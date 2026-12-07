@@ -8,8 +8,9 @@ import mcode from './mcode/index.mjs';
 import opencode from './opencode/index.mjs';
 import pi from './pi/index.mjs';
 import qoder from './qoder/index.mjs';
+import stepcode from './stepcode/index.mjs';
 
-export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok };
+export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok, stepcode };
 export const driverTypes = Object.keys(drivers);
 export const getDriver = (type) => drivers[type] ?? null;
 
@@ -30,8 +31,9 @@ export function wantedBinaries() {
   const byName = new Map();
   for (const d of Object.values(drivers)) {
     for (const b of d.binaries ?? []) {
-      const row = byName.get(b.name) ?? { name: b.name, version: b.version, types: [] };
+      const row = byName.get(b.name) ?? { name: b.name, version: b.version, types: [], ...(d.binaryMatch ? { match: d.binaryMatch } : {}) };
       if (row.version !== b.version) throw new Error(`drivers disagree on ${b.name}: ${row.version} and ${b.version}`);
+      if (d.binaryMatch && !row.match) row.match = d.binaryMatch;
       row.types.push(d.type);
       byName.set(b.name, row);
     }
@@ -39,7 +41,7 @@ export function wantedBinaries() {
   return [...byName.values()];
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs, spawnCommandSpec } from './shared/index.mjs';
+export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
   PROBE_IDS,

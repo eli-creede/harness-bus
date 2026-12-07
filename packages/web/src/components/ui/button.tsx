@@ -10,9 +10,9 @@ export const buttonVariants = cva(
         primary: 'bg-accent font-medium text-accent-ink hover:bg-accent-hover',
         outline: 'border border-line-2 bg-raised hover:bg-hover',
         ghost: '',
-        dashed: 'text-ink-2 hover:text-ink',
+        dashed: 'border border-dashed border-line-2 bg-raised/70 text-ink-2 hover:bg-hover hover:text-ink',
         danger: 'text-danger hover:bg-hover',
-        link: 'h-auto px-0 text-[12.5px] font-medium text-accent hover:underline',
+        link: 'h-auto px-0 text-[12.5px] font-medium text-accent hover:text-accent-hover hover:underline',
         linkDanger: 'h-auto px-0 text-[12.5px] font-medium text-danger hover:underline',
       },
       size: {

@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpToLine, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Logo } from '@/components/ui/logo';
 import { toast } from '@/components/ui/toast';
 import { useSelectedThread, useThreadsQuery } from '@/hooks/queries';
 import { useConversation } from '@/hooks/useConversation';
@@ -16,30 +17,42 @@ import { TurnStatus } from './TurnStatus';
 
 function EmptyState({ hasThread }: { hasThread: boolean }) {
   return (
-    <div className="mx-auto mt-[14vh] max-w-[640px] px-6">
-      <h2 className="m-0 text-[18px] font-semibold tracking-tight text-ink">
-        {hasThread ? '这条工作线还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
-      </h2>
-      <p className="mt-2 text-[13px] leading-relaxed text-muted">
-        {hasThread
-          ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
-          : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；工作线会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管会话。'}
-      </p>
+    <div className="mx-auto mt-[14vh] max-w-[560px] px-6">
+      <div className="notebook-card">
+        <div className="flex items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line-2 bg-bg shadow-card">
+            <Logo state="on" className="size-5" />
+          </span>
+          <h2 className="m-0 text-[16px] font-semibold tracking-tight text-ink">
+            {hasThread ? '这条工作线还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
+          </h2>
+        </div>
+        <p className="mt-3 mb-0 text-[13px] leading-[1.65] text-muted">
+          {hasThread
+            ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
+            : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；工作线会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管会话。'}
+        </p>
+      </div>
     </div>
   );
 }
 
+const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|上游重连熔断自愈|自动提醒)/;
+
 export function Chat() {
   const { thread } = useSelectedThread();
   const threadsQuery = useThreadsQuery();
-  const setDrawer = useUi((s) => s.setDrawer);
   const { items, loading, loadError, retry, send, turn } = useConversation(thread);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const jumping = useRef(false);
   const [away, setAway] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_BLOCKS);
   const qc = useQueryClient();
+  const setDrawer = useUi((s) => s.setDrawer);
 
   useLayoutEffect(() => {
     const s = scroller.current;
@@ -59,6 +72,9 @@ export function Chat() {
 
   useLayoutEffect(() => {
     stick.current = true;
+    jumping.current = false;
+    setAway(false);
+    setRetrying(false);
     setVisibleCount(DEFAULT_VISIBLE_BLOCKS);
   }, [thread?.key]);
 
@@ -66,6 +82,14 @@ export function Chat() {
     const s = scroller.current;
     if (!s) return;
     const far = s.scrollHeight - s.scrollTop - s.clientHeight;
+    if (jumping.current) {
+      if (far < 80) {
+        jumping.current = false;
+        stick.current = true;
+        setAway(false);
+      }
+      return;
+    }
     stick.current = far < 80;
     setAway(far > 160);
   };
@@ -74,6 +98,8 @@ export function Chat() {
     const s = scroller.current;
     if (!s) return;
     stick.current = true;
+    jumping.current = true;
+    setAway(false);
     s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
   };
 
@@ -97,31 +123,50 @@ export function Chat() {
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const lastBlock = list.at(-1);
   const lastErrorId = !isBusy && !creating && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
-  const lastUserItem = lastErrorId ? [...items].reverse().find((i) => i.kind === 'user') : undefined;
+  const lastUserItem = lastErrorId
+    ? [...items].reverse().find((i) => i.kind === 'user' && !SYNTHETIC_NOTICE_RE.test(i.text.trim()))
+    : undefined;
   const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
-  const retryFailedTurn = (isInterrupted: boolean) => {
+  const retryFailedTurn = async (isInterrupted: boolean) => {
+    if (retrying) return;
     const prompt = isInterrupted || !lastUserBeforeError
       ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
       : lastUserBeforeError;
-    void send(prompt).catch((err) => toast((err as Error).message || '重试发送失败'));
+    setRetrying(true);
+    try {
+      await send(prompt);
+    } catch (err) {
+      toast((err as Error).message || '重试发送失败');
+    } finally {
+      setRetrying(false);
+    }
   };
 
   const cancelJob = async (key: string, jobId: string) => {
+    if (busyJobId) return;
+    setBusyJobId(jobId);
     try {
       await api('POST', `/api/threads/${enc(key)}/cancel`, { jobId });
     } catch (e) {
       toast((e as Error).message);
+    } finally {
+      setBusyJobId(null);
+      await qc.invalidateQueries({ queryKey: ['threads'] });
     }
-    await qc.invalidateQueries({ queryKey: ['threads'] });
   };
 
   const promoteJob = async (key: string, jobId: string) => {
+    if (busyJobId) return;
+    setBusyJobId(jobId);
     try {
-      await api('POST', `/api/threads/${enc(key)}/promote`, { jobId });
+      const res = await api<{ moved?: boolean; detail?: { reason?: string } }>('POST', `/api/threads/${enc(key)}/promote`, { jobId });
+      if (res?.moved === false) toast(res.detail?.reason || '该任务已在最前或已开始执行');
     } catch (e) {
       toast((e as Error).message);
+    } finally {
+      setBusyJobId(null);
+      await qc.invalidateQueries({ queryKey: ['threads'] });
     }
-    await qc.invalidateQueries({ queryKey: ['threads'] });
   };
 
   const clearAllWaiting = async () => {
@@ -141,24 +186,28 @@ export function Chat() {
         <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
           <div ref={content}>
             {!thread && threadsQuery.isError ? (
-              <div className="mx-auto mt-[14vh] grid max-w-[520px] gap-2.5 px-6">
-                <h2 className="m-0 text-[16px] font-semibold text-ink">无法连接到 Harness Bus 后台</h2>
-                <p className="m-0 text-[13px] text-muted">{(threadsQuery.error as Error)?.message || '请确认本地守护进程或网关正在运行。'}</p>
-                <div>
-                  <Button size="sm" onClick={() => void threadsQuery.refetch()}>
-                    重新连接
-                  </Button>
+              <div className="mx-auto mt-[14vh] max-w-[520px] px-6">
+                <div className="notebook-card grid gap-2.5">
+                  <h2 className="m-0 text-[16px] font-semibold text-ink">无法连接到 Harness Bus 后台</h2>
+                  <p className="m-0 text-[13px] text-muted">{(threadsQuery.error as Error)?.message || '请确认本地守护进程或网关正在运行。'}</p>
+                  <div>
+                    <Button size="sm" onClick={() => void threadsQuery.refetch()}>
+                      重新连接
+                    </Button>
+                  </div>
                 </div>
               </div>
             ) : list.length === 0 ? (
               loading ? null : loadError ? (
-                <div className="mx-auto mt-[14vh] grid max-w-[520px] gap-2.5 px-6">
-                  <h2 className="m-0 text-[16px] font-semibold text-ink">加载对话记录失败</h2>
-                  <p className="m-0 text-[13px] text-muted">{loadError}</p>
-                  <div>
-                    <Button size="sm" onClick={() => void retry()}>
-                      重新加载
-                    </Button>
+                <div className="mx-auto mt-[14vh] max-w-[520px] px-6">
+                  <div className="notebook-card grid gap-2.5">
+                    <h2 className="m-0 text-[16px] font-semibold text-ink">加载对话记录失败</h2>
+                    <p className="m-0 text-[13px] text-muted">{loadError}</p>
+                    <div>
+                      <Button size="sm" onClick={() => void retry()}>
+                        重新加载
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -178,9 +227,10 @@ export function Chat() {
                     <Message
                       key={b.item.id}
                       item={b.item}
+                      retrying={retrying}
                       onRetry={
                         b.item.id === lastErrorId
-                          ? () => retryFailedTurn(b.item.who === '被中断')
+                          ? () => void retryFailedTurn(b.item.who === '被中断')
                           : undefined
                       }
                     />
@@ -203,14 +253,14 @@ export function Chat() {
                 ) : null}
                 {waitingJobs.map((j, i) => (
                   <div key={j.jobId} className="flex items-center justify-end gap-2 text-[12.5px] text-muted">
-                    <span className="shrink-0">排队中</span>
-                    <span className="max-w-[70%] truncate rounded-lg bg-bubble px-3 py-[7px] text-sm text-ink opacity-70">{j.text}</span>
-                    {i > 0 ? (
-                      <button type="button" aria-label="插队" title="插队：排到下一个" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink" onClick={() => void promoteJob(thread.key, j.jobId)}>
+                    <span className="shrink-0">{j.priority ? '优先排队' : '排队中'}</span>
+                    <span title={j.text} className="chat-bubble-queued max-w-[70%] truncate">{j.text}</span>
+                    {i > 0 && !j.priority ? (
+                      <button type="button" disabled={Boolean(busyJobId)} aria-label="插队" title="插队：排到下一个" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void promoteJob(thread.key, j.jobId)}>
                         <ArrowUpToLine className="size-3.5" />
                       </button>
                     ) : null}
-                    <button type="button" aria-label="取消排队" title="取消排队" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink" onClick={() => void cancelJob(thread.key, j.jobId)}>
+                    <button type="button" disabled={Boolean(busyJobId)} aria-label="取消排队" title="取消排队" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void cancelJob(thread.key, j.jobId)}>
                       <X className="size-3.5" />
                     </button>
                   </div>
@@ -227,14 +277,14 @@ export function Chat() {
             aria-label="回到最新"
             title="回到最新"
             onClick={jump}
-            className="absolute right-8 bottom-4 flex size-9 items-center justify-center rounded-full border border-line bg-raised text-ink-2 shadow-md hover:bg-hover hover:text-ink"
+            className="absolute right-8 bottom-4 flex size-9 items-center justify-center rounded-full border border-line-2 bg-raised text-ink-2 shadow-card hover:bg-hover hover:text-ink"
           >
             <ArrowDown className="size-4" />
           </button>
         ) : null}
       </div>
       {thread?.providerDetached ? (
-        <div className="mx-auto mb-2 flex w-full max-w-[740px] flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-[12.5px] text-amber-800 dark:text-amber-200">
+        <div className="notice-warn mx-auto mb-2 flex w-[calc(100%-48px)] max-w-[740px] flex-wrap items-center justify-between gap-2 px-4 py-2 text-[12.5px] shadow-card">
           <span>
             原绑定的第三方渠道「{thread.providerDetached.providerId}」已移除或不再支持当前 CLI，请先重新选择供应商和模型（或确认切回自带登录）。
           </span>
