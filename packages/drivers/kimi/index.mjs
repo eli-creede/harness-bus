@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
-const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.com)(?:\/|$)/i;
+const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.(?:com|ai))(?:\/|$)/i;
 
 function stripTomlComment(line) {
   let quote = null;

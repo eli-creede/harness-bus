@@ -213,7 +213,7 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
       applied.mcode.files.length === 1 &&
       applied.mcode.files[0].name === 'config.yaml' &&
       mcodeAnthYaml.includes('defaultModel: "custom_provider:mm/m1"') &&
-      mcodeAnthYaml.includes('custom_provider:\n  mm:') &&
+      mcodeAnthYaml.includes('custom_provider:\n  "mm":') &&
       mcodeAnthYaml.includes('api: anthropic-messages') &&
       mcodeAnthYaml.includes('baseURL: "https://e.example/x"') &&
       mcodeAnthYaml.includes('apiKey: "${SCAFFOLD_PROVIDER_KEY}"') &&
@@ -1261,6 +1261,46 @@ if (process.platform !== 'win32') {
   } finally {
     rmSync(sameDir, { recursive: true, force: true });
   }
+
+  // Batch 3 #7: kimi official api.kimi.ai + YAML-quoted provider IDs in dsh and mcode
+  const kimiAiDir = mkdtempSync(join(tmpdir(), 'drivers-kimi-ai-'));
+  try {
+    const kimiCfg = join(kimiAiDir, 'config.toml');
+    writeFileSync(
+      kimiCfg,
+      'default_model = "kimi-k2.5"\n[providers.kimi]\nbase_url = "https://api.kimi.ai/coding/v1"\n[models."kimi-k2.5"]\nprovider = "kimi"\nmodel = "kimi-k2.5"\n',
+      'utf8',
+    );
+    const kimiAiEp = getDriver('kimi').endpointInfo({ file: kimiCfg });
+    check(
+      'kimi: endpointInfo recognizes official api.kimi.ai as official mode',
+      kimiAiEp?.mode === 'official',
+      JSON.stringify(kimiAiEp),
+    );
+  } finally {
+    rmSync(kimiAiDir, { recursive: true, force: true });
+  }
+
+  const dshYaml = getDriver('dsh').provider.apply({
+    provider: { ...P, id: '123', models: ['deepseek-chat'] },
+    endpoint: 'https://relay.example/v1',
+    model: 'deepseek-chat',
+    dir: '/tmp/dsh-q',
+  }).files.find((f) => f.name === 'dsh-patch.yml').content;
+  const mcodeYaml = getDriver('mcode').provider.apply({
+    provider: { ...P, id: 'true', models: ['MiniMax-M2.5'] },
+    endpoint: 'https://relay.example/v1',
+    model: 'MiniMax-M2.5',
+    dir: '/tmp/mcode-q',
+  }).files.find((f) => f.name === 'config.yaml').content;
+  check(
+    'dsh & mcode: quote numeric/boolean YAML provider IDs cleanly',
+    dshYaml.includes('      "123":') &&
+      dshYaml.includes('        displayName: "123"') &&
+      mcodeYaml.includes('  "true":') &&
+      mcodeYaml.includes('    name: "true"'),
+    JSON.stringify({ dshYaml, mcodeYaml }),
+  );
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
