@@ -10,7 +10,7 @@ import { PACKAGE_NAME, maybeNotifyUpdate } from './update.mjs';
 
 export { helpText, parseArgv };
 
-const FALLBACK_VERSION = '0.2.3';
+const FALLBACK_VERSION = '0.2.4';
 
 function readCurrentVersion() {
   try {
