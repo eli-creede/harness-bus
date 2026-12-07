@@ -1,6 +1,20 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 
 const SHUTDOWN_MS = 10_000;
+
+function removeOwnedEndpoint(endpointFile) {
+  if (!endpointFile) return;
+  try {
+    const raw = readFileSync(endpointFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed?.pid && parsed.pid !== process.pid) return;
+  } catch {
+  }
+  try {
+    rmSync(endpointFile, { force: true });
+  } catch {
+  }
+}
 
 export function startLifecycle({
   endpointFile,
@@ -18,22 +32,17 @@ export function startLifecycle({
   log,
 }) {
   let ending = null;
-  function shutdown(code) {
-    if (ending) return ending;
-    try {
-      setDraining?.(true);
-    } catch {
-    }
+  let cleaned = false;
+  function cleanupListener() {
+    if (cleaned) return;
+    cleaned = true;
     try {
       server?.close?.();
     } catch {
     }
     const owns = typeof ownsEndpoint === 'function' ? Boolean(ownsEndpoint()) : Boolean(ownsEndpoint);
     if (owns) {
-      try {
-        rmSync(endpointFile, { force: true });
-      } catch {
-      }
+      removeOwnedEndpoint(endpointFile);
       if (socketPath && process.platform !== 'win32') {
         try {
           rmSync(socketPath, { force: true });
@@ -41,17 +50,29 @@ export function startLifecycle({
         }
       }
     }
+  }
+
+  function shutdown(code) {
+    if (ending) return ending;
+    try {
+      setDraining?.(true);
+    } catch {
+    }
     const force = setTimeout(() => {
+      cleanupListener();
       log(`some processes did not stop within ${SHUTDOWN_MS / 1000}s; exiting anyway`);
       process.exit(code);
     }, SHUTDOWN_MS);
     ending = Promise.all([
-      ...[...pool.values()].map((a) => a.shutdown().catch(() => {})),
+      ...[...pool.values()].map((a) => a.shutdown({ clearQueue: true, dispose: true }).catch(() => {})),
       Promise.resolve(shutdownProbes()).catch(() => {}),
-    ]).then(() => {
-      clearTimeout(force);
-      process.exit(code);
-    });
+    ])
+      .then(() => new Promise((r) => setImmediate(r)))
+      .then(() => {
+        clearTimeout(force);
+        cleanupListener();
+        process.exit(code);
+      });
     return ending;
   }
 

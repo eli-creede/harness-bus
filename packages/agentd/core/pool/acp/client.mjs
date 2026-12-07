@@ -27,6 +27,8 @@ export class AcpClient {
     this.lastActive = Date.now();
     this.stopping = false;
     this._shuttingDown = false;
+    this._disposed = false;
+    this._shutdownGen = 0;
     this._initializing = false;
     this._lastDriverUsageAt = 0;
 
@@ -394,7 +396,7 @@ export class AcpClient {
   }
 
   get inUse() {
-    return this.busy || this.waitingJobs().length > 0;
+    return this.busy || this.waitingJobs().length > 0 || Boolean(this.line?.running) || Boolean(this._initializing);
   }
 
   shutdown(opts) {

@@ -16,6 +16,18 @@ function resolveModelRetryDelays(override) {
   return DEFAULT_MODEL_RETRY_DELAYS_MS;
 }
 
+function isDeadOrCancelled(agent, err) {
+  return Boolean(
+    agent?._shuttingDown ||
+      agent?._disposed ||
+      err?.stopped ||
+      err?.forced ||
+      err?.kind === 'cancelled' ||
+      err?.kind === 'timeout' ||
+      /ACP exited|ACP process is not running|process stopped|timed out/i.test(err?.message ?? ''),
+  );
+}
+
 export class Sessions {
   constructor({ agent, request, init, enqueue, rulesMeta, modelRetryDelaysMs }) {
     this.agent = agent;
@@ -103,8 +115,14 @@ export class Sessions {
             `${lastErr?.message ?? `active model is "${this.currentModel() ?? '(unknown)'}"`}`,
         );
         if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        if (!this.sessionId || isDeadOrCancelled(this.agent, lastErr)) {
+          throw lastErr ?? new Error(`${this.agent.name} ACP process is not running`);
+        }
         if (refreshOnRetry) {
           await this._refreshSession();
+          if (!this.sessionId || isDeadOrCancelled(this.agent, lastErr)) {
+            throw lastErr ?? new Error(`${this.agent.name} ACP process is not running`);
+          }
           const refreshedOpt = this.configOptions?.find((o) => o.id === 'model');
           if (!force && refreshedOpt && refreshedOpt.currentValue === want) return true;
         }
@@ -121,6 +139,7 @@ export class Sessions {
         lastErr = new Error(`CLI kept active model "${afterOpt.currentValue ?? '(unknown)'}" instead of "${want}"`);
       } catch (err) {
         lastErr = err;
+        if (!this.sessionId || isDeadOrCancelled(this.agent, err)) throw err;
       }
     }
 
@@ -176,7 +195,7 @@ export class Sessions {
         await this.attach(this.preferSession, wantCwd, { skipModel });
         return this.sessionId;
       } catch (err) {
-        if (err?.code === 'MODEL_SWITCH_FAILED') throw err;
+        if (err?.code === 'MODEL_SWITCH_FAILED' || isDeadOrCancelled(this.agent, err)) throw err;
         log(`[${this.agent.name}] could not resume ${this.preferSession}: ${err.message}; starting a new session`);
         this.preferSession = null;
       }

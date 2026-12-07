@@ -545,13 +545,18 @@ try {
   };
   const prevMaxDepth = process.env.AGENTD_MAX_DEPTH;
   process.env.AGENTD_MAX_DEPTH = '2';
+  const peerTh = await resolveThread({ cwd: wsRace, topic: 'peer-caller', cli: 'codex' });
+  const peerAgent = pool.get(peerTh.key);
+  Object.defineProperty(peerAgent, 'run', { value: { jobId: 'peer-job', callDepth: 1, callChain: [peerTh.key] }, configurable: true });
   let managedRunModelDenied = false;
   try {
     managedRunModelDenied = await expectErr(
-      () => rOps.run({ thread: cfgTh.key, model: 'o4-mini', prompt: 'hi', async: true, callerAgent: `${cfgTh.workspaceId}~peer-caller`, maxDepth: 2 }),
+      () => rOps.run({ thread: cfgTh.key, model: 'o4-mini', prompt: 'hi', async: true, callerAgent: peerTh.key, maxDepth: 2 }),
       /not allowed to mutate/,
     );
   } finally {
+    delete peerAgent.run;
+    await removeThread(peerTh.key);
     if (prevMaxDepth === undefined) delete process.env.AGENTD_MAX_DEPTH;
     else process.env.AGENTD_MAX_DEPTH = prevMaxDepth;
   }

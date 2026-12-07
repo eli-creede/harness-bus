@@ -218,7 +218,7 @@ rl.on('line', async (line) => {
       'auto',
       '--non-interactive-approval',
       'allow',
-      '--approve',
+      '--no-approve',
       '--no-update-check',
     ];
 
@@ -294,7 +294,7 @@ rl.on('line', async (line) => {
           spawnedArgs.includes('auto') &&
           spawnedArgs.includes('--non-interactive-approval') &&
           spawnedArgs.includes('allow') &&
-          spawnedArgs.includes('--approve') &&
+          spawnedArgs.includes('--no-approve') &&
           spawnedArgs.includes('--no-update-check') &&
           spawnedArgs.includes('--append-system-prompt') &&
           spawnedArgs.includes(rulesFile),

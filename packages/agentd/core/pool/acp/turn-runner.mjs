@@ -36,6 +36,14 @@ async function prepareTurn(client, run, { reset, cwd }) {
 }
 
 async function restartProcessForRecovery(client, sessionId, cwd) {
+  const gen = client._shutdownGen ?? 0;
+  const aborted = () => Boolean(client._disposed || client._shuttingDown || (client._shutdownGen ?? 0) !== gen);
+  if (aborted()) {
+    const err = new Error(`${client.name} process stopped`);
+    err.stopped = true;
+    err.kind = 'cancelled';
+    throw err;
+  }
   if (client.child) {
     client.stopping = true;
     client.initPromise = null;
@@ -49,8 +57,21 @@ async function restartProcessForRecovery(client, sessionId, cwd) {
     client.initPromise = null;
     client.sessions.forgetProcess();
   }
+  if (aborted()) {
+    const err = new Error(`${client.name} process stopped`);
+    err.stopped = true;
+    err.kind = 'cancelled';
+    throw err;
+  }
   client.preferSession = sessionId;
   await client._init();
+  if (aborted()) {
+    await client.transport.stop();
+    const err = new Error(`${client.name} process stopped`);
+    err.stopped = true;
+    err.kind = 'cancelled';
+    throw err;
+  }
   await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
 }
 
@@ -91,6 +112,9 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
 
 async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimitMs = null, hardCapMs = MAX_RUN_MS, meta }) {
   let currentPrompt = promptText;
+  const startGen = client._shutdownGen ?? 0;
+  const isAborted = () =>
+    client.run !== run || run.cancelRequested || client._shuttingDown || client._disposed || (client._shutdownGen ?? 0) !== startGen;
   for (;;) {
     try {
       return await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
@@ -99,12 +123,7 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       const stallRetries = run.stallRetries ?? 0;
       const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && hadProgress;
-      const baseEligible =
-        client.run === run &&
-        !run.cancelRequested &&
-        !client._shuttingDown &&
-        !err.stuckTool &&
-        !err.hardCap;
+      const baseEligible = !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap;
       const upstreamStallRecover =
         baseEligible &&
         retries < MAX_NET_RETRIES &&
@@ -152,11 +171,12 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       client.tracker.lastUpstreamWarning = null;
       client.tracker.progress(run, true);
       await new Promise((r) => setTimeout(r, waitMs));
-      if (client.run !== run || run.cancelRequested || client._shuttingDown) throw err;
+      if (isAborted()) throw err;
       if (needRestart) {
         const sid = client.sessionId ?? run.sessionId;
         if (!sid) throw err;
         await restartProcessForRecovery(client, sid, client.cwd);
+        if (isAborted()) throw err;
       }
       const notice = upstreamStallRecover
         ? hadProgress
@@ -317,7 +337,7 @@ function failTurn(client, run, err, meta) {
 }
 
 export async function executeTurn(client, jobId, text, opts) {
-  if (client._shuttingDown) {
+  if (client._shuttingDown || client._disposed) {
     throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
       health: 'warn',
       text: 'the run was cancelled while stopping the process',

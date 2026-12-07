@@ -21,7 +21,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 
 - **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
 - **自动化测试与安全反例套件**：
-  - `packages/agentd/test/unit/`（**38 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（**39 项**守护进程操作表 + **30 条**后端 `/api` 路由与 **26 处**前端调用全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、1:1 会话、唯一改配通路、`providerDetached` 解绑重选、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、离线 `logs`、角色 `.md` 导入、12 端分层技能分发与自定义主目录环境变量、每日缓存升级回归）、`security-audit-test.mjs`（**29 项**越权、令牌鉴权、跨工作区拦截、符号链接防逃逸与审计告警反例）、`stepcode-adapter-test.mjs`（Step Code 独立二进制 RPC 适配、无头权限弹窗自动应答与流式增量回归）、`run-tracker-test.mjs` & `nudge-test.mjs`（上游重连可见性、`AGENTD_MAX_UPSTREAM_RETRIES` 熔断与静默卡死自愈）、`data-layout-test.mjs`（两棵顶层目录与 `agentd.log` 5 MB 轮转 / 512 KB 有界尾读）、`release-script-test.mjs`（版本同步与驱动 npm 最新版巡检）、`unix-socket-path-test.mjs` / `apfs-case-path-test.mjs` / `upgrade-prefix-test.mjs`（macOS / POSIX 跨平台兼容回归）、`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`forced-stop-test.mjs`、`stop-guard-test.mjs`、`queue-test.mjs` 等。
+  - `packages/agentd/test/unit/`（**39 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（**39 项**守护进程操作表 + **30 条**后端 `/api` 路由与 **26 处**前端调用全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、1:1 会话、唯一改配通路、`providerDetached` 解绑重选、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、离线 `logs`、角色 `.md` 导入、12 端分层技能分发与自定义主目录环境变量、每日缓存升级回归）、`security-audit-test.mjs`（**32 项**越权、令牌鉴权、跨源密钥隔离、跨工作区拦截、符号链接防逃逸与审计告警反例）、`hardening-p0-test.mjs`（崩溃快速失败、停机防孤儿进程、断管与异常 JSON 防护及排空停机时序回归）、`stepcode-adapter-test.mjs`（Step Code 独立二进制 RPC 适配、无头权限弹窗自动应答与流式增量回归）、`run-tracker-test.mjs` & `nudge-test.mjs`（上游重连可见性、`AGENTD_MAX_UPSTREAM_RETRIES` 熔断与静默卡死自愈）、`data-layout-test.mjs`（两棵顶层目录与 `agentd.log` 5 MB 轮转 / 512 KB 有界尾读）、`release-script-test.mjs`（版本同步与驱动 npm 最新版巡检）、`unix-socket-path-test.mjs` / `apfs-case-path-test.mjs` / `upgrade-prefix-test.mjs`（macOS / POSIX / Windows 安全启动跨平台兼容回归）、`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`forced-stop-test.mjs`、`stop-guard-test.mjs`、`queue-test.mjs` 等。
   - `packages/drivers/test/drivers-test.mjs`（11 端驱动契约、子目录单入口守卫、探活双向编号防碰撞与渠道协议回归）。
   - `packages/preflight/test/preflight-test.mjs`（只读离线包/独立二进制探测、平台可选依赖核验、`CODEX_PATH` 覆盖、Step Code 与 Smallstep 重名区分及认证提示回归）。
   - `packages/backend/test/api-test.mjs`（**39 项**本地网关路由、安全头、静态资源托管、`no-store` 防旧包缓存、SSE 断连保活、端口占用友好提示与缺产物 `503` 引导测试）。
@@ -99,11 +99,11 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
   ```
 
 ### 4.3 权限隔离核查（跨工作区零越权、符号链接防逃逸与默认拒绝留痕）
-- **检查脚本**：`security-audit-test.mjs`（29 项断言，随 `npm run check:security` 与 `npm run check` 常驻执行）、`audit-fixes-test.mjs`
+- **检查脚本**：`security-audit-test.mjs`（32 项断言，随 `npm run check:security` 与 `npm run check` 常驻执行）、`audit-fixes-test.mjs`
 - **核查场景**：
   1. 跨工作区访问与目录逃逸防护：受管子进程拉起时注入 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、日志零泄漏）；尝试访问其他工作区线程/回执/任务、传入 `../outside-dir` 或通过悬空符号链接/联接点逃逸工作区根，均由 `daemon/guard.mjs` 与 `threads.resolveInside()` 拦截。
   2. 多工作区回执与 `provider.list` 单侧过滤：`wsA` 与 `wsB` 并存时受管子代理查询回执、线程列表、健康状态与渠道占用 `usedBy` 均严格锁定在本工作区，实现 `0` 跨工作区泄漏；无任务号全局事件仅推给显式订阅的非受管全局连接。
-  3. 默认拒绝白名单与审计落盘：`daemon/guard.mjs` 采用 `MANAGED_AGENT_ALLOWED`（20 项）闭环白名单；CLI 入口通过 `MANAGED_BLOCKED_COMMANDS` 及 `managedBlockedLabel` 拦截 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；越权、超深度、自环、重置上下文与篡改现有工作线 100% 拒绝并单行 JSON 落盘至 `~/.harness-bus/global/audit.jsonl`。
+  3. 默认拒绝白名单与审计落盘：`daemon/guard.mjs` 采用 `MANAGED_AGENT_ALLOWED`（19 项）闭环白名单，无令牌受管声明、热池空闲后滞留派活与直调 `thread.resolve` 建线一律拒绝；CLI 入口通过 `MANAGED_BLOCKED_COMMANDS` 及 `managedBlockedLabel` 拦截 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；越权、超深度、自环、重置上下文与篡改现有工作线 100% 拒绝并单行 JSON 落盘至 `~/.harness-bus/global/audit.jsonl`。
 - **关键通过输出**：
   ```text
     ✓ SEC-01 non-local Host is refused with 403 across all 5 protected endpoints
@@ -169,7 +169,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
   ```
 
 ### 6.2 持续集成流水线与提交号反查（`.github/workflows/ci.yml`）
-每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `npm run release:check` 校验全仓版本一致 → ③ `npm run check` 质量总门禁（安全门禁 + `drivers` + `preflight` + 全部 **38 套**核心单测）→ ④ `web` 类型检查、`web` **9 项**单元测试与 `backend` **39 项**网关接口测试 → ⑤ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑥ `docker compose -f docker/docker-compose.yml up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
+每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `npm run release:check` 校验全仓版本一致 → ③ `npm run check` 质量总门禁（安全门禁 + `drivers` + `preflight` + 全部 **39 套**核心单测）→ ④ `web` 类型检查、`web` **9 项**单元测试与 `backend` **39 项**网关接口测试 → ⑤ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑥ `docker compose -f docker/docker-compose.yml up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
 
 ### 6.3 运行观测指标与三段式告警验证
 观测指标由 `core/records/metrics.mjs` 聚合自 `receipts.jsonl`、`audit.jsonl` 与执行者池实时队列（`GET /api/metrics` 与 `GET /api/metrics?format=prom`），由 `security-audit-test.mjs` 常驻核验：
@@ -180,7 +180,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 ### 6.4 本地验证命令与 3 分钟演示顺序
 - **同源验证命令**：
   - 安全门禁：`npm run check:security`（`make check-security`）
-  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **38 套**单元与契约套件）
+  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **39 套**单元与契约套件）
   - 前端与网关验证：`npm run typecheck -w @harness-bus/web`、`npm test -w @harness-bus/web`（**9 项**）、`npm run build -w @harness-bus/web`、`npm test -w @harness-bus/backend`（**39 项**）
   - 版本与驱动巡检：`npm run release:check`、`npm run release:drivers`
   - 本机体检与状态核验：`hbus doctor [--probe]` / `hbus list` / `hbus ps` / `hbus logs`

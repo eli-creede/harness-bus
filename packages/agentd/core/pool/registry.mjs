@@ -75,6 +75,6 @@ export function ensureProcessSlot(requester = null, spawnFn = null) {
 export function getAgent(name) {
   if (!name) throw new Error('a thread key is required (<workspace>~<thread>); there is no default one');
   const agent = pool.get(name);
-  if (!agent) throw new Error(`unknown thread "${name}"; available: ${[...pool.keys()].join(', ') || '(no threads yet: create a workspace thread first)'}`);
+  if (!agent) throw new Error(`unknown thread "${name}"`);
   return agent;
 }

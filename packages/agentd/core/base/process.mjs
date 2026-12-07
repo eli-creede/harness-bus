@@ -61,10 +61,14 @@ function killPosixTree(pid, child) {
   } catch {
   }
   const rows = readPosixProcesses();
+  const selfPgid = rows.find((r) => r.pid === self)?.pgid ?? null;
   const targets = new Set([pid]);
   const groups = new Set();
   for (const row of rows) {
     if (row.pid === pid && row.pgid === pid && pid > 1 && pid !== self) groups.add(pid);
+  }
+  if (pid > 1 && pid !== self && pid !== selfPgid && rows.some((r) => r.pgid === pid)) {
+    groups.add(pid);
   }
   let changed = true;
   while (changed) {

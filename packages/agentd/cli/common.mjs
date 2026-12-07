@@ -182,3 +182,35 @@ export function targetSpecOf(raw, flags) {
   if (s.includes('~')) return { thread: s };
   return { cwd: resolveCwd(flags), topic: s };
 }
+
+function escapeWinCmdExe(cmd) {
+  const s = String(cmd ?? '');
+  if (/[\r\n\0]/.test(s)) throw new Error('command path must not contain newlines or NUL bytes');
+  if (!s) return '""';
+  if (!/[\s"&|<>^()%!]/.test(s)) return s;
+  if (!/["%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+  return s.replace(/([()%!^"<>&| ])/g, '^$1');
+}
+
+function quoteWinCmdArg(arg) {
+  let s = String(arg ?? '');
+  if (/[\r\n\0]/.test(s)) throw new Error('command argument must not contain newlines or NUL bytes');
+  if (!s) return '""';
+  if (!/[\s"&|<>^()%!;,=]/.test(s)) return s;
+  if (!/["&|<>^()%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+  s = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  s = `"${s}"`;
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  return s;
+}
+
+export function winCmdSpec(cmd, args = [], platform = process.platform) {
+  const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
+  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
+    const cmdExe = process.env.ComSpec || 'cmd.exe';
+    const cmdLine = [escapeWinCmdExe(cmd), ...list.map(quoteWinCmdArg)].join(' ');
+    return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
+  }
+  return { cmd, args: list, windowsVerbatimArguments: false };
+}

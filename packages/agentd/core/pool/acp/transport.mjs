@@ -31,6 +31,10 @@ export class AcpTransport {
     this.child = child;
     this.buf = '';
 
+    child.stdin.on('error', (err) => {
+      log(`[${this.name}] stdin error:`, err.message);
+    });
+
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       if (this.child !== child) return;
@@ -74,10 +78,14 @@ export class AcpTransport {
   }
 
   write(obj) {
+    const stdin = this.child?.stdin;
+    if (!stdin || stdin.destroyed || !stdin.writable) return false;
     try {
-      this.child?.stdin.write(JSON.stringify(obj) + '\n');
+      stdin.write(JSON.stringify(obj) + '\n');
+      return true;
     } catch (err) {
       log(`[${this.name}] write failed:`, err.message);
+      return false;
     }
   }
 
@@ -87,6 +95,9 @@ export class AcpTransport {
       msg = JSON.parse(line);
     } catch {
       return log(`[${this.name}] non-json:`, line.slice(0, 120));
+    }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      return log(`[${this.name}] ignored non-object json:`, line.slice(0, 120));
     }
 
     // Inbound requests and notifications MUST be routed before checking `this.pending`: JSON-RPC request IDs are
@@ -138,6 +149,10 @@ export class AcpTransport {
   }
 
   request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, toolLimitMs = null, quiet = null, forceStop = () => false } = {}) {
+    const stdin = this.child?.stdin;
+    if (!this.child || !stdin || stdin.destroyed || !stdin.writable) {
+      return Promise.reject(new Error(`${this.name} ACP process is not running`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const clear = () => {
@@ -242,6 +257,7 @@ export class AcpTransport {
   async stop() {
     const child = this.child;
     if (!child) return;
+    this.killed.add(child);
     this.child = null;
     for (const { reject } of this.pending.values()) {
       const err = new Error(`${this.name} process stopped`);

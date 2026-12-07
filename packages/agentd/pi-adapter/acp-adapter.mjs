@@ -501,6 +501,7 @@ export function startAcpAdapter() {
       } catch {
         continue;
       }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) continue;
       inflight++;
       handle(msg.method, msg.params, msg.id)
         .catch((err) => {

@@ -69,8 +69,12 @@ export class PiRpc {
     this.child = child;
     this.buf = '';
 
+    child.stdin.on('error', (err) => {
+      this.log('stdin error:', err.message);
+    });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
+      if (this.child !== child) return;
       this.buf += chunk;
       let i;
       while ((i = this.buf.indexOf('\n')) !== -1) {
@@ -88,6 +92,7 @@ export class PiRpc {
     });
     child.on('close', (code) => {
       this.log(`pi exited (code=${code})`);
+      if (this.child && this.child !== child) return;
       if (this.child === child) this.child = null;
       this.streaming = false;
       for (const { reject } of this.pending.values()) reject(new Error(`${this.label} pi rpc exited`));
@@ -120,6 +125,7 @@ export class PiRpc {
     } catch {
       return;
     }
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
     this.handle(rec);
   }
 
@@ -145,15 +151,22 @@ export class PiRpc {
   }
 
   write(obj) {
+    const stdin = this.child?.stdin;
+    if (!stdin || stdin.destroyed || !stdin.writable) return false;
     try {
-      this.child?.stdin.write(JSON.stringify(obj) + '\n');
+      stdin.write(JSON.stringify(obj) + '\n');
+      return true;
     } catch (err) {
       this.log('write failed:', err.message);
+      return false;
     }
   }
 
   command(type, params = {}, timeoutMs = 60_000) {
-    if (!this.child) return Promise.reject(new Error(`${this.label} is not running`));
+    const stdin = this.child?.stdin;
+    if (!this.child || !stdin || stdin.destroyed || !stdin.writable) {
+      return Promise.reject(new Error(`${this.label} is not running`));
+    }
     const id = `rpc-${this.nextId++}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

@@ -78,11 +78,34 @@ const cleanUrl = (v, what) => {
   return s;
 };
 
+function assertReusedKeyOrigins(old, eps, opLabel) {
+  const allowedOrigins = new Set(
+    Object.values(old?.endpoints ?? {})
+      .map((u) => {
+        try {
+          return new URL(u).origin;
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean),
+  );
+  for (const [proto, url] of Object.entries(eps)) {
+    const nextOrigin = new URL(url).origin;
+    if (!allowedOrigins.has(nextOrigin)) {
+      throw new Error(
+        `cannot send stored API key to a different ${proto} endpoint origin "${nextOrigin}" (${opLabel}); provide the API key explicitly or remove and recreate the provider`,
+      );
+    }
+  }
+}
+
 export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], contexts, types }) {
   if (!ID_RE.test(String(id ?? ''))) throw new Error('provider id: lowercase letters, digits and "-", at most 32, starting with a letter or digit');
   const data = load({ strict: true });
   const old = data.providers[id];
-  const key = String(apiKey ?? '').trim() || old?.apiKey;
+  const explicitKey = String(apiKey ?? '').trim();
+  const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is required');
   if (key.startsWith('!')) throw new Error('an API key must not start with "!"');
   const eps = {};
@@ -91,6 +114,7 @@ export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], co
     if (url) eps[proto] = url;
   }
   if (!Object.keys(eps).length) throw new Error('give at least one endpoint (anthropic or openai)');
+  if (!explicitKey && old?.apiKey) assertReusedKeyOrigins(old, eps, 'save');
   const list = [...new Set((Array.isArray(models) ? models : String(models).split(/[,\s]+/)).map((m) => String(m).trim()).filter(Boolean))];
   if (!list.length) throw new Error('give at least one model id');
   const known = providerClis().map((c) => c.type);
@@ -116,7 +140,8 @@ export function removeProvider(id) {
 
 export async function discoverProviderModels({ id, endpoints, apiKey }) {
   const old = id ? load().providers[id] : null;
-  const key = String(apiKey ?? '').trim() || old?.apiKey;
+  const explicitKey = String(apiKey ?? '').trim();
+  const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is needed to list the models');
   const eps = {};
   for (const proto of PROTOCOLS) {
@@ -124,6 +149,7 @@ export async function discoverProviderModels({ id, endpoints, apiKey }) {
     if (url) eps[proto] = url;
   }
   if (!Object.keys(eps).length) throw new Error('give an endpoint first');
+  if (!explicitKey && old?.apiKey) assertReusedKeyOrigins(old, eps, 'discover');
   return discoverModels({ endpoints: eps, apiKey: key });
 }
 

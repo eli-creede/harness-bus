@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, winCmdSpec, withDaemon } from './common.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
@@ -323,9 +323,10 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const installPrefix = detectInstallPrefix(MONO_ROOT);
-    const inst = spawnSync(npmBin, buildUpgradeNpmArgs(target, { installPrefix }), {
+    const npmSpec = winCmdSpec(npmBin, buildUpgradeNpmArgs(target, { installPrefix }));
+    const inst = spawnSync(npmSpec.cmd, npmSpec.args, {
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
       env: process.env,
     });
     if (inst.status !== 0) {
@@ -347,17 +348,19 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
     if (daemonWasRunning) {
-      spawnSync(hbusBin, [...hbusEntryArgs, 'restart'], {
+      const restartSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart']);
+      spawnSync(restartSpec.cmd, restartSpec.args, {
         stdio: 'inherit',
-        shell: !useLocalHbusEntry && process.platform === 'win32',
+        windowsVerbatimArguments: restartSpec.windowsVerbatimArguments,
         env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
       });
     }
 
     const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
-    const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs], {
+    const initSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs]);
+    const initRun = spawnSync(initSpec.cmd, initSpec.args, {
       stdio: 'inherit',
-      shell: !useLocalHbusEntry && process.platform === 'win32',
+      windowsVerbatimArguments: initSpec.windowsVerbatimArguments,
       env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
     });
     // Only fall back to in-process installSkills if the newly installed binary itself could not be spawned;

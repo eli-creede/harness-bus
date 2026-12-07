@@ -1,4 +1,5 @@
 import { PACKAGE_NAME, buildUpgradeNpmArgs, detectInstallPrefix } from '../../cli/index.mjs';
+import { winCmdSpec } from '../../cli/common.mjs';
 import { check } from '../lib/scheduler.mjs';
 
 console.log('\n=== upgrade install prefix ===\n');
@@ -27,6 +28,27 @@ check(
   JSON.stringify(buildUpgradeNpmArgs('latest'))
     === JSON.stringify(['install', '-g', `${PACKAGE_NAME}@latest`]),
 );
+{
+  const args = buildUpgradeNpmArgs('0.2.5', { installPrefix: 'C:\\Users\\John Doe & Co\\AppData\\Roaming\\npm' });
+  const spec = winCmdSpec('npm.cmd', args, 'win32');
+  const cmdLine = spec.args[3] ?? '';
+  check(
+    'winCmdSpec safely wraps Windows npm.cmd with spaces and shell metacharacters without raw shell:true splitting',
+    spec.windowsVerbatimArguments === true &&
+      spec.args[0] === '/d' &&
+      spec.args[1] === '/s' &&
+      spec.args[2] === '/c' &&
+      cmdLine.includes('John Doe') &&
+      cmdLine.includes('^^&'),
+    JSON.stringify(spec),
+  );
+  const posixSpec = winCmdSpec('npm', args, 'linux');
+  check(
+    'winCmdSpec passes POSIX binaries through verbatim without cmd.exe wrapper',
+    posixSpec.cmd === 'npm' && posixSpec.windowsVerbatimArguments === false && posixSpec.args.length === args.length,
+    JSON.stringify(posixSpec),
+  );
+}
 
 console.log(process.exitCode ? '\n=> ✗ UPGRADE PREFIX TEST FAILED' : '\n=> ✓ UPGRADE PREFIX TEST OK');
 process.exit(process.exitCode ?? 0);
