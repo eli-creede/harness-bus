@@ -23,10 +23,10 @@ function slugifyRoleId(raw) {
 }
 
 export function parseRoleMarkdown(raw, { filePath = null } = {}) {
-  const text = String(raw ?? '').replace(/\r\n/g, '\n');
+  const text = String(raw ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const meta = {};
   let body = text.trim();
-  const fm = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+  const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/.exec(text);
   if (fm) {
     for (const line of fm[1].split('\n')) {
       const at = line.indexOf(':');
@@ -173,7 +173,8 @@ async function runThreadCli({ rest, flags, io, print }) {
     const knownSubs = new Set(['list', 'show', 'clear', 'promote']);
     const hasQSub = knownSubs.has(qRest[0]);
     const qSub = hasQSub ? qRest[0] : 'list';
-    const qTarget = hasQSub ? (qRest[1] || flags.thread || flags.topic) : (qRest[0] || flags.thread || flags.topic);
+    const explicitTarget = flags.thread || flags.topic || null;
+    const qTarget = explicitTarget || (hasQSub ? qRest[1] : qRest[0]);
     if (!qTarget) {
       io.err('请指定要查看或管理排队的工作线主题名或 thread key，例如: hbus thread queue list api-fix');
       return 2;
@@ -189,7 +190,7 @@ async function runThreadCli({ rest, flags, io, print }) {
       return 0;
     }
     if (qSub === 'promote') {
-      const jobId = qRest[2] || flags.job || flags.jobId;
+      const jobId = (explicitTarget ? qRest[1] : qRest[2]) || flags.job || flags.jobId;
       if (!jobId) {
         io.err('请指定要置顶的排队 jobId，例如: hbus thread queue promote api-fix <jobId>');
         return 2;
@@ -227,8 +228,9 @@ async function runRoleCli({ rest, flags, io, print }) {
   if (sub === 'add' || sub === 'save' || sub === 'edit') {
     const explicitId = rest[1] || (flags.id && flags.id !== true ? String(flags.id) : '');
     let rawPrompt = flags.prompt && flags.prompt !== true ? String(flags.prompt) : '';
-    const fromDoc = !rawPrompt && Boolean(flags.file || flags.stdin);
-    if (!rawPrompt && (flags.file || flags.stdin || rest.length > 2)) {
+    const hasPipedStdin = !rawPrompt && !flags.file && !flags.stdin && rest.length <= 2 && !process.stdin.isTTY;
+    const fromDoc = !rawPrompt && Boolean(flags.file || flags.stdin || hasPipedStdin);
+    if (!rawPrompt && (flags.file || flags.stdin || rest.length > 2 || hasPipedStdin)) {
       rawPrompt = await resolvePromptText(rest.slice(2), flags);
     }
     const parsed = fromDoc

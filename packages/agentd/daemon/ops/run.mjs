@@ -440,9 +440,14 @@ export function runOps(_ctx) {
       return tailSnapshot(owner, jobId, mode);
     },
 
-    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null } = {}) => {
+    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null } = {}, sock = null) => {
       const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
       const inScope = (agentName) => !_scopedWorkspaceId || String(agentName ?? '').startsWith(`${_scopedWorkspaceId}${threads.SEP}`);
+
+      const listActive = () =>
+        [...pool.values()]
+          .filter((a) => a.run && inScope(a.name) && (!watchSet || watchSet.has(a.run.jobId)))
+          .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
 
       const checkImmediate = () => {
         if (watchSet) {
@@ -484,20 +489,34 @@ export function runOps(_ctx) {
       const immediate = checkImmediate();
       if (immediate) return immediate;
 
+      const parsedTimeout = Number(timeoutMs);
+      if (timeoutMs !== undefined && timeoutMs !== null && Number.isFinite(parsedTimeout) && parsedTimeout <= 0) {
+        return { reason: 'timeout', active: listActive() };
+      }
+
+      if (sock?.destroyed) {
+        return { reason: 'disconnected' };
+      }
+
       return new Promise((resolve) => {
         let done = false;
         let off = () => {};
         let timeoutTimer = null;
         let pollTimer = null;
 
+        const onSockClose = () => finish({ reason: 'disconnected' });
+
         const finish = (payload) => {
           if (done) return;
           done = true;
           off();
+          sock?.off?.('close', onSockClose);
           if (timeoutTimer) clearTimeout(timeoutTimer);
           if (pollTimer) clearInterval(pollTimer);
           resolve(payload);
         };
+
+        sock?.once?.('close', onSockClose);
 
         off = onEvent((ev) => {
           if (ev.event !== 'job.done') return;
@@ -534,12 +553,9 @@ export function runOps(_ctx) {
           pollTimer.unref?.();
         }
 
-        const limit = Math.max(100, Number(timeoutMs) || 60_000);
+        const limit = Math.max(100, Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 60_000);
         timeoutTimer = setTimeout(() => {
-          const active = [...pool.values()]
-            .filter((a) => a.run && inScope(a.name) && (!watchSet || watchSet.has(a.run.jobId)))
-            .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
-          finish({ reason: 'timeout', active });
+          finish({ reason: 'timeout', active: listActive() });
         }, limit);
       });
     },

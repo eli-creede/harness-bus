@@ -195,28 +195,46 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
 
   if (cmd === 'fanout') {
     const cwd = resolveCwd(flags);
-    const prompt = await resolvePromptText(rest, flags);
+    const providerPatch =
+      flags.native || flags['clear-provider'] || flags.provider === ''
+        ? { provider: null }
+        : flags.provider && flags.provider !== true
+          ? { provider: String(flags.provider) }
+          : {};
     let targets = [];
-    if (flags['spec-file']) {
-      targets = JSON.parse(readFileSync(resolve(String(flags['spec-file'])), 'utf8'));
-    } else if (flags.targets) {
+    if (flags['spec-file'] && flags['spec-file'] !== true) {
+      const parsed = JSON.parse(readFileSync(resolve(String(flags['spec-file'])), 'utf8'));
+      if (!Array.isArray(parsed)) {
+        io.err('任务清单文件 (--spec-file) 必须为 JSON 数组。');
+        return 2;
+      }
+      targets = parsed.map((item) => {
+        if (typeof item === 'string') return { cli: item, ...providerPatch };
+        if (item && typeof item === 'object' && item.provider === undefined && 'provider' in providerPatch) {
+          return { ...item, ...providerPatch };
+        }
+        return item;
+      });
+    } else if (flags.targets && flags.targets !== true) {
       targets = String(flags.targets)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
         .map((cli) => ({
           cli,
-          ...(flags.role ? { role: String(flags.role) } : {}),
-          ...(flags.model ? { model: String(flags.model) } : {}),
-          ...(flags.effort ? { effort: String(flags.effort) } : {}),
-          ...(flags.provider ? { provider: String(flags.provider) } : {}),
-          ...(flags.dir ? { dir: String(flags.dir) } : {}),
+          ...(flags.role && flags.role !== true ? { role: String(flags.role) } : {}),
+          ...(flags.model && flags.model !== true ? { model: String(flags.model) } : {}),
+          ...(flags.effort && flags.effort !== true ? { effort: String(flags.effort) } : {}),
+          ...providerPatch,
+          ...(flags.dir && flags.dir !== true ? { dir: String(flags.dir) } : {}),
         }));
     }
     if (!targets.length) {
       io.err('缺少并行目标：请指定 --targets claude,codex 或 --spec-file <json>。');
       return 2;
     }
+    const needsPrompt = Boolean(flags.file || flags.stdin || rest.length > 0 || targets.some((t) => !t || typeof t !== 'object' || !t.prompt));
+    const prompt = needsPrompt ? await resolvePromptText(rest, flags) : '';
     const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
     const waitSec = rawWait !== undefined ? Number(rawWait) : 180;
     const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
@@ -228,7 +246,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         'fanout',
         {
           cwd,
-          ...(flags.dir ? { dir: String(flags.dir) } : {}),
+          ...(flags.dir && flags.dir !== true ? { dir: String(flags.dir) } : {}),
           prompt: prompt || undefined,
           targets,
           ...(effectiveAsync ? { async: true } : {}),
@@ -244,14 +262,19 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'tail') {
-    const target = rest[0] || flags.job || flags.topic || flags.thread;
+    const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
+    const target = rest[0] || flags.job || explicitTopic || flags.thread;
     if (!target) {
       io.err('请指定 jobId、工作线主题名或 thread key。');
       return 2;
     }
     const mode = String(flags.mode || (flags.full ? 'full' : 'summary'));
     const cwd = resolveCwd(flags);
+    const isExplicitTopic = Boolean(explicitTopic && explicitTopic === String(target).trim() && !flags.job && !flags.thread && !rest[0]);
     const snap = await withDaemon(async (c) => {
+      if (isExplicitTopic) {
+        return c.call('tail', { cwd, topic: target, mode, ...callerMeta() }).catch(() => null);
+      }
       // Real jobIds always include '~' (workspace~thread-ts-rand), so check jobId first before thread key.
       const byJob = await c.call('tail', { jobId: target, mode, ...callerMeta() });
       if (byJob) return byJob;
@@ -270,7 +293,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
 
   if (cmd === 'wait') {
     const jobIds = rest.length ? rest : null;
-    const timeoutMs = (Number(flags.timeout) || 60) * 1000;
+    const rawTimeoutSec = flags.timeout !== undefined ? Number(flags.timeout) : 60;
+    const timeoutMs = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? rawTimeoutSec * 1000 : 60_000;
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
@@ -290,15 +314,17 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'cancel') {
-    const target = rest[0] || flags.topic || flags.thread;
+    const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
+    const target = rest[0] || explicitTopic || flags.thread;
     if (!target) {
       io.err('请指定要取消的任务或工作线名称。');
       return 2;
     }
     const cwd = resolveCwd(flags);
+    const isExplicitTopic = Boolean(explicitTopic && explicitTopic === String(target).trim() && !flags.thread && !rest[0]);
     const res = await withDaemon(async (c) => {
       if (flags.remove) {
-        if (String(target).includes('~')) {
+        if (!isExplicitTopic && String(target).includes('~')) {
           try {
             return await c.call('thread.remove', { thread: target, ...callerMeta() });
           } catch (err) {
@@ -314,12 +340,14 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         }
       }
       // Try cancelling by exact jobId first (covers real jobIds with '~', waitingJobs, and cross-cwd tasks).
-      try {
-        return await c.call('thread.cancel', { jobId: target, ...callerMeta() });
-      } catch (err) {
-        if (!/unknown job/i.test(err?.message ?? '')) throw err;
+      if (!isExplicitTopic) {
+        try {
+          return await c.call('thread.cancel', { jobId: target, ...callerMeta() });
+        } catch (err) {
+          if (!/unknown job/i.test(err?.message ?? '')) throw err;
+        }
+        if (String(target).includes('~')) return c.call('thread.cancel', { thread: target, ...callerMeta() });
       }
-      if (String(target).includes('~')) return c.call('thread.cancel', { thread: target, ...callerMeta() });
       const byTopic = await c.call('thread.list', { cwd, ...callerMeta() });
       const found = (byTopic.threads ?? []).find(
         (t) => t.topic === target || t.id === target || t.activity?.jobId === target || (t.waitingJobs ?? []).some((w) => w.jobId === target),
