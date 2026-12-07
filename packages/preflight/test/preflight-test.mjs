@@ -7,6 +7,7 @@ import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, globalRoot, readBinaryVersion, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
+import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth } from '../src/auth.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
 import { describeBehaviour, hintsFor, summarize, worst } from '../src/report.mjs';
 import { compareVersions } from '../src/version.mjs';
@@ -440,6 +441,74 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     },
   });
   check('globalRoot forwards env to npm spawn', seenEnv?.CUSTOM_ENV_MARKER === 'ok-123', JSON.stringify(seenEnv));
+}
+
+// Auth probe: what counts as "logged in", and what a person is told to do about it
+{
+  const fakeFs = (files = {}, dirs = {}) => ({
+    stat: (p) => {
+      if (p in dirs) return { isDirectory: () => true };
+      if (p in files) return { isDirectory: () => false };
+      throw new Error(`ENOENT: ${p}`);
+    },
+    read: (p) => {
+      if (!(p in files)) throw new Error(`ENOENT: ${p}`);
+      return files[p];
+    },
+    readdir: (p) => dirs[p],
+  });
+  const install = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () => '1.0.0', bin: (n) => `B:/bin/${n}.exe`, binVersion: () => '1.0.0' };
+  const noFiles = fakeFs();
+  const stepHome = join(base, '.stepcode');
+  const stepAuth = join(stepHome, 'auth.json');
+  const piDir = join(base, '.pi', 'agent');
+  const piAuth = join(piDir, 'auth.json');
+
+  check(
+    'an empty JSON credentials file is not a login, and neither is a config key that only looks like one',
+    hasCredentialish({}) === false &&
+      hasCredentialish({ version: 1 }) === false &&
+      hasCredentialish({ accessibility: 'on', sessionId: 's-1', installedAt: '2026-01-01' }) === false &&
+      hasCredentialish({ oauthAccount: { emailAddress: 'a@b.c' } }) === true &&
+      hasCredentialish({ anthropic: { access: 'tok' } }) === true &&
+      hasCredentialish({ step: { type: 'api_key', apiKey: 'k' } }) === true,
+  );
+  check('evidenceOf tells credentials, empty, missing and unreadable apart', evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{}' })).state === 'empty' && evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' })).state === 'credentials' && evidenceOf(stepAuth, noFiles).state === 'missing' && evidenceOf(stepAuth, fakeFs({ [stepAuth]: 'not json' })).state === 'unreadable');
+
+  const stepRun = (stdout) => () => ({ status: 0, stdout, stderr: '' });
+  const step = (run, env = {}, files = {}) => probeAuth(drivers.stepcode, { env, home: base, install, fs: fakeFs(files, { [stepHome]: [] }), run });
+
+  check('stepcode: the CLI saying it is not logged in is believed', step(stepRun('{"loggedIn":false,"loginMethod":null,"validity":"missing"}')).state === 'unauthenticated');
+  const stepOk = step(stepRun('{"loggedIn":true,"loginMethod":"api_key","validity":"valid"}'), {}, { [stepAuth]: '{}' });
+  check('stepcode: the CLI saying it is logged in wins, even over an empty auth.json', stepOk.state === 'authenticated' && stepOk.source === 'cli' && /validity=valid/.test(stepOk.detail));
+  check('stepcode: a credential the CLI calls invalid is not a login', step(stepRun('{"loggedIn":true,"validity":"invalid"}'), { STEP_API_KEY: 'x' }).state === 'unauthenticated');
+  check('stepcode: a credential that could not be checked still counts as logged in', step(stepRun('{"loggedIn":true,"validity":"unavailable"}')).state === 'authenticated');
+  const stepTimeout = step(() => ({ error: new Error('ETIMEDOUT') }), { STEP_API_KEY: 'x' });
+  check('stepcode: a status command that could not run falls back to the environment key', stepTimeout.state === 'authenticated' && stepTimeout.source === 'env');
+  check('stepcode: no answer, no key and an empty auth.json is unknown, never "logged in"', step(stepRun('not json at all')).state === 'unknown');
+
+  const pi = (stdout) => probeAuth(drivers.pi, { env: {}, home: base, install, fs: fakeFs({ [piAuth]: '{}' }, { [piDir]: [] }), run: stepRun(stdout) });
+  check('pi: a model list means it has a credential, and no models means it has none', pi('provider   model      context\nanthropic  claude-x   1M\n').state === 'authenticated' && pi('Warning: No models available. Use /login to log in\n  /docs/providers.md\n').state === 'unauthenticated');
+  check('pi: a status command that answers nothing useful is unknown', pi('').state === 'unknown');
+
+  const grokDir = join(base, '.grok');
+  const grokAuth = join(grokDir, 'auth.json');
+  const grok = (env, files) => probeAuth(drivers.grok, { env, home: base, install, fs: fakeFs(files, { [grokDir]: [] }), run: () => ({ status: 1, stdout: '', stderr: '' }) });
+  check('grok: an env key is a login, an empty auth.json is not, a filled one is', grok({ XAI_API_KEY: 'x' }, {}).state === 'authenticated' && grok({}, { [grokAuth]: '{}' }).state === 'unknown' && grok({}, { [grokAuth]: '{"xai":{"apiKey":"k"}}' }).state === 'authenticated');
+
+  const qoderDir = join(base, '.qoder');
+  const qoderAuth = join(qoderDir, '.auth');
+  const qoder = (entries) => probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({}, { [qoderDir]: [], [qoderAuth]: entries }), run: () => ({ status: 1 }) });
+  check('qoder: a login folder with something in it is a login, an empty one is not', qoder(['token.json']).state === 'authenticated' && qoder([]).state === 'unknown');
+
+  check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');
+  check('a driver without an auth spec is unknown rather than guessed', probeAuth({ type: 'x', label: 'X' }).state === 'unknown');
+
+  check('authDirOf follows the environment override, and stepcode reads the parent of its agent dir', authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') && authDirOf(drivers.pi.auth, { PI_CODING_AGENT_DIR: join(base, 'pi2') }, base) === join(base, 'pi2') && authDirOf(drivers.claude.auth, {}, base) === join(base, '.claude'));
+
+  const guide = authGuidance(drivers.stepcode, step(stepRun('{"loggedIn":false}')));
+  check('the guidance names the login command, the env key and the channel route, and says hbus does not log in for you', guide.length === 3 && /step login/.test(guide[0]) && /不会替你登录/.test(guide[0]) && /STEP_API_KEY/.test(guide[1]) && /hbus stop/.test(guide[1]) && /渠道/.test(guide[2]));
+  check('a CLI that takes no channel is told so, and a logged-in CLI needs no guidance', authGuidance(drivers.qoder, qoder([])).some((l) => /不支持第三方渠道/.test(l)) && authGuidance(drivers.stepcode, stepOk).length === 0);
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
+import { formatAuthBrief, mergeAuthReport } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, winCmdSpec, withDaemon } from './common.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
@@ -131,9 +132,16 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         healthData = { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' };
       }
     }
+    const authPre = runPreflight(['auth', '--json']);
+    let authData = null;
+    try {
+      authData = JSON.parse(authPre.stdout);
+    } catch {
+    }
+    const authReport = authData?.results ? mergeAuthReport({ preflight: authData }) : null;
     const skills = statusSkills();
     const running = await isRunning();
-    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), skills };
+    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), ...(authReport ? { auth: authReport } : {}), skills };
     const cliLines = (preData?.rows ?? []).flatMap((r) => {
       const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
       const ver = r.packages?.[0]?.version ? ` (${r.packages[0].version})` : '';
@@ -160,6 +168,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       '原生 CLI 探测:',
       ...cliLines,
       ...healthLines,
+      '登录状态 (运行 "hbus auth" 查看完整登录指引):',
+      ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
       '技能安装状态:',
       ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
       ...(process.platform === 'win32'

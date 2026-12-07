@@ -18,6 +18,17 @@ export function systemOps(ctx) {
       clis: cliAvailability(),
     }),
 
+    // Which credential variables this daemon's own environment carries, by name only: a dispatch
+    // runs with the daemon's environment, not with the environment of the terminal that asked for it.
+    'cli.auth': () => ({
+      pid: process.pid,
+      startedAt: ctx.startedAt,
+      clis: Object.values(AGENTS).map((a) => ({
+        type: a.type,
+        envKeys: (a.driver?.auth?.envKeys ?? []).filter((k) => Boolean(process.env[k])),
+      })),
+    }),
+
     'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
 
     receipts: ({ limit, workspace } = {}) => ({ receipts: readReceipts(Math.min(Number(limit) || 50, 500), workspace ?? null) }),

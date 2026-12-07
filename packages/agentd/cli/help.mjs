@@ -22,6 +22,7 @@ export function helpText() {
     '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名工作线（默认折叠已结束临时线，加 --all 显示全部）',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
+    '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 是否已登录并给出登录指引（hbus 不会替你登录）',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
     '  hbus doctor [--probe [cli]] | logs [--lines <N>] | restart | stop | uninstall [--force]',
@@ -33,6 +34,21 @@ export function helpText() {
 
 export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
+  if (sub === 'auth') {
+    return [
+      'hbus auth — 探测原生 CLI 是否已登录，并给出登录指引',
+      '',
+      '用法:',
+      '  hbus auth [cli...] [--json] [--strict]',
+      '',
+      '说明:',
+      '  - 逐个 CLI 判断有没有可用凭证：优先问 CLI 自己（step login status、pi --list-models 等零模型消耗命令），',
+      '    其次看已知的凭证环境变量与凭证文件；没有任何线索时如实报告“无法判断”，不会猜。',
+      '  - 派活用的是守护进程的环境，它在启动时继承；因此会额外提示“当前终端有、守护进程没有”的凭证变量。',
+      '  - hbus 不会替你登录：所有登录命令都需要你在交互终端里自己完成。',
+      '  - --strict  有已安装的 CLI 明确未登录时以退出码 1 结束，便于脚本判断。',
+    ].join('\n');
+  }
   if (sub === 'thread') {
     return [
       'hbus thread — 工作线详情、改配、历史、队列与熔断恢复管理',

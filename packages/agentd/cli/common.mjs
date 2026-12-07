@@ -33,6 +33,7 @@ export const BOOL_FLAGS = new Set([
   'reset-custom',
   'reset-routing',
   'stdin',
+  'strict',
   'tail',
   'test',
   'version',
