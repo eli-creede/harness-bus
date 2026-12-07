@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
@@ -47,6 +47,14 @@ export function hintsFor(type, env = process.env) {
     return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'credentials.json')) || existsSync(join(dir, 'config.toml'))
       ? []
       : [`grok has no login or config in ${dir}: run "grok login", set XAI_API_KEY, or bind a custom provider`];
+  }
+  if (type === 'stepcode') {
+    if (env.STEP_API_KEY) return [];
+    const override = String(env.STEP_CODING_AGENT_DIR ?? '').trim();
+    const dir = override ? (dirname(resolve(override)) === resolve(override) ? resolve(override) : dirname(resolve(override))) : join(home, '.stepcode');
+    return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'models.json')) || existsSync(join(dir, 'config.toml'))
+      ? []
+      : [`stepcode has no login or config in ${dir}: run "step login", set STEP_API_KEY, or bind a custom provider`];
   }
   return [];
 }

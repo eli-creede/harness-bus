@@ -18,6 +18,7 @@
 | Kimi 系列（含 `kimi-k*`） | `kimi` | 支持官方登录与 OpenAI 兼容渠道 |
 | MiniMax 系列（含 `MiniMax-M*`） | `mcode` | 支持官方登录与 Anthropic/OpenAI 兼容渠道 |
 | Grok 系列 | `grok` | 支持官方登录与 OpenAI/Anthropic 兼容渠道 |
+| Step 系列（阶跃星辰） | `stepcode` | 支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道 |
 | Qoder 系列 | `qoder` | 走 Qoder 官方登录 |
 | 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `pi` / `opencode` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
 
@@ -31,7 +32,7 @@
 | 复杂功能实现、跨文件重构、疑难根因排障 | `codex` / `claude` / `grok` | `coder` / `debugger` | 工程执行与命令行验证稳，长任务建议配 `--topic <模块名>` 连续跟进 |
 | 关键代码安全审查、边界缺陷挑刺 | `claude` + `codex`（或叠加 `dsh` / `mcode` / `grok`） | `reviewer` | 用 `hbus fanout` 异构双端/三端并行审查，互补效果远胜单一模型 |
 | 独立测试编写、回归验证与挑毛病 | `codex` / `agy` / `qoder` | `tester` | 务必不复用开发工作线（开干净新会话），避免带着开发偏见漏测 |
-| 大代码库只读摸底、调用链梳理、资料整理 | `kimi` / `dsh` / `mcode` / `qoder` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再给证据 |
+| 大代码库只读摸底、调用链梳理、资料整理 | `kimi` / `dsh` / `mcode` / `stepcode` / `qoder` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再给证据 |
 | 无原厂底座的开放模型、自定义中转兜底试跑 | `pi` / `opencode`（有原厂底座的仍优先原厂 + `--provider`） | 按需指定 | 配合 `hbus provider list` 查看本地已配第三方渠道并透传 `--provider` 与 `--model` |
 
 ---

@@ -112,8 +112,8 @@ try {
   // Batch 3 #8: driver CLI version discovery, freshness check, and update sync
   const liveDrivers = collectDriverPackages(REPO_ROOT);
   check(
-    'collectDriverPackages finds all 9 npm packages and 2 standalone binaries in live repo',
-    liveDrivers.filter((d) => d.kind === 'npm').length === 9 && liveDrivers.filter((d) => d.kind === 'binary').length === 2,
+    'collectDriverPackages finds all 9 npm packages and 3 standalone binaries in live repo',
+    liveDrivers.filter((d) => d.kind === 'npm').length === 9 && liveDrivers.filter((d) => d.kind === 'binary').length === 3,
     JSON.stringify(liveDrivers),
   );
   mkdirSync(join(tmp, 'packages', 'drivers', 'demo'), { recursive: true });

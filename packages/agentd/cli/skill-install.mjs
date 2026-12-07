@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +41,10 @@ export function skillTargets(home = homedir(), env = process.env) {
   const piDetectDir = e.PI_CODING_AGENT_DIR || join(home, '.pi');
   const qoderDir = e.QODER_HOME || join(home, '.qoder');
   const grokDir = e.GROK_HOME || join(home, '.grok');
+  const stepAgentOverride = String(e.STEP_CODING_AGENT_DIR ?? '').trim();
+  const stepDir = stepAgentOverride
+    ? (dirname(resolve(stepAgentOverride)) === resolve(stepAgentOverride) ? resolve(stepAgentOverride) : dirname(resolve(stepAgentOverride)))
+    : join(home, '.stepcode');
   return [
     mk('shared', 'Shared Agents (.agents)', join(home, '.agents'), join(home, '.agents', 'skills', SKILL_NAME), { alwaysInstall: true }),
     mk('agy', 'Antigravity', join(home, '.gemini'), join(home, '.gemini', 'antigravity', 'skills', SKILL_NAME)),
@@ -53,6 +57,7 @@ export function skillTargets(home = homedir(), env = process.env) {
     mk('pi', 'Pi Coding Agent', piDetectDir, join(piAgentDir, 'skills', SKILL_NAME)),
     mk('qoder', 'Qoder', qoderDir, join(qoderDir, 'skills', SKILL_NAME)),
     mk('grok', 'Grok Build', grokDir, join(grokDir, 'skills', SKILL_NAME)),
+    mk('stepcode', 'Step Code', stepDir, join(stepDir, 'skills', SKILL_NAME)),
   ];
 }
 

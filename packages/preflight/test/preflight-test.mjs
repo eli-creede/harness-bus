@@ -67,20 +67,36 @@ const binDir = join(base, 'bins');
 mkdirSync(binDir, { recursive: true });
 const agyExe = join(binDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
 const grokExe = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
+const stepExe = join(binDir, process.platform === 'win32' ? 'step.exe' : 'step');
 writeFileSync(agyExe, '');
 writeFileSync(grokExe, '');
+writeFileSync(stepExe, '');
 if (process.platform !== 'win32') {
   chmodSync(agyExe, 0o755);
   chmodSync(grokExe, 0o755);
+  chmodSync(stepExe, 0o755);
 }
 const binVerByName = Object.fromEntries(wantedBins.map((b) => [b.name, b.version]));
 const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], {
   env: {},
-  readVersion: (f) => binVerByName[f.includes('grok') ? 'grok' : 'agy'],
+  readVersion: (f) => binVerByName[f.includes('grok') ? 'grok' : f.includes('step') ? 'step' : 'agy'],
 });
-check('standalone binary at the verified version is ok', bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe && bOk.grok.status === 'ok' && bOk.grok.dir === grokExe);
+check('standalone binary at the verified version is ok', bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe && bOk.grok.status === 'ok' && bOk.grok.dir === grokExe && bOk.step.status === 'ok' && bOk.step.dir === stepExe);
 const bMissing = detectBinaries(wantedBins, [{ label: 'PATH', path: join(base, 'empty') }], { env: {}, readVersion: () => null });
-check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null && bMissing.grok.status === 'missing' && bMissing.grok.dir === null);
+check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null && bMissing.grok.status === 'missing' && bMissing.grok.dir === null && bMissing.step.status === 'missing' && bMissing.step.dir === null);
+{
+  const smallstepDir = join(base, 'smallstep-bin');
+  mkdirSync(smallstepDir, { recursive: true });
+  const fakeSmallstep = join(smallstepDir, process.platform === 'win32' ? 'step.exe' : 'step');
+  writeFileSync(fakeSmallstep, '');
+  if (process.platform !== 'win32') chmodSync(fakeSmallstep, 0o755);
+  const stepWanted = wantedBins.filter((b) => b.name === 'step');
+  const bRejected = detectBinaries(stepWanted, [{ label: 'PATH', path: smallstepDir }], {
+    env: {},
+    readVersion: (f, match) => readBinaryVersion(f, () => ({ status: 0, stdout: 'Smallstep CLI/0.27.4 (windows/amd64)\n', stderr: '' }), match),
+  });
+  check('detectBinaries rejects Smallstep step PKI CLI instead of confusing it with Step Code', bRejected.step.status === 'missing' && bRejected.step.dir === null, JSON.stringify(bRejected.step));
+}
 
 const rows = summarize(
   drivers,
@@ -92,13 +108,14 @@ const rows = summarize(
     AGY_CONFIG_DIR: join(base, 'no-agy'),
     QODER_HOME: join(base, 'no-qoder'),
     GROK_HOME: join(base, 'no-grok'),
+    STEP_CODING_AGENT_DIR: join(base, 'no-stepcode', 'agent'),
   },
   null,
   bOk,
 );
 const row = (t) => rows.find((r) => r.type === t);
-check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
-check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('mcode').hints.length === 0);
+check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
+check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok/stepcode login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('stepcode').hints.length === 1 && row('mcode').hints.length === 0);
 
 const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
 check('the manifest leaves out what was not found', Object.keys(manifest.packages).length === 0 && Object.keys(manifest.binaries).length === 0 && manifest.schema === 1 && manifest.node === 'N:/node.exe');

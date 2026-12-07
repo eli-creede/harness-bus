@@ -146,32 +146,39 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
   const prevBin = process.env.AGENTD_BIN_PATH;
   const prevGrok = process.env.GROK_BIN;
   const prevAgy = process.env.AGY_BIN;
+  const prevStep = process.env.STEP_BIN;
   process.env.AGENTD_NODE_MODULES = nmDir;
   process.env.AGENTD_BIN_PATH = binDir;
   delete process.env.GROK_BIN;
   delete process.env.AGY_BIN;
+  delete process.env.STEP_BIN;
 
   try {
     const before = Object.fromEntries(cliAvailability(currentInstall()).map((c) => [c.type, c]));
     check(
       'cliAvailability reports uninstalled CLIs cleanly when directories are empty',
-      before.qoder?.installed === false && before.grok?.installed === false && Boolean(before.qoder?.authHint),
-      JSON.stringify({ qoder: before.qoder, grok: before.grok }),
+      before.qoder?.installed === false && before.grok?.installed === false && before.stepcode?.installed === false && Boolean(before.qoder?.authHint) && Boolean(before.stepcode?.authHint),
+      JSON.stringify({ qoder: before.qoder, grok: before.grok, stepcode: before.stepcode }),
     );
 
-    // Simulate user newly installing qoder npm package and grok binary while daemon is running
+    // Simulate user newly installing qoder npm package and grok/step binaries while daemon is running
     const qoderPkg = join(nmDir, '@qoder-ai', 'qodercli');
     mkdirSync(qoderPkg, { recursive: true });
     writeFileSync(join(qoderPkg, 'package.json'), JSON.stringify({ name: '@qoder-ai/qodercli', version: '1.1.105' }), 'utf8');
     const grokBin = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
+    const stepBin = join(binDir, process.platform === 'win32' ? 'step.exe' : 'step');
     writeFileSync(grokBin, '', 'utf8');
-    if (process.platform !== 'win32') chmodSync(grokBin, 0o755);
+    writeFileSync(stepBin, '', 'utf8');
+    if (process.platform !== 'win32') {
+      chmodSync(grokBin, 0o755);
+      chmodSync(stepBin, 0o755);
+    }
 
     const after = Object.fromEntries(cliAvailability(currentInstall()).map((c) => [c.type, c]));
     check(
-      'newly installed npm CLI and standalone binary are discovered live without restart or clis.json',
-      after.qoder?.installed === true && after.grok?.installed === true && after.codex?.installed === false,
-      JSON.stringify({ qoder: after.qoder?.installed, grok: after.grok?.installed, codex: after.codex?.installed }),
+      'newly installed npm CLI and standalone binaries are discovered live without restart or clis.json',
+      after.qoder?.installed === true && after.grok?.installed === true && after.stepcode?.installed === true && after.codex?.installed === false,
+      JSON.stringify({ qoder: after.qoder?.installed, grok: after.grok?.installed, stepcode: after.stepcode?.installed, codex: after.codex?.installed }),
     );
   } finally {
     if (prevNm === undefined) delete process.env.AGENTD_NODE_MODULES;
@@ -180,6 +187,7 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
     else process.env.AGENTD_BIN_PATH = prevBin;
     if (prevGrok !== undefined) process.env.GROK_BIN = prevGrok;
     if (prevAgy !== undefined) process.env.AGY_BIN = prevAgy;
+    if (prevStep !== undefined) process.env.STEP_BIN = prevStep;
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
@@ -195,6 +203,8 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
   );
   const grokHint = formatAuthHint('grok', 'HTTP 401 Unauthorized');
   check('formatAuthHint resolves grok-specific login command', Boolean(grokHint && grokHint.includes('grok login')), String(grokHint));
+  const stepHint = formatAuthHint('stepcode', 'HTTP 401 Unauthorized');
+  check('formatAuthHint resolves stepcode-specific login command', Boolean(stepHint && stepHint.includes('step login')), String(stepHint));
   const plainErr = enrichAuthError('codex', new Error('ENOENT: file not found'));
   check('enrichAuthError leaves non-auth errors untouched', plainErr.message === 'ENOENT: file not found', plainErr.message);
 }

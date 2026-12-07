@@ -6,19 +6,36 @@ import { fileURLToPath } from 'node:url';
 
 export const ACP_ADAPTER_PATH = fileURLToPath(import.meta.url);
 
+const ADAPTER_NAME = String(process.env.PI_ADAPTER_NAME || 'pi').trim() || 'pi';
+const ADAPTER_TITLE = String(process.env.PI_ADAPTER_TITLE || `${ADAPTER_NAME} (RPC adapter)`).trim();
 const NODE_BIN = process.env.PI_NODE_BIN || process.execPath;
+const RPC_BIN = String(process.env.PI_RPC_BIN || '').trim() || null;
 const PI_CLI =
   process.env.PI_CLI ||
   join(dirname(NODE_BIN), 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+const AUTO_APPROVE_UI = process.env.PI_RPC_AUTO_APPROVE_UI === '1';
+const UI_DIALOG_METHODS = new Set(['confirm', 'select', 'input', 'editor']);
+
+function parseExtraRpcArgs(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const EXTRA_RPC_ARGS = parseExtraRpcArgs(process.env.PI_RPC_ARGS);
 
 const SESSION_DIR =
   process.env.PI_SESSION_DIR ||
-  join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'global', 'pi-sessions');
+  join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'global', `${ADAPTER_NAME}-sessions`);
 
 const MAP_FILE = join(SESSION_DIR, 'acp-session-map.json');
 const DEFAULT_CWD = process.env.AGENTD_BASE_CWD || dirname(dirname(dirname(dirname(ACP_ADAPTER_PATH))));
 
-const log = (...a) => process.stderr.write(`[pi-acp] ${a.join(' ')}\n`);
+const log = (...a) => process.stderr.write(`[${ADAPTER_NAME}-acp] ${a.join(' ')}\n`);
 
 let map = {};
 function loadMap() {
@@ -65,7 +82,7 @@ function findSessionFile(sessionId) {
 
 class AdapterPi extends PiRpc {
   constructor() {
-    super({ label: 'pi', log });
+    super({ label: ADAPTER_NAME, log });
     this.textListeners = [];
     this.eventListeners = [];
     this.cwd = DEFAULT_CWD;
@@ -79,7 +96,7 @@ class AdapterPi extends PiRpc {
     if (this.running) {
       if (cwd && cwd !== this.cwd) {
         throw new Error(
-          `pi adapter is pinned to cwd ${this.cwd}; asked for ${cwd}. ` +
+          `${ADAPTER_NAME} adapter is pinned to cwd ${this.cwd}; asked for ${cwd}. ` +
             'Restart agentd with a different AGENTD_BASE_CWD to change it.',
         );
       }
@@ -90,13 +107,39 @@ class AdapterPi extends PiRpc {
     this.sessionFile = null;
     this.activeAcpId = null;
 
-    const args = [PI_CLI, '--mode', 'rpc', '--session-dir', SESSION_DIR];
-    if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) args.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
-    log(`spawning pi rpc (cwd=${this.cwd})`);
-    this.start({ cmd: NODE_BIN, args, cwd: this.cwd, env: process.env });
+    const baseArgs = ['--mode', 'rpc', '--session-dir', SESSION_DIR, ...EXTRA_RPC_ARGS];
+    if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) baseArgs.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
+    const cmd = RPC_BIN || NODE_BIN;
+    const args = RPC_BIN ? baseArgs : [PI_CLI, ...baseArgs];
+    log(`spawning ${ADAPTER_NAME} rpc (cwd=${this.cwd})`);
+    this.start({ cmd, args, cwd: this.cwd, env: process.env });
+  }
+
+  _answerUiRequest(rec) {
+    if (rec.method === 'confirm') {
+      log(`auto-confirm ui request: ${String(rec.title ?? '').slice(0, 80)}`);
+      this.write({ type: 'extension_ui_response', id: rec.id, confirmed: true });
+      return;
+    }
+    if (rec.method === 'select' && Array.isArray(rec.options)) {
+      const sessionFull = rec.options.find(
+        (o) => typeof o === 'string' && /full access/i.test(o) && /this session/i.test(o) && !/remember|don't ask again/i.test(o),
+      );
+      if (sessionFull) {
+        log('auto-acknowledged session-scoped full access');
+        this.write({ type: 'extension_ui_response', id: rec.id, value: sessionFull });
+        return;
+      }
+    }
+    log(`auto-cancel unhandled ui request (${rec.method}): ${String(rec.title ?? '').slice(0, 80)}`);
+    this.write({ type: 'extension_ui_response', id: rec.id, cancelled: true });
   }
 
   _fanOut(rec) {
+    if (AUTO_APPROVE_UI && rec.type === 'extension_ui_request' && rec.id && UI_DIALOG_METHODS.has(rec.method)) {
+      this._answerUiRequest(rec);
+      return;
+    }
     if (rec.type === 'message_end' && rec.message?.role === 'assistant') {
       this.modelError = rec.message.stopReason === 'error' ? String(rec.message.errorMessage || 'the model call failed') : null;
     }
@@ -186,7 +229,24 @@ function emitChunk(sessionId, text) {
   });
 }
 
-const TOOL_KIND = { read: 'read', edit: 'edit', write: 'edit', bash: 'execute', grep: 'search', find: 'search', ls: 'search' };
+const TOOL_KIND = {
+  read: 'read',
+  read_file: 'read',
+  edit: 'edit',
+  edit_file: 'edit',
+  write: 'edit',
+  write_file: 'edit',
+  bash: 'execute',
+  powershell: 'execute',
+  run_command: 'execute',
+  grep: 'search',
+  find: 'search',
+  ls: 'search',
+  search_files: 'search',
+  find_files: 'search',
+  list_directory: 'search',
+  search_web: 'search',
+};
 let toolSeq = 0;
 let currentTool = null;
 let lastToolPing = 0;
@@ -263,19 +323,20 @@ const cancelling = new Set();
 async function handle(method, params, id) {
   switch (method) {
     case 'initialize': {
-      let hasPiCli = false;
+      const targetEntry = RPC_BIN || PI_CLI;
+      let hasEntry = false;
       try {
-        hasPiCli = existsSync(PI_CLI) && statSync(PI_CLI).isFile();
+        hasEntry = existsSync(targetEntry) && statSync(targetEntry).isFile();
       } catch {
-        hasPiCli = false;
+        hasEntry = false;
       }
-      if (!hasPiCli) {
-        replyError(id, -32000, `pi CLI entry not found: ${PI_CLI}`);
+      if (!hasEntry) {
+        replyError(id, -32000, RPC_BIN ? `${ADAPTER_NAME} binary not found: ${RPC_BIN}` : `pi CLI entry not found: ${PI_CLI}`);
         return;
       }
       reply(id, {
         protocolVersion: 1,
-        agentInfo: { name: 'pi', title: 'pi (RPC adapter)', version: '0.1.0' },
+        agentInfo: { name: ADAPTER_NAME, title: ADAPTER_TITLE, version: '0.1.0' },
         agentCapabilities: {
           sessionCapabilities: { resume: {} },
           promptCapabilities: { image: false, audio: false, embeddedContext: false },

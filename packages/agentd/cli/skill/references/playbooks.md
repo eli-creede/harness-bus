@@ -76,7 +76,7 @@ hbus fanout --spec-file tasks.json
 | 触发静默预警 / 长时间无输出 | 查看静默预警或 `hbus tail <jobId> --mode tools` 中的「思考活跃度」与「进行中工具」 | 若近 60 秒思考字数仍在持续增长或正在跑合法慢测试，可继续 `hbus wait`；若近 60 秒无新增且卡在常驻服务或假死，直接 `hbus cancel <jobId>`（或加 `--remove` 一并清理临时线）并补强提示词重跑 |
 | `hbus ps` / `tail` 显示 `reconnecting`（上游重连中） | 观察重连次数与原因提示（来自 ACP `session_info_update`） | 守护进程在连续重连达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次）且无进展时会自动熔断取消并重启重挂会话自愈；若自愈后仍失败，检查网络/中转站状态或改用替代渠道与其他已就绪工具 |
 | 工作线提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲工作线并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
-| 报错未登录 / Authentication required / 401 | 核对命令行返回的「登录提示」与 `hbus provider list` | **直接把具体登录命令转告用户完成授权**（例如 `qodercli login`、`grok login`、`codex login` 等），或改用已配好的 `--provider <id>` 与其他已就绪工具；**不要原地盲目重复提交同一失败请求** |
+| 报错未登录 / Authentication required / 401 | 核对命令行返回的「登录提示」与 `hbus provider list` | **直接把具体登录命令转告用户完成授权**（例如 `qodercli login`、`grok login`、`step login`、`codex login` 等），或改用已配好的 `--provider <id>` 与其他已就绪工具；**不要原地盲目重复提交同一失败请求** |
 | 工具看似已安装但派活或查模型报错 | 运行 `hbus doctor --probe <cli>` 或离线查看 `hbus logs [-n 80]` | 检查是否缺少当前平台必需的原生可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）或适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
 | 子项目目录没独立成组 / 找不到刚建的工作线 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
 | Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
@@ -90,7 +90,7 @@ hbus fanout --spec-file tasks.json
 
 当用户给出第三方中转站的 `baseUrl` 和 `apiKey` 希望由你代配时，直接使用 `hbus provider` 命令完成全流程（全部写入 `~/.harness-bus` 并以进程级隔离注入子进程，**严禁改写宿主全局配置，也严禁在回复中复述明文 API Key**）：
 
-1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`mcode`/`grok` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
+1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`mcode`/`grok`/`stepcode` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
 2. **只给了地址和密钥、不知精确模型 ID 时，先探测或直接加 `--discover`**：
    ```bash
    # 先探测远端模型与上下文长度（支持 --openai / --anthropic / --base-url；密钥可用 --api-key、--api-key-env 或 --api-key-stdin）

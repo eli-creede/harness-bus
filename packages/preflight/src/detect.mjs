@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinary, spawnCommandSpec } from '@harness-bus/drivers';
+import { binaryEnvKey, defaultBinDirs, findBinary, prioritizeBinDirs, spawnCommandSpec } from '@harness-bus/drivers';
 import { compareVersions } from './version.mjs';
 
 export { binaryEnvKey, defaultBinDirs, findBinary };
@@ -238,12 +238,13 @@ export function detectPackages(wanted, roots, opts = {}) {
   return out;
 }
 
-export function readBinaryVersion(file, spawn = spawnSync) {
+export function readBinaryVersion(file, spawn = spawnSync, match = null) {
   try {
     const spec = spawnCommandSpec(file, ['--version']);
     const r = spawn(spec.cmd, spec.args, { encoding: 'utf8', timeout: 10_000, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
     if (r.error || (r.status !== 0 && r.status !== undefined)) return null;
     const text = `${r.stdout ?? ''}${r.status === 0 ? `\n${r.stderr ?? ''}` : ''}`;
+    if (match?.rejectVersionRe?.test(text)) return { rejected: true };
     const m = text.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/);
     return m ? m[1] : null;
   } catch {
@@ -257,15 +258,18 @@ export function detectBinaries(wanted, dirs, { env = process.env, readVersion = 
   for (const w of wanted) {
     const seen = new Set();
     const found = [];
+    const match = w.match ?? null;
     const push = (file, source) => {
       const k = keyOf(file);
       if (seen.has(k)) return;
       seen.add(k);
-      found.push({ dir: file, version: readVersion(file), source });
+      const probed = readVersion === readBinaryVersion ? readBinaryVersion(file, spawnSync, match) : readVersion(file, match);
+      if (probed && typeof probed === 'object' && probed.rejected) return;
+      found.push({ dir: file, version: typeof probed === 'string' ? probed : null, source });
     };
     const envKey = binaryEnvKey(w.name);
     if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey);
-    for (const d of dirs) {
+    for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
       const file = findBinary(d.path, w.name, platform);
       if (file) push(file, d.label);
     }
