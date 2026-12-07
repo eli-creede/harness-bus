@@ -4,14 +4,14 @@
 
 ![Harness Bus 架构一览](assets/architecture.png)
 
-一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主三辅分层技能，自动分发至 11 类客户端及共享技能目录）**与**按需随开随关的轻量仪表盘（Web）**，向下通过可插拔原生协议驱动层（ACP / RPC）直连 **10 款原生编码 Harness**（8 款 npm 分发 + 2 款独立二进制 `agy`/`grok`，按厂商独立子目录持续扩展）。
+一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主三辅分层技能，自动分发至 12 类客户端及共享技能目录）**与**按需随开随关的轻量仪表盘（Web）**，向下通过可插拔原生协议驱动层（ACP / RPC）直连 **11 款原生编码 Harness**（8 款 npm 分发 + 3 款独立二进制 `agy`/`grok`/`stepcode`，按厂商独立子目录持续扩展）。
 
 ```
 ┌───────────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
 │ 唯一主入口：hbus 统一命令行 + 一主三辅分层技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
 │ · 高频协作：list / models / run / fanout           │    │   ── /api (30) + SSE ──► backend（单进程）  │
 │             tail / wait / cancel / recover         │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
-│ · 工作线管理：thread / transcript / queue / role   │    │ · 蓝图蓝主题（#2b6cb0 / 深色 #63b3ed）      │
+│ · 工作线管理：thread / transcript / queue / role   │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
 │ · 运维升级：init / ps / ui / provider / doctor     │    │                                           │
 │             logs(支持离线) / restart / stop        │    │                                           │
 │             upgrade / uninstall                    │    │                                           │
@@ -26,17 +26,17 @@
 │  · core/threads    工作目录防逃逸、按需自建命名工作线（15/20 双 LRU）、1:1 会话、providerDetached │
 │  · core/pool       AcpClient 常驻进程池（串行排队、进程级渠道隔离、上游重连可见性与有界熔断自愈）    │
 │  · core/prompts    精简执行者基础守则 + 6 套官方内置角色 + 工作区/全局多级覆盖                      │
-│  · core/providers  8 款 CLI 进程级第三方渠道透明注入、模型族思考格式推导与明文脱敏                 │
+│  · core/providers  9 款 CLI 进程级第三方渠道透明注入、模型族思考格式推导与明文脱敏                 │
 │  · core/records    转录 JSONL、预写日志、3000 字裁剪、5 MB 日志轮转/512 KB 尾读、审计与指标       │
 │  · daemon/         4 模块 39 项操作表（threads 14 / run 4 / providers 5 / system 16）、护栏与事件环│
-└────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬──────────┘
-     │ ACP    │ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC│ ACP    │ ACP    │ ACP    │ ACP
-     ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼
-   mcode     dsh   opencode  claude   codex     pi      kimi     agy     qoder    grok   (10 款，持续扩展)
+└────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────┘
+     │ ACP    │ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC│ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC
+     ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼
+   mcode     dsh   opencode  claude   codex     pi      kimi     agy     qoder    grok   stepcode (11 款，持续扩展)
 ```
 
 ### 为什么采用「统一命令行 + 一主三辅分层技能」直连单例守护进程
-1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用；一主三辅分层渐进式技能由随升级自动刷新的 **3 份官方文件**（`SKILL.md`、`references/routing.md`、`references/playbooks.md`）与最高优先级、升级永不覆盖的 **1 份个人定制文件**（`references/custom.md`）组成，由 `skill-install.mjs` 自动识别并分发至 **11 类目标**（`shared` `~/.agents`、`agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`，全面尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR`/`MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME` 等自定义主目录环境变量）；
+1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用；一主三辅分层渐进式技能由随升级自动刷新的 **3 份官方文件**（`SKILL.md`、`references/routing.md`、`references/playbooks.md`）与最高优先级、升级永不覆盖的 **1 份个人定制文件**（`references/custom.md`）组成，由 `skill-install.mjs` 自动识别并分发至 **12 类目标**（`shared` `~/.agents`、`agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，全面尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR`/`MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量）；
 2. **原生继承子进程环境与工作目录**：命令行子进程天然携带当前目录（亦支持 `-C`/`--cwd` 与 `HBUS_CWD`）与 `HARNESS_BUS_MANAGED_AGENT` / `HARNESS_BUS_MANAGED_TOKEN` 标记，实现免建项委托、防套娃成环与受管子代理权限隔离；
 3. **超时自动体面转异步**：`hbus run` 默认短时同步等待（90s）、`hbus fanout` 默认 180s（可用 `--sync-wait` 覆盖），超时绝不取消后台任务，体面退出并返回 `jobId` 与当前阶段，随后由 `hbus wait` / `hbus tail` 零延迟事件收结果；
 4. **单包零依赖发行与驱动版本保鲜**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `@leavewhite9088/harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；由 `scripts/release.mjs` 负责全仓版本校验（`npm run release:check`）与五步门禁发版流水线（`npm run release:prepare <ver> -- --sync-drivers`），由独立脚本 `scripts/release-drivers.mjs` 负责推荐 CLI npm 版本在线巡检与批量同步（`npm run release:drivers [-- --update]`）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键平滑升级与技能刷新。
@@ -47,11 +47,11 @@
 
 | 包名 | 入口 | 职责边界 |
 | --- | --- | --- |
-| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖可插拔驱动层：按厂商一工具一子目录（`<cli>/index.mjs`），当前收录 **10 款**原生 CLI（8 款 npm 分发 + `agy`/`grok` 2 款独立二进制），公共探测与辅助函数收口在 `shared/`，协议与渠道探活收口在 `probes/`，封装启动命令、无头沙盒对齐、规则注入、进程级第三方渠道配置生成、模型探活与用量读取 |
-| `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本，支持 `--probe` 零消耗握手校验 |
-| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、11 端分层技能分发器与平滑升级器 |
+| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖可插拔驱动层：按厂商一工具一子目录（`<cli>/index.mjs`），当前收录 **11 款**原生 CLI（8 款 npm 分发 + `agy`/`grok`/`stepcode` 3 款独立二进制），公共探测与辅助函数收口在 `shared/`，协议与渠道探活收口在 `probes/`，封装启动命令、无头沙盒对齐、规则注入、进程级第三方渠道配置生成、模型探活与用量读取 |
+| `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本（含 Step Code 与 Smallstep 重名区分），支持 `--probe` 零消耗握手校验 |
+| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**30 条** `/api` 端点：29 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |
-| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程笔记本米白底纸（`#fbfaf6`）与蓝图钢笔蓝强调色（浅色 `#2b6cb0` / 深色 `#63b3ed`）的左树全展开极简实时仪表盘：全局透视各目录活跃工作线与上游重连状态、人工插话接管与强停、第三方渠道与角色管理 |
+| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃工作线与上游重连状态、人工插话接管与强停、第三方渠道与角色管理 |
 
 ### `packages/agentd/core` 单向有向无环依赖（由 `layers-test.mjs` 静态守卫）
 
@@ -97,7 +97,7 @@ core/base + prompts + records + env + providers + pool ◄── threads
 ## 四、产品边界与零侵入原则（只做外围，不改宿主）
 
 - **外围编排定位**：Harness Bus 是多款原生编码代理的轻量协同总线，所有工作线、转录、审计与渠道凭据均独立保存在 `~/.harness-bus`（可用 `AGENTD_DATA_DIR` 覆盖），支持随时无痕卸载（默认 `hbus uninstall` 会保留用户修改过的 `references/custom.md`，加 `--force` 彻底清理）；
-- **第三方渠道严格限定进程级无痕隔离（`scope: 'process'`）**：当前 **8 款 CLI** 支持进程级第三方渠道注入（`claude` 走 Anthropic；`codex`/`dsh`/`kimi`/`opencode`/`pi` 走 OpenAI；`mcode`/`grok` 双协议均支持），仅允许通过当前子进程环境变量或 `~/.harness-bus` 下的独立临时配置目录生效，**严禁注册、改写或清理任何 CLI 在用户主目录下的真实全局配置文件**，且严禁在配置或日志中回显明文 API Key；
+- **第三方渠道严格限定进程级无痕隔离（`scope: 'process'`）**：当前 **9 款 CLI** 支持进程级第三方渠道注入（`claude` 走 Anthropic；`codex`/`dsh`/`kimi`/`opencode`/`pi` 走 OpenAI；`mcode`/`grok`/`stepcode` 双协议均支持），仅允许通过当前子进程环境变量或 `~/.harness-bus` 下的独立临时配置目录生效，**严禁注册、改写或清理任何 CLI 在用户主目录下的真实全局配置文件**，且严禁在配置或日志中回显明文 API Key；
 - **不支持进程隔离的工具一律走自带配置**：`agy` 与 `qoder`（以及后续暂不支持进程隔离的新增工具）在 Harness Bus 中保持原生自带登录，由用户在对应 CLI 自身完成授权后即可原样自由调用其全部模型。
 
 ---
