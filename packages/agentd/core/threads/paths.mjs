@@ -6,8 +6,11 @@ const isWin = process.platform === 'win32';
 const normCmp = (p) => (isWin ? p.toLowerCase() : p);
 const MAX_SYMLINK_HOPS = 40;
 
-function stripWinLongPrefix(p) {
-  return isWin ? p.replace(/^\\\\\?\\/, '') : p;
+export function stripWinLongPrefix(p, win = isWin) {
+  if (!win) return p;
+  const s = String(p ?? '');
+  if (/^\\\\\?\\UNC\\/i.test(s)) return `\\\\${s.slice(8)}`;
+  return s.replace(/^\\\\\?\\(?=[A-Za-z]:[\\/])/, '');
 }
 
 function nativeRealpath(p) {

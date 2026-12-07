@@ -7,8 +7,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const { listWorkspaces, removeThread, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
-const { issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
-const { removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
+const { stripWinLongPrefix } = await import('../../core/threads/paths.mjs');
+const { getAgent, issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
+const { discoverProviderModels, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
 const { appendReceipt, readAudits } = await import('../../core/records/index.mjs');
 const { addClient, allocEvent, dropClient, publish, subscribe } = await import('../../daemon/events.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
@@ -95,19 +96,22 @@ try {
   const tOps = threadOps(ctx);
   const rOps = runOps(ctx);
 
+  let tokA = issueManagedToken(resA.key).token;
+  const asA = (extra = {}) => ({ callerAgent: resA.key, callerToken: tokA, ...extra });
+
   const scopedA = sys.receipts({ limit: 50, workspace: wsA }).receipts;
   check('SEC-02 receipts query scoped by workspace returns only that workspace records (0 cross-workspace leak)', scopedA.length === 1 && scopedA[0].agent === resA.key);
 
-  const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'thread.remove', 'daemon.shutdown', 'audits'];
+  const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'thread.resolve', 'thread.remove', 'daemon.shutdown', 'audits'];
   const allDeniedBlocked = deniedOps.every((op) => {
     try {
-      scopeArgs(op, { callerAgent: resA.key, thread: resA.key });
+      scopeArgs(op, asA({ thread: resA.key }));
       return false;
     } catch {
       return true;
     }
   });
-  check('SEC-03 & SEC-08 managed child agent is blocked from provider/role/thread-delete/shutdown/audits ops', allDeniedBlocked);
+  check('SEC-03 & SEC-08 managed child agent is blocked from provider/role/thread-resolve/thread-delete/shutdown/audits ops', allDeniedBlocked);
 
   let cmdInjBlocked = false;
   try {
@@ -117,6 +121,44 @@ try {
   }
   check('Injection-1: apiKey starting with "!" (command prefix) is refused', cmdInjBlocked);
 
+  // Batch 1 #2: stored API key cannot be sent to a different endpoint origin on save or discover, while same-origin second protocol stays allowed
+  saveProvider({
+    id: 'origin-lock-prov',
+    name: 'Origin Lock',
+    endpoints: { openai: 'https://relay.example.test/v1' },
+    apiKey: 'sk-test-origin-lock-secret',
+    models: ['m1'],
+  });
+  let discoverCrossOriginBlocked = false;
+  try {
+    await discoverProviderModels({ id: 'origin-lock-prov', endpoints: { openai: 'https://evil.example.test/v1' } });
+  } catch (err) {
+    discoverCrossOriginBlocked = /different openai endpoint origin/.test(err.message);
+  }
+  let saveCrossOriginBlocked = false;
+  try {
+    saveProvider({
+      id: 'origin-lock-prov',
+      name: 'Origin Lock',
+      endpoints: { openai: 'https://evil.example.test/v1' },
+      models: ['m1'],
+    });
+  } catch (err) {
+    saveCrossOriginBlocked = /different openai endpoint origin/.test(err.message);
+  }
+  const sameOriginUpdated = saveProvider({
+    id: 'origin-lock-prov',
+    name: 'Origin Lock',
+    endpoints: { openai: 'https://relay.example.test/v1', anthropic: 'https://relay.example.test/anthropic' },
+    models: ['m1'],
+  });
+  removeProvider('origin-lock-prov');
+  check(
+    'Hardening #2: reusing stored API key refuses different endpoint origin on discover/save while allowing same-origin endpoints',
+    discoverCrossOriginBlocked && saveCrossOriginBlocked && sameOriginUpdated.endpoints?.anthropic === 'https://relay.example.test/anthropic',
+    JSON.stringify({ discoverCrossOriginBlocked, saveCrossOriginBlocked, endpoints: sameOriginUpdated?.endpoints }),
+  );
+
   let pathEscBlocked = false;
   try {
     scopeArgs('run', { caller: 'user', thread: resA.key, cwd: '../outside-dir', prompt: 'hi' });
@@ -125,37 +167,45 @@ try {
   }
   check('Injection-2: cwd escaping workspace root ("../outside-dir") is refused', pathEscBlocked);
 
+  // Batch 1 #8b: Windows UNC & Volume extended prefixes remain absolute after stripWinLongPrefix
+  check(
+    'Hardening #8b: stripWinLongPrefix preserves UNC and Volume absolute prefixes on Windows',
+    stripWinLongPrefix('\\\\?\\UNC\\attacker\\share\\dir', true) === '\\\\attacker\\share\\dir' &&
+      stripWinLongPrefix('\\\\?\\Volume{1234-5678}\\dir', true) === '\\\\?\\Volume{1234-5678}\\dir' &&
+      stripWinLongPrefix('\\\\?\\C:\\repo\\sub', true) === 'C:\\repo\\sub',
+  );
+
   let childOutsideBlocked = false;
   try {
-    scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: rootB, topic: 'escape-ws' });
+    scopeArgs('run', asA({ cwd: rootB, topic: 'escape-ws', prompt: 'hi' }));
   } catch (err) {
     childOutsideBlocked = /escapes workspace root/.test(err.message);
   }
   let childCrossCancelBlocked = false;
   try {
-    scopeArgs('thread.cancel', { callerAgent: resA.key, thread: resB.key });
+    scopeArgs('thread.cancel', asA({ thread: resB.key }));
   } catch (err) {
     childCrossCancelBlocked = /outside its workspace/.test(err.message);
   }
-  check('SEC-03b: managed child agent cannot create threads or cancel tasks outside its own workspace', childOutsideBlocked && childCrossCancelBlocked);
+  check('SEC-03b: managed child agent cannot run or cancel tasks outside its own workspace', childOutsideBlocked && childCrossCancelBlocked);
 
   // P0-1: Managed child agent cross-workspace read / subscribe / wait / health / dir-audit checks
-  const listScoped = tOps['thread.list'](scopeArgs('thread.list', { callerAgent: resA.key }));
+  const listScoped = tOps['thread.list'](scopeArgs('thread.list', asA()));
   check(
     'P0-1a: managed thread.list without cwd is forced to own workspace (0 cross-workspace leak)',
     listScoped.workspaces.length === 1 && listScoped.workspaces[0].id === wsA && listScoped.threads.every((t) => t.workspaceId === wsA),
   );
 
   const crossReadOps = [
-    ['thread.list', { callerAgent: resA.key, cwd: rootB }],
-    ['thread.get', { callerAgent: resA.key, thread: resB.key }],
-    ['thread.transcript', { callerAgent: resA.key, thread: resB.key }],
-    ['thread.queue', { callerAgent: resA.key, thread: resB.key }],
-    ['tail', { callerAgent: resA.key, thread: resB.key }],
-    ['receipts', { callerAgent: resA.key, workspace: wsB }],
-    ['subscribe', { callerAgent: resA.key, jobId: '*' }],
-    ['subscribe', { callerAgent: resA.key, jobId: `${wsB}~coder-job-1` }],
-    ['wait', { callerAgent: resA.key, jobIds: [`${wsB}~coder-job-1`] }],
+    ['thread.list', asA({ cwd: rootB })],
+    ['thread.get', asA({ thread: resB.key })],
+    ['thread.transcript', asA({ thread: resB.key })],
+    ['thread.queue', asA({ thread: resB.key })],
+    ['tail', asA({ thread: resB.key })],
+    ['receipts', asA({ workspace: wsB })],
+    ['subscribe', asA({ jobId: '*' })],
+    ['subscribe', asA({ jobId: `${wsB}~coder-job-1` })],
+    ['wait', asA({ jobIds: [`${wsB}~coder-job-1`] })],
     ['thread.cancel', { caller: 'managed', jobId: `${wsB}~coder-job-1` }],
   ];
   const allCrossReadsBlocked = crossReadOps.every(([op, a]) => {
@@ -168,9 +218,18 @@ try {
   });
   check('P0-1b: managed child agent is blocked from cross-workspace read/transcript/tail/receipts/subscribe/wait/cancel', allCrossReadsBlocked);
 
-  const receiptsForced = sys.receipts(scopeArgs('receipts', { callerAgent: resA.key })).receipts;
-  const healthForced = sys.health(scopeArgs('health', { callerAgent: resA.key })).threads;
-  const helloForced = sys.hello(scopeArgs('hello', { callerAgent: resA.key })).threads;
+  // Batch 1 #7c: unknown thread error must never enumerate other workspaces/threads
+  let enumLeakFree = false;
+  try {
+    getAgent(`${wsA}~no-such-thread`);
+  } catch (err) {
+    enumLeakFree = /unknown thread/.test(err.message) && !err.message.includes(wsB) && !err.message.includes('available:');
+  }
+  check('Hardening #7c: getAgent error does not enumerate other workspaces or pool keys', enumLeakFree);
+
+  const receiptsForced = sys.receipts(scopeArgs('receipts', asA())).receipts;
+  const healthForced = sys.health(scopeArgs('health', asA())).threads;
+  const helloForced = sys.hello(scopeArgs('hello', asA())).threads;
   check(
     'P0-1c: managed receipts/health/hello are strictly filtered to caller workspace',
     receiptsForced.length === 1 &&
@@ -193,19 +252,19 @@ try {
   }
   let crossJobTailBlocked = false;
   try {
-    scopeArgs('tail', { callerAgent: resA.key, jobId: 'job-in-wsB' });
+    scopeArgs('tail', asA({ jobId: 'job-in-wsB' }));
   } catch {
     crossJobTailBlocked = true;
   }
   let ownJobSubscribeAllowed = false;
   try {
-    scopeArgs('subscribe', { callerAgent: resA.key, jobId: 'job-in-wsA' });
+    scopeArgs('subscribe', asA({ jobId: 'job-in-wsA' }));
     ownJobSubscribeAllowed = true;
   } catch {
     ownJobSubscribeAllowed = false;
   }
   delete agentA.run;
-  const waitScopedEmpty = await rOps.wait(scopeArgs('wait', { callerAgent: resA.key, timeoutMs: 200, stallWarnMs: 0 }));
+  const waitScopedEmpty = await rOps.wait(scopeArgs('wait', asA({ timeoutMs: 200, stallWarnMs: 0 })));
   delete agentB.run;
   check(
     'P0-1d: managed jobId checks block cross-workspace jobs, allow own job subscribe, and scope wait() away from other workspaces',
@@ -215,30 +274,30 @@ try {
   const auditsBeforeDirEsc = readAudits(200).length;
   let dirEscBlocked = false;
   try {
-    scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: rootA, dir: '../outside-dir', topic: 'bad-dir' });
+    scopeArgs('run', asA({ cwd: rootA, dir: '../outside-dir', topic: 'bad-dir', prompt: 'hi' }));
   } catch (err) {
     dirEscBlocked = /escapes workspace root/.test(err.message);
   }
   const auditsAfterDirEsc = readAudits(200);
   check(
     'P0-1e: managed dir escape outside workspace is refused and recorded in audit.jsonl',
-    dirEscBlocked && auditsAfterDirEsc.length === auditsBeforeDirEsc + 1 && auditsAfterDirEsc.at(-1)?.op === 'thread.resolve',
+    dirEscBlocked && auditsAfterDirEsc.length === auditsBeforeDirEsc + 1 && auditsAfterDirEsc.at(-1)?.op === 'run',
   );
 
   // P0-2: Server-authoritative maxDepth, existing thread model mutation refusal, and CLI init/uninstall refusal
   let modelMutateGuardBlocked = false;
   try {
-    scopeArgs('run', { callerAgent: resA.key, thread: resA2.key, model: 'hijacked-model', prompt: 'hi' });
+    scopeArgs('run', asA({ thread: resA2.key, model: 'hijacked-model', prompt: 'hi' }));
   } catch (err) {
     modelMutateGuardBlocked = /not allowed to mutate model/.test(err.message);
   }
+  Object.defineProperty(agentA, 'run', { value: { jobId: 'parent-depth', callDepth: 1, callChain: [resA.key] }, configurable: true });
   let modelMutateRunBlocked = false;
   try {
     await rOps.run({ callerAgent: resA.key, thread: resA2.key, model: 'hijacked-model', prompt: 'hi' });
   } catch (err) {
     modelMutateRunBlocked = /not allowed to mutate model|depth limit/.test(err.message);
   }
-  Object.defineProperty(agentA, 'run', { value: { jobId: 'parent-depth', callDepth: 1, callChain: [resA.key] }, configurable: true });
   let depthEscalationBlocked = false;
   try {
     await rOps.run({ callerAgent: resA.key, thread: resA2.key, prompt: 'recurse', maxDepth: 99 });
@@ -267,14 +326,14 @@ try {
   });
   let provSameModelAllowed = false;
   try {
-    scopeArgs('run', { callerAgent: resA.key, thread: resProv.key, model: 'guard-model-a', prompt: 'hi' });
+    scopeArgs('run', asA({ thread: resProv.key, model: 'guard-model-a', prompt: 'hi' }));
     provSameModelAllowed = true;
   } catch {
     provSameModelAllowed = false;
   }
   let provDiffModelBlocked = false;
   try {
-    scopeArgs('run', { callerAgent: resA.key, thread: resProv.key, model: 'guard-model-b', prompt: 'hi' });
+    scopeArgs('run', asA({ thread: resProv.key, model: 'guard-model-b', prompt: 'hi' }));
   } catch (err) {
     provDiffModelBlocked = /not allowed to mutate model/.test(err.message);
   }
@@ -322,11 +381,11 @@ try {
       cliErrors.length >= 6,
   );
 
-  // Gate 2: Managed token attestation, forgery/invalid rejection, and zero token leakage
+  // Gate 2: Managed token attestation, forgery/invalid/tokenless rejection, and zero token leakage
   {
-    const { token: tokA } = issueManagedToken(resA.key);
+    const { token: gateTok } = issueManagedToken(resA.key);
     const badTok = 'bad-managed-token-secret-999';
-    const bound = scopeArgs('thread.list', { callerToken: tokA, caller: 'user' });
+    const bound = scopeArgs('thread.list', { callerToken: gateTok, caller: 'user' });
     const tokenBoundOk =
       bound.callerAgent === resA.key &&
       bound.caller === 'managed' &&
@@ -335,7 +394,7 @@ try {
 
     let mismatchDenied = false;
     try {
-      scopeArgs('thread.list', { callerToken: tokA, callerAgent: resB.key });
+      scopeArgs('thread.list', { callerToken: gateTok, callerAgent: resB.key });
     } catch (err) {
       mismatchDenied = /callerAgent mismatch with managed token/.test(err.message);
     }
@@ -347,21 +406,43 @@ try {
       invalidDenied = /invalid managed agent token/.test(err.message);
     }
 
+    let tokenlessAgentDenied = false;
+    try {
+      scopeArgs('thread.list', { callerAgent: resB.key });
+    } catch (err) {
+      tokenlessAgentDenied = /requires a valid managed token/.test(err.message);
+    }
+
+    let tokenlessManagedDenied = false;
+    try {
+      scopeArgs('thread.list', { caller: 'managed' });
+    } catch (err) {
+      tokenlessManagedDenied = /requires a valid managed token/.test(err.message);
+    }
+
     revokeManagedTokens(resA.key);
     let revokedDenied = false;
     try {
-      scopeArgs('thread.list', { callerToken: tokA });
+      scopeArgs('thread.list', { callerToken: gateTok });
     } catch (err) {
       revokedDenied = /invalid managed agent token/.test(err.message);
     }
 
     const auditRaw = JSON.stringify(readAudits(200));
-    const zeroTokenLeak = !auditRaw.includes(tokA) && !auditRaw.includes(badTok);
+    const zeroTokenLeak = !auditRaw.includes(gateTok) && !auditRaw.includes(badTok);
     check(
-      'Gate 2a: managed token attests identity, blocks mismatched/invalid/revoked tokens, and never leaks callerToken',
-      tokenBoundOk && mismatchDenied && invalidDenied && revokedDenied && resolveManagedToken(tokA) === null && zeroTokenLeak,
-      JSON.stringify({ tokenBoundOk, mismatchDenied, invalidDenied, revokedDenied, zeroTokenLeak }),
+      'Gate 2a: managed token attests identity, blocks tokenless/mismatched/invalid/revoked requests, and never leaks callerToken',
+      tokenBoundOk &&
+        mismatchDenied &&
+        invalidDenied &&
+        tokenlessAgentDenied &&
+        tokenlessManagedDenied &&
+        revokedDenied &&
+        resolveManagedToken(gateTok) === null &&
+        zeroTokenLeak,
+      JSON.stringify({ tokenBoundOk, mismatchDenied, invalidDenied, tokenlessAgentDenied, tokenlessManagedDenied, revokedDenied, zeroTokenLeak }),
     );
+    tokA = issueManagedToken(resA.key).token;
   }
 
   // Gate 2: Non-jobId events (threads.changed / queue.changed) must NOT be delivered to unsubscribed plain sockets
@@ -405,7 +486,7 @@ try {
       await updateThread(resA2.key, { provider: 'sec-scoped-prov' });
       await updateThread(resB.key, { provider: 'sec-scoped-prov' });
       const unscoped = pOps['provider.list']().providers.find((p) => p.id === 'sec-scoped-prov');
-      const scoped = pOps['provider.list'](scopeArgs('provider.list', { callerAgent: resA.key })).providers.find((p) => p.id === 'sec-scoped-prov');
+      const scoped = pOps['provider.list'](scopeArgs('provider.list', asA())).providers.find((p) => p.id === 'sec-scoped-prov');
       check(
         'Gate 2c: provider.list filters usedBy to caller workspace for managed agents',
         unscoped.usedBy.includes(resA2.key) &&
@@ -421,48 +502,71 @@ try {
     }
   }
 
-  // Gate 2: Refused managed run/fanout at maxDepth=1 must NOT create/persist an orphan thread
+  // Gate 2: Refused managed run/fanout at maxDepth=1 must NOT create/persist an orphan thread; idle warm-pool token cannot delegate
   {
     const beforeThreads = listWorkspaces({ cwd: rootA })[0].threads.length;
     const beforePoolSize = pool.size;
+    Object.defineProperty(agentA, 'run', {
+      value: { jobId: 'gate2d-parent', callDepth: 1, callChain: [resA.key], text: '', started: Date.now() },
+      configurable: true,
+    });
     let runRefused = false;
     try {
-      await rOps.run(scopeArgs('run', { callerAgent: resA.key, cwd: rootA, topic: 'orphan-depth-test', cli: 'codex', prompt: 'recurse' }));
+      await rOps.run(scopeArgs('run', asA({ cwd: rootA, topic: 'orphan-depth-test', cli: 'codex', prompt: 'recurse' })));
     } catch (err) {
       runRefused = /depth limit/.test(err.message);
     }
     const fanoutRes = await rOps.fanout(
-      scopeArgs('fanout', {
-        callerAgent: resA.key,
-        cwd: rootA,
-        prompt: 'fanout recurse',
-        targets: [{ cli: 'codex' }, { cli: 'dsh' }],
-      }),
+      scopeArgs(
+        'fanout',
+        asA({
+          cwd: rootA,
+          prompt: 'fanout recurse',
+          targets: [{ cli: 'codex' }, { cli: 'dsh' }],
+        }),
+      ),
     );
     const afterThreads = listWorkspaces({ cwd: rootA })[0].threads;
     const depthAudits = readAudits(200);
     const hasDepthAudit = depthAudits.some((a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.status === 'denied' && /depth limit/.test(a.detail ?? ''));
 
-    // Batch 3 #11: circular delegation and managed resolveThread mutation denials are recorded in audit.jsonl
+    // Circular delegation and managed run mutation denials are recorded in audit.jsonl
     let cycleDenied = false;
     try {
-      await rOps.run(scopeArgs('run', { callerAgent: resA.key, thread: resA.key, prompt: 'self cycle', maxDepth: 3 }));
+      await rOps.run(scopeArgs('run', asA({ thread: resA.key, prompt: 'self cycle', maxDepth: 3 })));
     } catch (err) {
       cycleDenied = /circular cross-CLI delegation/.test(err.message);
     }
-    let resolveMutateDenied = false;
+    const prevDepth = process.env.AGENTD_MAX_DEPTH;
+    process.env.AGENTD_MAX_DEPTH = '2';
+    let runMutateDenied = false;
     try {
-      await tOps['thread.resolve'](scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: rootA, topic: 'coder', cli: 'dsh' }));
+      await rOps.run(scopeArgs('run', asA({ cwd: rootA, topic: 'reviewer', cli: 'dsh', prompt: 'mutate', maxDepth: 2 })));
     } catch (err) {
-      resolveMutateDenied = /not allowed to mutate/.test(err.message);
+      runMutateDenied = /not allowed to mutate/.test(err.message);
+    }
+    // Batch 1 #7a: once parent turn ends (warm-pool idle), even valid token + AGENTD_MAX_DEPTH=3 cannot delegate
+    delete agentA.run;
+    process.env.AGENTD_MAX_DEPTH = '3';
+    let staleTurnDenied = false;
+    try {
+      await rOps.run(scopeArgs('run', asA({ thread: resA2.key, prompt: 'after-turn delegate', maxDepth: 3 })));
+    } catch (err) {
+      staleTurnDenied = /no active turn for cross-CLI delegation/.test(err.message);
+    } finally {
+      if (prevDepth === undefined) delete process.env.AGENTD_MAX_DEPTH;
+      else process.env.AGENTD_MAX_DEPTH = prevDepth;
     }
     const postAudits = readAudits(200);
     const hasCycleAudit = postAudits.some((a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.status === 'denied' && /circular cross-CLI delegation/.test(a.detail ?? ''));
-    const hasResolveMutateAudit = postAudits.some(
-      (a) => a.actor === `agent:${resA.key}` && a.op === 'thread.resolve' && a.status === 'denied' && /not allowed to mutate/.test(a.detail ?? ''),
+    const hasMutateAudit = postAudits.some(
+      (a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.target === 'reviewer' && a.status === 'denied' && /not allowed to mutate/.test(a.detail ?? ''),
+    );
+    const hasStaleTurnAudit = postAudits.some(
+      (a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.status === 'denied' && /no active turn/.test(a.detail ?? ''),
     );
     check(
-      'Gate 2d: refused managed run/fanout at maxDepth=1 creates zero orphan threads and audits depth/cycle/resolve-mutate denials',
+      'Gate 2d: refused managed run/fanout creates zero orphan threads and audits depth/cycle/mutate/idle-turn denials',
       runRefused &&
         fanoutRes.succeeded === 0 &&
         fanoutRes.failed === 2 &&
@@ -472,26 +576,30 @@ try {
         hasDepthAudit &&
         cycleDenied &&
         hasCycleAudit &&
-        resolveMutateDenied &&
-        hasResolveMutateAudit,
-      JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, hasDepthAudit, cycleDenied, hasCycleAudit, resolveMutateDenied, hasResolveMutateAudit }),
+        runMutateDenied &&
+        hasMutateAudit &&
+        staleTurnDenied &&
+        hasStaleTurnAudit,
+      JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, hasDepthAudit, cycleDenied, hasCycleAudit, runMutateDenied, hasMutateAudit, staleTurnDenied, hasStaleTurnAudit }),
     );
 
     // Managed child agents cannot bypass thread.new prohibition via reset:true on run or fanout
     let runResetDenied = false;
     try {
-      scopeArgs('run', { callerAgent: resA.key, thread: resA2.key, prompt: 'wipe it', reset: true });
+      scopeArgs('run', asA({ thread: resA2.key, prompt: 'wipe it', reset: true }));
     } catch (err) {
       runResetDenied = /not allowed to reset/.test(err.message);
     }
     let fanoutResetDenied = false;
     try {
-      scopeArgs('fanout', {
-        callerAgent: resA.key,
-        cwd: rootA,
-        prompt: 'wipe via fanout',
-        targets: [{ cli: 'codex', topic: 'coder', reset: true }],
-      });
+      scopeArgs(
+        'fanout',
+        asA({
+          cwd: rootA,
+          prompt: 'wipe via fanout',
+          targets: [{ cli: 'codex', topic: 'coder', reset: true }],
+        }),
+      );
     } catch (err) {
       fanoutResetDenied = /not allowed to reset/.test(err.message);
     }
@@ -502,51 +610,44 @@ try {
     );
   }
 
-  // Gate 2: Managed agent calling thread.list / thread.resolve / run / fanout from a subdirectory stays bound to callerWs.root
+  // Gate 2: Managed agent calling thread.list / run / fanout from a subdirectory stays bound to callerWs.root
   {
     const subDirA = join(rootA, 'packages', 'subapp');
     const nestedDirA = join(subDirA, 'src');
     mkdirSync(nestedDirA, { recursive: true });
 
-    const listFromSub = tOps['thread.list'](scopeArgs('thread.list', { callerAgent: resA.key, cwd: subDirA }));
+    const listFromSub = tOps['thread.list'](scopeArgs('thread.list', asA({ cwd: subDirA })));
     const listSubOk = listFromSub.workspaces.length === 1 && listFromSub.workspaces[0].id === wsA;
 
-    const resolveSubArgs = scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: subDirA, topic: 'sub-worker', cli: 'codex' });
-    const subResolved = await tOps['thread.resolve'](resolveSubArgs);
-    const resolveSubOk =
-      resolveSubArgs.cwd === resA.thread.workspaceRoot &&
-      resolveSubArgs.dir === 'packages/subapp' &&
-      subResolved.thread.workspaceId === wsA &&
-      subResolved.thread.dir === 'packages/subapp' &&
-      listWorkspaces().length === 2;
-
-    const runSubArgs = scopeArgs('run', { callerAgent: resA.key, cwd: subDirA, dir: 'src', prompt: 'hi' });
-    const fanSubArgs = scopeArgs('fanout', {
-      callerAgent: resA.key,
-      cwd: subDirA,
-      prompt: 'hi',
-      targets: [{ cli: 'codex', dir: 'src' }, 'dsh'],
-    });
+    const runSubArgs = scopeArgs('run', asA({ cwd: subDirA, dir: 'src', prompt: 'hi' }));
+    const fanSubArgs = scopeArgs(
+      'fanout',
+      asA({
+        cwd: subDirA,
+        prompt: 'hi',
+        targets: [{ cli: 'codex', dir: 'src' }, 'dsh'],
+      }),
+    );
     const composeOk =
       runSubArgs.cwd === resA.thread.workspaceRoot &&
       runSubArgs.dir === 'packages/subapp/src' &&
       fanSubArgs.cwd === resA.thread.workspaceRoot &&
       fanSubArgs.dir === 'packages/subapp' &&
       fanSubArgs.targets[0].cwd === resA.thread.workspaceRoot &&
-      fanSubArgs.targets[0].dir === 'packages/subapp/src';
+      fanSubArgs.targets[0].dir === 'packages/subapp/src' &&
+      listWorkspaces().length === 2;
 
     let subEscapeDenied = false;
     try {
-      scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: subDirA, dir: '../../../outside', topic: 'esc' });
+      scopeArgs('run', asA({ cwd: subDirA, dir: '../../../outside', topic: 'esc', prompt: 'hi' }));
     } catch (err) {
       subEscapeDenied = /escapes workspace root/.test(err.message);
     }
 
-    await removeThread(subResolved.key);
     check(
       'Gate 2e: managed calls from subdirectory normalize to callerWs.root + composed dir without spawning sub-workspaces',
-      listSubOk && resolveSubOk && composeOk && subEscapeDenied,
-      JSON.stringify({ listSubOk, resolveSubOk, composeOk, subEscapeDenied }),
+      listSubOk && composeOk && subEscapeDenied,
+      JSON.stringify({ listSubOk, composeOk, subEscapeDenied }),
     );
   }
 

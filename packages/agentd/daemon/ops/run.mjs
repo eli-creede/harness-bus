@@ -87,19 +87,25 @@ function resolveDelegationContext({ callerAgent, maxDepth }) {
   } catch {
     parent = null;
   }
-  const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
-  const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
+  const activeRun = parent?.run ?? null;
+  const parentDepth = activeRun ? (activeRun.callDepth ?? 1) : null;
+  const parentChain = activeRun?.callChain?.length ? activeRun.callChain : activeRun ? [callerAgent] : null;
   const cap = serverMaxDepth();
   const requested = Number(maxDepth);
   const limit = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), cap) : cap;
-  return { parentDepth, parentChain, limit };
+  return { activeRun, parentDepth, parentChain, limit };
 }
 
 function checkCallChain(targetName, { callerAgent, maxDepth }) {
   if (!callerAgent) return { callDepth: 1, callChain: targetName ? [targetName] : [] };
-  const { parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
+  const { activeRun, parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
   const callerWsId = threads.findThreadByKey(callerAgent)?.ws?.id ?? null;
   const actor = `agent:${callerAgent}`;
+  if (!activeRun) {
+    const detail = `managed child agent "${callerAgent}" has no active turn for cross-CLI delegation`;
+    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName ?? null, status: 'denied', detail });
+    throw new Error(detail);
+  }
   if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
     const detail = `circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`;
     appendAudit({ actor, project: callerWsId, op: 'run', target: targetName, status: 'denied', detail });

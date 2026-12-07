@@ -27,7 +27,6 @@ export const MANAGED_AGENT_ALLOWED = new Set([
   'unsubscribe',
   'thread.list',
   'thread.get',
-  'thread.resolve',
   'thread.transcript',
   'thread.queue',
   'thread.cancel',
@@ -47,7 +46,6 @@ export const MANAGED_AGENT_ALLOWED = new Set([
 const WORKSPACE_SCOPED_OPS = new Set([
   'thread.list',
   'thread.get',
-  'thread.resolve',
   'thread.transcript',
   'thread.queue',
   'thread.cancel',
@@ -120,6 +118,10 @@ function checkManagedCaller(op, args, rawCallerToken) {
     isManaged = true;
     overrides.callerAgent = attestedAgent;
     overrides.caller = 'managed';
+  } else if (isManaged) {
+    const rawActor = providedCallerAgent ? `agent:${providedCallerAgent}` : 'managed';
+    const target = args?.thread ?? args?.id ?? null;
+    deny(rawActor, null, op, target, 'managed child agent requires a valid managed token');
   }
 
   if (!isManaged) return { isManaged: false, actor: args?.caller ?? 'user', callerWs: null, overrides: {} };
@@ -276,7 +278,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     checkJobBelongsToCaller(args.jobId);
   }
 
-  const isPathNormOp = op === 'thread.resolve' || op === 'run' || op === 'fanout';
+  const isPathNormOp = op === 'run' || op === 'fanout';
   const topNorm = normalizeCwdAndDir(args?.cwd, args?.dir);
   if (isPathNormOp) {
     if (topNorm.cwd !== undefined) overrides.cwd = topNorm.cwd;
