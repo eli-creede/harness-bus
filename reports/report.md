@@ -45,7 +45,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 | **6. 安全** | 是否防范跨工作区越权、受管代理篡改工作线/重置上下文/重启守护进程、悬空符号链接逃逸与 `!` 前缀命令注入？第三方渠道是否严守进程级隔离（`scope: 'process'`）？凭证落盘与返回是否脱敏？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs`） | 未登记高危/严重漏洞 `0` 条；历史/源码/前端产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint`；严禁 `scope: 'global'` 或改写宿主配置 |
 | **7. 性能** | 长对话与超长回复是否支持游标分页与 3000 字头尾裁剪（`core/records/reply.mjs`）？前端长对话是否窗口切片渲染？事件广播是否去重并清理完结任务订阅？进程池与双 LRU 工作线是否有上限？ | `reply-test.mjs`、`compaction-test.mjs`、`threads-test.mjs`、`packages/web/test/web.test.ts`、`scripts/bench.mjs` | 严格受 `maxProcesses()` 与双 LRU（15 命名 / 20 临时）限制；订阅去重无双倍刷新；`GET /api/receipts` P95 `< 16 ms`、错误率 `0%` |
 
-### 3.2 闭环代码审核记录（十二份实证）
+### 3.2 闭环代码审核记录（十三份实证）
 
 | # | 用什么手段查 | 查了什么 | 怎么判的 | 发现与闭环结果 |
 | --- | --- | --- | --- | --- |
@@ -61,6 +61,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 | **10** | Batch 3 全面加固、日志有界化与视觉/发版对齐（PR #25） | 日志增长治理、11 端技能分发、蓝图蓝视觉统一、驱动版本巡检与受管审计闭环 | 34 套核心单测 + 36 项后端测试 + 7 项前端单测 + 安全门禁全绿 | 落地 `agentd.log` 5 MB 启动轮转与 512 KB 有界尾读；技能分发扩至 11 端（补 `dsh`/`mcode` 并全面尊重自定义主目录环境变量）；Web 仪表盘配色统一为蓝图蓝（`#2b6cb0`/`#63b3ed`）并清理残留陶土色与死代码；新增 `npm run release:drivers` 与 `prepare --sync-drivers` 自动巡检/更新推荐 CLI 版本；补齐受管代理深度/环路/改配拒绝审计、`CODEX_PATH` 预检识别与 `pi` 适配器启动自检 |
 | **11** | 脚本拆分与命令行模块拆薄收敛（PR #27） | 发版脚本职责解耦、工作线顶层命令收口、角色 `.md` 导入与 1251 行单文件拆分 | `layers-test.mjs` + `ops-test.mjs` + 34 套单测 + 独立包校验全绿 | 将推荐驱动巡检拆出至 `scripts/release-drivers.mjs`；将 `recover`/`transcript`/`queue` 收口至 `hbus thread`；支持 `hbus role add --file <角色.md>` 自动解析 frontmatter/标题/文件名 ID；将 `cli/commands.mjs` 拆薄为 6 个平级模块 |
 | **12** | macOS 与 POSIX 跨平台四项修复（PR #26，社区贡献） | Unix 套接字 104 字节上限、APFS 大小写路径归一化、自定义 npm `--prefix` 升级与 POSIX `+x` 探测 | 新增 3 套跨平台回归（共 **37 套**核心单测），macOS / Windows / Linux 三端 CI 全绿 | 超长数据目录自动哈希回退短 socket 路径；优先 `realpathSync.native` 兼容大小写不敏感 APFS 卷；升级自动保留原安装前缀并用当前本地入口拉起重启/初始化；POSIX `findBinary` 校验 `X_OK` 执行权限并补齐 Windows `junction` 测试兼容 |
+| **13** | Step Code 接入、前端统一视觉重塑与 20+ 缺陷清零（PR #28，v0.2.4） | Step Code 独立二进制 RPC 适配与无头规则生效、Web UI 工程方格纸笔记本主题统一、跨线程草稿/SSE 重连/懒加载旧块 404/Markdown 本地链接误开标签页等深度排查 | 38 套核心单测（新增 `stepcode-adapter-test.mjs`）+ 39 项后端测试 + 9 项前端单测 + 全栈 CI 与 npm 发包全绿 | 接入第 11 款驱动 `stepcode`（含双协议进程隔离渠道、Smallstep 重名区分与第 12 类技能目录）；收口 Web 主题至 `theme.css`（支持浅/深/自动切换）；改为静态打包面板、网关 `index.html` 加 `no-store` 防旧块 404，Markdown 本地路径改为一键复制提示，修复跨线程草稿串联、排队消息重复、模型/渠道保存竞态及 SSE 502 假死等 20+ 缺陷 |
 
 ---
 
@@ -85,7 +86,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 - **检查脚本**：`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stop-guard-test.mjs`、`data-layout-test.mjs`、`audit-fixes-test.mjs`
 - **核查场景**：
   1. 任务启动先写 `journal.jsonl` 的 `start` 帧，结束写 `end` 与 `receipts.jsonl`；启动对账先原子落盘 `interrupted.json` 再截断 `journal.jsonl`，注入强杀与半截损坏 JSON 行并连续两次重启验证幂等对账（仅生成 1 条 `interrupted` 回执与 1 次会话提示，二次重启绝不重复记账）。
-  2. 全仓配置、模型列表、工作线元信息（`threads.json`）、供应商配置、用户角色及 11 端技能文件统一经原子写盘（PID+序号临时文件加原子 `renameSync`，失败清理残留）；`agentd.log` 启动前超 5 MB 自动轮转单份 `.1` 备份，线上与离线日志读取统一限制 512 KB 尾部字节预算。
+  2. 全仓配置、模型列表、工作线元信息（`threads.json`）、供应商配置、用户角色及 12 端技能文件统一经原子写盘（PID+序号临时文件加原子 `renameSync`，失败清理残留）；`agentd.log` 启动前超 5 MB 自动轮转单份 `.1` 备份，线上与离线日志读取统一限制 512 KB 尾部字节预算。
   3. 存在活跃或排队任务时拒绝不安全停机、热重启、配置变更、重置上下文与删除占用渠道，保护在途现场。
 - **关键通过输出**：
   ```text
@@ -102,7 +103,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 - **核查场景**：
   1. 跨工作区访问与目录逃逸防护：受管子进程拉起时注入 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、日志零泄漏）；尝试访问其他工作区线程/回执/任务、传入 `../outside-dir` 或通过悬空符号链接/联接点逃逸工作区根，均由 `daemon/guard.mjs` 与 `threads.resolveInside()` 拦截。
   2. 多工作区回执与 `provider.list` 单侧过滤：`wsA` 与 `wsB` 并存时受管子代理查询回执、线程列表、健康状态与渠道占用 `usedBy` 均严格锁定在本工作区，实现 `0` 跨工作区泄漏；无任务号全局事件仅推给显式订阅的非受管全局连接。
-  3. 默认拒绝白名单与审计落盘：`daemon/guard.mjs` 采用 `MANAGED_AGENT_ALLOWED`（20 项）闭环白名单；CLI 入口通过 `MANAGED_BLOCKED_COMMANDS` 拦截 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`recover`/`logs`；越权、超深度、自环、重置上下文与篡改现有工作线 100% 拒绝并单行 JSON 落盘至 `~/.harness-bus/global/audit.jsonl`。
+  3. 默认拒绝白名单与审计落盘：`daemon/guard.mjs` 采用 `MANAGED_AGENT_ALLOWED`（20 项）闭环白名单；CLI 入口通过 `MANAGED_BLOCKED_COMMANDS` 及 `managedBlockedLabel` 拦截 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；越权、超深度、自环、重置上下文与篡改现有工作线 100% 拒绝并单行 JSON 落盘至 `~/.harness-bus/global/audit.jsonl`。
 - **关键通过输出**：
   ```text
     ✓ SEC-01 non-local Host is refused with 403 across all 5 protected endpoints
@@ -198,7 +199,8 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 | **FB-03** 移动端浏览长对话与千条回执 | 超长对话渲染发卡，且历史回执超千条后高频刷新延迟升至约 `60 ms` | 提交 `2834ea7` 限制单屏节点数（`packages/web/test/web.test.ts` 守卫）；`2ec6bd6` 引入 `(size, mtimeMs)` 写穿缓存，P95 降至 `15.71 ms` |
 | **FB-04** 多模型并行跑长程评测基准 | 智谱自定义通道丢失思考格式断连、Kimi 异常停摆锁死会话、上游连续静默重连不可见导致长挂起 | 补齐思考格式推导、断连续跑与重启自愈（`nudge-test.mjs`）；PR #24 透传 `session_info_update` 重连告警并引入 `AGENTD_MAX_UPSTREAM_RETRIES` 熔断器与有界静默卡死自愈（`run-tracker-test.mjs`、`nudge-test.mjs`） |
 | **FB-05** Windows 下调用 `dsh` 多次提权 | 默认低完整性容器阻断命名管道与临时目录；前四次提权秒过，第五次提权永久卡死 | 定位到 `transport.mjs` 未先判 `!msg.method` 致双向 JSON-RPC 审批 `id` 与在途 `session/prompt` 重合吞包；修复分流顺序、为无头 `dsh` 默认注入免审批全权限并透出 `openToolMs`（固化于 `stuck-tool-test.mjs` 与 `AGENTS.md`） |
-| **FB-06** 无头 Codex 跑浏览器测试与跨平台交付 | 无头 `codex` 受沙盒与审批阻塞且丢失 Playwright 浏览器路径；早期复审还暴露跨平台套接字、模板目录与顶层提前读配置问题 | 提交 `64660df` 对齐 Codex 全权限无头基线与 Playwright 环境变量双通道透传；经单向分层重构、10 端驱动子目录化与 Batch 1–3 加固后，全栈门禁与 Linux 容器 CI 持续全绿 |
+| **FB-06** 无头 Codex 跑浏览器测试与跨平台交付 | 无头 `codex` 受沙盒与审批阻塞且丢失 Playwright 浏览器路径；早期复审还暴露跨平台套接字、模板目录与顶层提前读配置问题 | 提交 `64660df` 对齐 Codex 全权限无头基线与 Playwright 环境变量双通道透传；经单向分层重构、多端驱动子目录化与 Batch 1–3 加固后，全栈门禁与 Linux 容器 CI 持续全绿 |
+| **FB-07** 看板交互细节与 Step Code 接入验收 | 升级后偶发设置面板懒加载旧块 404；点击对话里蓝色本地文件链接误开新空白仪表盘标签页；Step Code 长系统提示稀释 `--append-system-prompt` 规则 | PR #28（v0.2.4）改为静态打包面板并给 `index.html` 加 `no-store`；新增 `lib/links.ts` 将本地路径链接改为点击复制并拦截危险协议；`stepcode` 切换 `rules: 'prompt'` 通过 `probeDriver` 3/3 实测并固化于 `stepcode-adapter-test.mjs` 与 `web.test.ts` |
 
 ### 7.2 两次最深刻的工程复盘
 

@@ -32,11 +32,11 @@
 7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。
 8. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 中凡含 `method` 的入站帧必须先走入站请求/通知路由，不含 `method` 才匹配 `pending`，防双向编号碰撞。
 9. **跨端调用防套娃与成环**：受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth=1` 阻止递归派活，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
-10. **供应商兼容、进程级隔离与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）；第三方渠道注入一律限定为进程级无痕隔离（`scope: 'process'`，通过环境变量或 `~/.harness-bus` 隔离目录生效），严禁支持 `scope: 'global'` 或改写用户主目录下的宿主全局配置文件。
+10. **供应商兼容、进程级隔离与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，`stepcode` 经通用 RPC 适配器自动应答当前会话权限弹窗并以 `rules: 'prompt'` 注入规则，切模型/供应商须保留该基线）；第三方渠道注入一律限定为进程级无痕隔离（`scope: 'process'`，通过环境变量或 `~/.harness-bus` 隔离目录生效），严禁支持 `scope: 'global'` 或改写用户主目录下的宿主全局配置文件。
 
 ## 4. 品牌视觉、标志与手绘配图规范
 
-- **统一手绘工程笔记本风格（禁回退暖炭陶土配色）**：所有标志、图标、使用图与架构图统一采用**方格纸手绘彩铅风**——米白方格底纸（`#fbfaf6`）配淡蓝工程网格（`#7d9cc4`）、深石墨黑手绘双遍铅笔轮廓（`#252932` / `#2b2f38`）与右下斜线排线阴影、蓝图钢笔蓝主强调（`#2b6cb0`，深色模式 `#63b3ed`）及柔和荧光笔底色（蓝 `#e7f1fc`、青绿 `#e2f5f0`、暖黄 `#fef6d8`），严禁回退暖炭/陶土橙配色。
+- **统一手绘工程笔记本风格（禁回退暖炭陶土配色）**：所有标志、图标、使用图与架构图统一采用**方格纸手绘彩铅风**——米白方格底纸（`#fbfaf6`）配淡蓝工程网格（`#7d9cc4`）、深石墨黑手绘双遍铅笔轮廓（`#252932` / `#2b2f38`）与右下斜线排线阴影、蓝图钢笔蓝主强调（`#2b6cb0`，深色模式 `#63b3ed`）及柔和荧光笔底色（蓝 `#e7f1fc`、青绿 `#e2f5f0`、暖黄 `#fef6d8`），严禁回退暖炭/陶土橙配色。Web 仪表盘配色统一收口在 `packages/web/src/theme.css`（工程方格底纸 `#fbfaf6` 配柔和钢笔靛蓝 `#2c5896` / 深色 `#6da0e0`，支持浅色/深色/自动切换），组件严禁硬编码散落色值。
 - **所用技能与底层笔触引擎**：
   - 核心手绘引擎：**`penciled`**（`~/.agents/skills/penciled`，复用 `src/stroke.js` 真实渐粗渐细铅笔描边算法 `strokeOutline` 与 `src/raster.js` 高清无头渲染管线）；
   - 辅助设计规范：**`SVG Logo Designer`**（`rknall/claude-skills@SVG Logo Designer`，矢量多尺寸与深浅模式标志规范）与 **`sketch`**（`bergside/awesome-design-skills@sketch`，方格纸手绘彩铅视觉体系）。

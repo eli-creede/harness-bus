@@ -10,10 +10,10 @@
 ┌───────────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
 │ 唯一主入口：hbus 统一命令行 + 一主三辅分层技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
 │ · 高频协作：list / models / run / fanout           │    │   ── /api (30) + SSE ──► backend（单进程）  │
-│             tail / wait / cancel / recover         │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
-│ · 工作线管理：thread / transcript / queue / role   │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
-│ · 运维升级：init / ps / ui / provider / doctor     │    │                                           │
-│             logs(支持离线) / restart / stop        │    │                                           │
+│             tail / wait / cancel                   │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
+│ · 工作线管理：thread（含 recover/transcript/queue）│    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
+│ · 运维升级：role / init / ps / ui / provider       │    │                                           │
+│             doctor / logs(离线) / restart / stop   │    │                                           │
 │             upgrade / uninstall                    │    │                                           │
 └────────────────────────┬──────────────────────────┘    └─────────────────────┬─────────────────────┘
                          │                                                     │
@@ -36,7 +36,7 @@
 ```
 
 ### 为什么采用「统一命令行 + 一主三辅分层技能」直连单例守护进程
-1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用；一主三辅分层渐进式技能由随升级自动刷新的 **3 份官方文件**（`SKILL.md`、`references/routing.md`、`references/playbooks.md`）与最高优先级、升级永不覆盖的 **1 份个人定制文件**（`references/custom.md`）组成，由 `skill-install.mjs` 自动识别并分发至 **12 类目标**（`shared` `~/.agents`、`agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，全面尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR`/`MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量）；
+1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用；一主三辅分层渐进式技能由随升级自动刷新的 **3 份官方文件**（`SKILL.md`、`references/routing.md`、`references/playbooks.md`）与最高优先级、升级永不覆盖的 **1 份个人定制文件**（`references/custom.md`）组成，由 `skill-install.mjs` 自动识别并分发至 **12 类目标**（`shared` `~/.agents`、`agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，全面尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR`/`MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME`/`XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量）；
 2. **原生继承子进程环境与工作目录**：命令行子进程天然携带当前目录（亦支持 `-C`/`--cwd` 与 `HBUS_CWD`）与 `HARNESS_BUS_MANAGED_AGENT` / `HARNESS_BUS_MANAGED_TOKEN` 标记，实现免建项委托、防套娃成环与受管子代理权限隔离；
 3. **超时自动体面转异步**：`hbus run` 默认短时同步等待（90s）、`hbus fanout` 默认 180s（可用 `--sync-wait` 覆盖），超时绝不取消后台任务，体面退出并返回 `jobId` 与当前阶段，随后由 `hbus wait` / `hbus tail` 零延迟事件收结果；
 4. **单包零依赖发行与驱动版本保鲜**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `@leavewhite9088/harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；由 `scripts/release.mjs` 负责全仓版本校验（`npm run release:check`）与五步门禁发版流水线（`npm run release:prepare <ver> -- --sync-drivers`），由独立脚本 `scripts/release-drivers.mjs` 负责推荐 CLI npm 版本在线巡检与批量同步（`npm run release:drivers [-- --update]`）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键平滑升级与技能刷新。
@@ -51,7 +51,7 @@
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本（含 Step Code 与 Smallstep 重名区分），支持 `--probe` 零消耗握手校验 |
 | `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**30 条** `/api` 端点：29 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |
-| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃工作线与上游重连状态、人工插话接管与强停、第三方渠道与角色管理 |
+| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，`#2c5896` / 深色 `#6da0e0`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃工作线与上游重连状态、人工插话接管与强停、Markdown 本地路径一键复制、静态合并面板防旧块缓存失效、第三方渠道与角色管理 |
 
 ### `packages/agentd/core` 单向有向无环依赖（由 `layers-test.mjs` 静态守卫）
 
