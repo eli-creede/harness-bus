@@ -36,11 +36,12 @@ export function clock(ms: number | null | undefined): string {
 }
 
 export function took(ms: number): string {
-  const s = ms / 1000;
-  if (s < 1) return `${s.toFixed(1)} 秒`;
-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} 秒`;
-  const m = Math.floor(s / 60);
-  return `${m} 分 ${Math.round(s - m * 60)} 秒`;
+  const s = Math.max(0, ms) / 1000;
+  if (s < 10) return `${s.toFixed(1)} 秒`;
+  const total = Math.round(s);
+  if (total < 60) return `${total} 秒`;
+  const m = Math.floor(total / 60);
+  return `${m} 分 ${total % 60} 秒`;
 }
 
 export function parseSize(text: string): number {

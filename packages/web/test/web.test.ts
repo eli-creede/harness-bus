@@ -11,7 +11,9 @@ import {
 } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
 import { effortOptions, modelLabel, modelName, parseSize, relDir, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
+import { nextToggledTheme, parseThemeMode, resolveTheme } from '../src/lib/theme.ts';
 import type { Item, ModelCatalog, ThreadItem } from '../src/lib/types.ts';
 
 test('storage helpers safely read, write, remove, and survive throwing storage backends', () => {
@@ -114,7 +116,9 @@ test('format helpers normalize paths, durations, sizes, model labels, and effort
   assert.equal(relDir('E:\\repo\\packages\\web', 'E:\\repo'), './packages/web');
   assert.equal(relDir('E:\\repo', 'E:\\repo'), './');
   assert.equal(took(500), '0.5 秒');
+  assert.equal(took(59_600), '1 分 0 秒');
   assert.equal(took(75_000), '1 分 15 秒');
+  assert.equal(took(119_600), '2 分 0 秒');
   assert.equal(parseSize('256K'), 256_000);
   assert.equal(parseSize('1.5M'), 1_500_000);
   assert.equal(sizeText(1_000_000), '1M');
@@ -201,4 +205,35 @@ test('api helper sends X-Harness-Bus on every call and JSON content-type on POST
 
   assert.deepEqual(calls[4].init?.headers, { 'X-Harness-Bus': '1' });
   assert.equal(calls[4].init?.body, undefined);
+});
+
+test('theme helpers parse saved mode, resolve system preference, and flip immediately on toggle', () => {
+  assert.equal(parseThemeMode(undefined), 'system');
+  assert.equal(parseThemeMode('invalid-value'), 'system');
+  assert.equal(parseThemeMode('dark'), 'dark');
+  assert.equal(parseThemeMode('light'), 'light');
+
+  assert.equal(resolveTheme('system', false), 'light');
+  assert.equal(resolveTheme('system', true), 'dark');
+  assert.equal(resolveTheme('light', true), 'light');
+  assert.equal(resolveTheme('dark', false), 'dark');
+
+  assert.equal(nextToggledTheme('system', false), 'dark');
+  assert.equal(nextToggledTheme('system', true), 'light');
+  assert.equal(nextToggledTheme('light', false), 'dark');
+  assert.equal(nextToggledTheme('dark', true), 'light');
+});
+
+test('markdown link helpers separate external URLs, normalize local file refs, and block XSS schemes', () => {
+  assert.deepEqual(classifyMarkdownHref('https://example.com/docs'), { kind: 'external', href: 'https://example.com/docs' });
+  assert.deepEqual(classifyMarkdownHref('mailto:a@b.test'), { kind: 'external', href: 'mailto:a@b.test' });
+  assert.deepEqual(classifyMarkdownHref('#section-1'), { kind: 'anchor', href: '#section-1' });
+  assert.deepEqual(classifyMarkdownHref('packages/web/src/App.tsx#L12'), { kind: 'file', path: 'packages/web/src/App.tsx#L12' });
+  assert.deepEqual(classifyMarkdownHref('file:///e:/Project/app.ts#L10-L20'), { kind: 'file', path: 'e:/Project/app.ts#L10-L20' });
+  assert.deepEqual(classifyMarkdownHref('file:///Users/dev/my%20file.md'), { kind: 'file', path: '/Users/dev/my file.md' });
+  assert.deepEqual(classifyMarkdownHref('E:\\repo\\README.md'), { kind: 'file', path: 'E:\\repo\\README.md' });
+  assert.deepEqual(classifyMarkdownHref('javascript:alert(1)'), { kind: 'blocked' });
+  assert.deepEqual(classifyMarkdownHref('data:text/html,<h1>x</h1>'), { kind: 'blocked' });
+  assert.equal(transformMarkdownUrl('javascript:alert(1)'), '');
+  assert.equal(transformMarkdownUrl('file:///e:/a.ts'), 'file:///e:/a.ts');
 });

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dot, type DotState } from '@/components/ui/dot';
 import { Empty } from '@/components/ui/empty';
+import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
 import { shortAgo } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
@@ -20,6 +21,7 @@ export function WorkspaceTree() {
   const { data, isPending, isError, error, refetch } = useThreadsQuery();
   const sel = useUi((s) => s.sel);
   const select = useUi((s) => s.select);
+  const conn = useUi((s) => s.conn);
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
@@ -36,7 +38,9 @@ export function WorkspaceTree() {
         const threads = wsHit
           ? ws.threads
           : ws.threads.filter((t) =>
-              [t.topic, t.id, t.type, t.role, t.model].some((v) => String(v ?? '').toLowerCase().includes(q)),
+              [t.topic, t.id, t.type, t.role, t.model, t.preferModel, t.provider?.model].some((v) =>
+                String(v ?? '').toLowerCase().includes(q),
+              ),
             );
         return { ...ws, threads };
       })
@@ -54,9 +58,14 @@ export function WorkspaceTree() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b border-line px-3 pt-3 pb-2.5">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[13px] font-semibold tracking-tight text-ink">Harness Bus</span>
-          <span className="rounded-full border border-line-2 bg-raised px-2 py-0.5 text-[11px] text-muted">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-raised shadow-card">
+              <Logo state={conn} className="size-[18px]" />
+            </span>
+            <span className="truncate text-[14px] font-semibold tracking-tight text-ink">Harness Bus</span>
+          </div>
+          <span className="shrink-0 rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums">
             {activeCount > 0 ? `${activeCount} 运行中 · ` : ''}
             {totalThreads} 工作线
           </span>
@@ -68,7 +77,7 @@ export function WorkspaceTree() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索目录、工作线或 CLI…"
-            className="h-7 w-full rounded-md border border-line bg-raised pr-2 pl-7 text-[12px] text-ink outline-none placeholder:text-muted focus:border-accent"
+            className="field h-7.5 w-full pr-2 pl-7.5 text-[12px] text-ink"
           />
         </div>
       </div>
@@ -102,7 +111,7 @@ export function WorkspaceTree() {
         ) : (
           <div className="grid gap-3">
             {filtered.map((ws) => {
-              const isCollapsed = collapsed.has(ws.id);
+              const isCollapsed = !query.trim() && collapsed.has(ws.id);
               const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
                 <section key={ws.id} className="grid gap-0.5">
@@ -121,7 +130,7 @@ export function WorkspaceTree() {
                     <span className="min-w-0 flex-1 truncate">{ws.label}</span>
                     {wsActive > 0 ? (
                       <span
-                        className="shrink-0 rounded bg-accent-soft px-1.5 py-0.2 text-[10.5px] font-medium text-accent tabular-nums"
+                        className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent tabular-nums"
                         title={`${wsActive} 条运行/排队中，共 ${ws.threads.length} 条工作线`}
                       >
                         {wsActive}/{ws.threads.length}
@@ -146,8 +155,8 @@ export function WorkspaceTree() {
                               onClick={() => select(t.key)}
                               title={modelShort ? `${label} (${t.type} · ${modelShort})` : `${label} (${t.type})`}
                               className={cn(
-                                'group flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors',
-                                selected ? 'bg-accent-soft text-ink' : 'text-ink-2 hover:bg-hover/70 hover:text-ink',
+                                'group flex w-full flex-col gap-0.5 px-2 py-1.5 text-left',
+                                selected ? 'nav-active' : 'nav-item',
                               )}
                             >
                               <div className="flex items-center gap-1.5">
@@ -159,12 +168,12 @@ export function WorkspaceTree() {
                                   {label}
                                 </span>
                                 {t.providerDetached ? (
-                                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[10px] text-amber-700 dark:text-amber-300">
+                                  <span className="shrink-0 rounded border border-warn-line bg-warn-bg px-1 text-[10px] text-warn">
                                     需重选
                                   </span>
                                 ) : null}
                                 {t.ephemeral ? (
-                                  <span className="shrink-0 rounded border border-line-2 px-1 text-[10px] text-muted">临时</span>
+                                  <span className="shrink-0 rounded border border-line-2/90 bg-bg/80 px-1 text-[10px] text-muted">临时</span>
                                 ) : null}
                                 <span className="shrink-0 text-[10.5px] text-muted">{shortAgo(t.lastActiveAt, t.busy)}</span>
                               </div>

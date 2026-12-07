@@ -20,18 +20,21 @@ export function ChatHeader() {
   const providerName = useProviderName();
   const drawer = useUi((s) => s.drawer);
   const setDrawer = useUi((s) => s.setDrawer);
-  const [starting, setStarting] = useState(false);
-  const [clearingQueue, setClearingQueue] = useState(false);
+  const [startingKey, setStartingKey] = useState<string | null>(null);
+  const [clearingKey, setClearingKey] = useState<string | null>(null);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const live = useActivity(thread?.busy ? thread.key : undefined);
 
   if (!thread) {
     return (
-      <header className="flex min-h-[52px] items-center justify-between border-b border-line px-6 py-2.5">
+      <header className="flex min-h-[52px] items-center justify-between border-b border-line bg-bg/92 px-6 py-2.5 backdrop-blur-[2px]">
         <h1 className="m-0 text-[15px] font-semibold">Harness Bus 实时仪表盘</h1>
       </header>
     );
   }
+
+  const starting = startingKey === thread.key;
+  const clearingQueue = clearingKey === thread.key;
 
   const llm = threadLlm(thread, catalog, providerName);
   const waitingCount = thread.waiting ?? 0;
@@ -58,27 +61,30 @@ export function ChatHeader() {
                 : '未启动，发消息时自动拉起';
 
   const clearQueue = async () => {
-    setClearingQueue(true);
+    const key = thread.key;
+    setClearingKey(key);
     try {
-      await api('POST', `/api/threads/${enc(thread.key)}/queue/clear`);
+      await api('POST', `/api/threads/${enc(key)}/queue/clear`);
       toast('已清空排队任务');
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setClearingQueue(false);
+      setClearingKey((cur) => (cur === key ? null : cur));
       await qc.invalidateQueries({ queryKey: ['threads'] });
     }
   };
 
   const retry = async () => {
-    setStarting(true);
+    const key = thread.key;
+    setStartingKey(key);
     try {
-      await api('POST', `/api/threads/${enc(thread.key)}/start`);
+      await api('POST', `/api/threads/${enc(key)}/start`);
     } catch (e) {
       toast((e as Error).message);
+    } finally {
+      setStartingKey((cur) => (cur === key ? null : cur));
+      await qc.invalidateQueries({ queryKey: ['threads'] });
     }
-    setStarting(false);
-    await qc.invalidateQueries({ queryKey: ['threads'] });
   };
 
   const recover = async () => {
@@ -91,12 +97,12 @@ export function ChatHeader() {
   };
 
   return (
-    <header className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-line px-6 py-2.5 max-[620px]:px-3.5">
+    <header className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-line bg-bg/92 px-6 py-2.5 backdrop-blur-[2px] max-[620px]:px-3.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
         <h1 className="m-0 truncate text-[15px] font-semibold">{thread.topic || thread.id}</h1>
         <Tag type={thread.type} llm={llm.text} faint={llm.faint} />
         {thread.role ? (
-          <span className="shrink-0 rounded-md border border-line px-2 py-0.5 text-[12px] text-ink-2">{thread.role}</span>
+          <span className="shrink-0 rounded-md border border-line-2/80 bg-raised px-2 py-0.5 text-[12px] text-ink-2">{thread.role}</span>
         ) : null}
         <span className="min-w-0 truncate text-[12px] text-muted" title={thread.cwd}>
           {thread.workspaceLabel}
@@ -105,11 +111,11 @@ export function ChatHeader() {
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <ContextRing c={thread.context} />
         <span
-          className={`inline-flex min-w-0 items-center gap-1.5 truncate text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-amber-700 dark:text-amber-300' : 'text-muted'}`}
-          title={retryInfo?.message}
+          className={`inline-flex max-w-[340px] min-w-0 items-center gap-1.5 text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-warn' : 'text-muted'}`}
+          title={retryInfo?.message ?? thread.lastError ?? state}
         >
           {creating || starting ? <Spinner /> : null}
-          {starting ? '正在启动…' : state}
+          <span className="min-w-0 truncate">{starting ? '正在启动…' : state}</span>
         </span>
         {thread.providerDetached ? (
           <Button size="sm" onClick={() => setDrawer(true)}>

@@ -1,7 +1,9 @@
 import * as RD from '@radix-ui/react-dialog';
-import { FileText, KeyRound, X } from 'lucide-react';
+import { FileText, KeyRound, Monitor, Moon, Sun, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import type { ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { useUi } from '@/store';
 import { ProvidersPanel } from './ProvidersPanel';
 import { TemplatesPanel } from './TemplatesPanel';
 
@@ -17,8 +19,16 @@ const SECTIONS: Section[] = [
   { id: 'roles', label: '角色模板', icon: <FileText className="size-4" />, panel: TemplatesPanel },
 ];
 
+const THEME_OPTIONS: { value: ThemeMode; label: string; icon: ReactNode }[] = [
+  { value: 'light', label: '浅色', icon: <Sun className="size-3.5" /> },
+  { value: 'dark', label: '深色', icon: <Moon className="size-3.5" /> },
+  { value: 'system', label: '自动', icon: <Monitor className="size-3.5" /> },
+];
+
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [id, setId] = useState(SECTIONS[0].id);
+  const theme = useUi((s) => s.theme);
+  const setTheme = useUi((s) => s.setTheme);
   const section = SECTIONS.find((s) => s.id === id) ?? SECTIONS[0];
   const Panel = section.panel;
   return (
@@ -34,14 +44,38 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 type="button"
                 onClick={() => setId(s.id)}
                 className={cn(
-                  'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover',
-                  s.id === id && 'bg-accent-soft font-medium text-ink',
+                  'flex items-center gap-2 px-2.5 py-1.5 text-left text-[13px]',
+                  s.id === id ? 'nav-active font-medium' : 'nav-item',
                 )}
               >
                 <span className="grid shrink-0 place-items-center">{s.icon}</span>
                 {s.label}
               </button>
             ))}
+            <div className="mt-auto border-t border-line pt-3">
+              <div className="mb-1.5 px-1 text-[11px] font-medium text-muted">界面外观</div>
+              <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="界面外观">
+                {THEME_OPTIONS.map((opt) => {
+                  const active = theme === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setTheme(opt.value)}
+                      className={cn(
+                        'flex flex-col items-center justify-center gap-1 py-1.5 text-[11px]',
+                        active ? 'nav-active font-medium' : 'nav-item',
+                      )}
+                    >
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </nav>
           <section className="flex min-h-0 flex-col">
             <header className="flex items-center justify-between px-5 pt-4 pb-2">

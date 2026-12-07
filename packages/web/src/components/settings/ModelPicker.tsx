@@ -56,8 +56,19 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
     }
   };
 
+  useEffect(
+    () => () => {
+      seq.current += 1;
+    },
+    [],
+  );
+
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      seq.current += 1;
+      setFinding(false);
+      return;
+    }
     const t = setTimeout(() => void discover(), 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,16 +109,16 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
           <Input className="min-w-0 flex-1" placeholder={`搜索 ${list.length} 个，已选 ${chosen.length}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
           {finding ? (
             <Spinner />
-          ) : (
+          ) : ready ? (
             <IconButton label="重新获取" onClick={() => void discover()}>
               <RefreshCw />
             </IconButton>
-          )}
+          ) : null}
         </div>
         <div className="grid max-h-44 gap-1.5 overflow-y-auto rounded-md border border-line-2 bg-raised px-2.5 py-2">
           {shown.map((m) => (
-            <div key={m} className="flex items-center gap-2">
-              <Checkbox checked={chosen.includes(m)} onChange={(on) => toggle(m, on)}>
+            <div key={m} className="flex min-w-0 items-center gap-2">
+              <Checkbox className="min-w-0 flex-1" checked={chosen.includes(m)} onChange={(on) => toggle(m, on)}>
                 <span className="truncate">{m}</span>
               </Checkbox>
               {chosen.includes(m) ? <Input className="h-6 w-20 shrink-0 px-2 text-[12px]" placeholder="上下文" aria-label={`${m} 的上下文长度`} title="上下文长度，如 1M、200K；不填则 CLI 按它自己的默认值（pi 是 128K）" value={contexts[m] ?? ''} onChange={(e) => onContexts({ ...contexts, [m]: e.target.value })} /> : null}

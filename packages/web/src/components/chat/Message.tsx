@@ -9,7 +9,7 @@ import { Markdown } from './Markdown';
 type Say = Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
 const STREAM_DROP_RE = /upstream error|terminated|fetch failed|ECONNRESET|socket hang up|network error|connection reset|Transport channel closed|50[234]/i;
 
-export function Message({ item, onRetry }: { item: Say; onRetry?: () => void }) {
+export function Message({ item, onRetry, retrying = false }: { item: Say; onRetry?: () => void; retrying?: boolean }) {
   const user = item.kind === 'user';
   const error = item.kind === 'error';
   const streamDropped = error && STREAM_DROP_RE.test(item.text);
@@ -24,7 +24,7 @@ export function Message({ item, onRetry }: { item: Say; onRetry?: () => void }) 
       <div
         className={cn(
           'text-sm leading-[1.6] wrap-anywhere text-ink',
-          user && 'max-w-[85%] rounded-lg rounded-br-sm bg-bubble px-3 py-[7px] whitespace-pre-wrap',
+          user && 'chat-bubble max-w-[85%] whitespace-pre-wrap',
           error && 'whitespace-pre-wrap text-danger',
         )}
       >
@@ -44,9 +44,9 @@ export function Message({ item, onRetry }: { item: Say; onRetry?: () => void }) 
         <div className="flex items-center gap-2.5 text-[11.5px] text-muted">
           {item.tookMs != null ? <span>{item.tookLabel ?? '用时'} {took(item.tookMs)}</span> : null}
           {onRetry ? (
-            <Button size="sm" className="h-6 gap-1 px-2 text-[12px]" onClick={onRetry}>
+            <Button size="sm" className="h-6 gap-1 px-2 text-[12px]" disabled={retrying} onClick={onRetry}>
               <RotateCcw className="size-3" />
-              重试上一轮
+              {retrying ? '重试中…' : '重试上一轮'}
             </Button>
           ) : null}
         </div>

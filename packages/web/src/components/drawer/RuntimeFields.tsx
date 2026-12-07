@@ -34,7 +34,8 @@ interface Props {
 export function RuntimeFields({ type, providerId, providerModel, endpoint, disabled = false, onProvider, onProviderModel, base, effort }: Props) {
   const usable = useUsableProviders(type);
   const chosen = usable.find((p) => p.id === providerId);
-  const endpointHint = !chosen ? formatEndpointHint(endpoint) : null;
+  const unavailableProvider = Boolean(providerId && !chosen);
+  const endpointHint = !providerId ? formatEndpointHint(endpoint) : null;
   const modelOptions = chosen
     ? [...new Set([...chosen.models, ...(providerModel && !chosen.models.includes(providerModel) ? [providerModel] : [])])].map((m) => ({ value: m, label: m }))
     : base.options;
@@ -48,7 +49,11 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, disab
             onChange={(id) => onProvider(id, usable.find((p) => p.id === id)?.models[0] ?? '')}
             options={[{ value: '', label: '自带登录' }, ...usable.map((p) => ({ value: p.id, label: p.name })), ...(providerId && !chosen ? [{ value: providerId, label: `${providerId}（不可用）` }] : [])]}
           />
-          {endpointHint ? (
+          {unavailableProvider ? (
+            <small className="text-[11.5px] leading-snug text-warn">
+              该渠道已移除或未对当前 CLI 启用，请重新选择供应商或切回自带登录
+            </small>
+          ) : endpointHint ? (
             <small
               className={endpointHint.isCustom ? 'truncate text-[11.5px] leading-snug text-accent' : 'text-[11.5px] leading-snug text-muted'}
               title={endpointHint.detail ?? endpointHint.label}
@@ -61,6 +66,13 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, disab
       <Field label="模型">
         {chosen ? (
           <Select value={providerModel} disabled={disabled} onChange={onProviderModel} options={modelOptions} />
+        ) : unavailableProvider ? (
+          <Select
+            value={providerModel || '__unavailable__'}
+            disabled
+            onChange={() => {}}
+            options={[{ value: providerModel || '__unavailable__', label: providerModel ? `${providerModel}（原渠道不可用）` : '请先重选供应商' }]}
+          />
         ) : base.onRefresh ? (
           <div className="flex items-center gap-1.5">
             <Select className="min-w-0 flex-1" value={base.value} onChange={base.onChange} disabled={disabled || base.disabled || base.refreshing} options={base.options} />

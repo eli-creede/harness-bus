@@ -6,6 +6,9 @@ import { onLive } from '@/lib/events';
 import type { Item, ThreadItem, TranscriptEntry, Turn } from '@/lib/types';
 import { useUi } from '@/store';
 
+const FAILED_TOOL_STATUS = new Set(['failed', 'error', 'cancelled', 'canceled']);
+const DONE_TOOL_STATUS = new Set(['completed', 'done', ...FAILED_TOOL_STATUS]);
+
 export function useConversation(thread: ThreadItem | undefined) {
   const qc = useQueryClient();
   const version = useUi((s) => s.conversationVersion);
@@ -33,6 +36,7 @@ export function useConversation(thread: ThreadItem | undefined) {
   const pullInflight = useRef(false);
   const pullQueued = useRef(false);
   const liveInflight = useRef(false);
+  const doneEpoch = useRef(0);
   const threadRef = useRef(thread);
   threadRef.current = thread;
 
@@ -104,8 +108,9 @@ export function useConversation(thread: ThreadItem | undefined) {
           });
         }
       } else if (e.role === 'tool') {
-        const done = e.status === 'completed' || e.status === 'failed';
-        const state: 'run' | 'done' | 'fail' = !done ? 'run' : e.status === 'failed' ? 'fail' : 'done';
+        const rawStatus = String(e.status ?? '').toLowerCase();
+        const done = DONE_TOOL_STATUS.has(rawStatus);
+        const state: 'run' | 'done' | 'fail' = !done ? 'run' : FAILED_TOOL_STATUS.has(rawStatus) ? 'fail' : 'done';
         const at = e.toolCallId ? itemsRef.current.findIndex((i) => i.kind === 'tool' && i.toolCallId === e.toolCallId) : -1;
         const output = e.output ? `${e.output}` : '';
         if (at >= 0) {
@@ -118,12 +123,13 @@ export function useConversation(thread: ThreadItem | undefined) {
             name: e.title || old.name,
             detail: output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base,
           };
-        } else if (e.title || !done) {
+        } else if (e.title || !done || e.input || output) {
+          const base = e.input ?? '';
           itemsRef.current.push({
             id: next(),
             kind: 'tool',
             name: e.title || e.kind || '工具',
-            detail: e.input ?? output,
+            detail: output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base,
             result: false,
             toolCallId: e.toolCallId,
             state,
@@ -183,7 +189,7 @@ export function useConversation(thread: ThreadItem | undefined) {
         }
       } while (pullQueued.current && g === gen.current);
     } finally {
-      pullInflight.current = false;
+      if (g === gen.current) pullInflight.current = false;
     }
   }, [pullPage]);
 
@@ -241,23 +247,27 @@ export function useConversation(thread: ThreadItem | undefined) {
   const busy = Boolean(thread?.busy);
   useEffect(() => {
     if (busy) return;
+    const beforeLen = itemsRef.current.length;
+    dropLive();
+    const dropped = itemsRef.current.length !== beforeLen;
     const settled = settleOrphanedTools(itemsRef.current);
-    if (settled.changed) {
-      itemsRef.current = settled.items;
-      commit();
-    }
+    if (settled.changed) itemsRef.current = settled.items;
+    if (dropped || settled.changed) commit();
   }, [busy]);
 
   useEffect(() => {
     if (!busy || !threadKey) return;
+    let active = true;
     const refreshLive = async () => {
-      if (liveInflight.current) return;
+      if (!active || liveInflight.current) return;
       const cur = threadRef.current;
       if (!cur) return;
       liveInflight.current = true;
       const g = gen.current;
+      const epoch = doneEpoch.current;
       try {
         await pull();
+        if (!active || g !== gen.current || epoch !== doneEpoch.current) return;
         const tail = await api<{
           running?: boolean;
           pendingText?: string;
@@ -265,7 +275,7 @@ export function useConversation(thread: ThreadItem | undefined) {
           pendingThought?: string;
           upstreamRetry?: { count: number; message: string } | null;
         }>('GET', `/api/threads/${enc(cur.key)}/tail`);
-        if (g !== gen.current) return;
+        if (!active || g !== gen.current || epoch !== doneEpoch.current) return;
         if (tail.running && tail.upstreamRetry) {
           phaseOf(`上游重连中 (${tail.upstreamRetry.count})：${tail.upstreamRetry.message.slice(0, 60)}`);
         } else if (tail.running && turnRef.current?.phase.startsWith('上游重连中')) {
@@ -276,31 +286,51 @@ export function useConversation(thread: ThreadItem | undefined) {
         syncLive(thought, text, cur.topic || cur.id);
         commit();
       } finally {
-        liveInflight.current = false;
+        if (g === gen.current) liveInflight.current = false;
       }
     };
     void refreshLive().catch(() => {});
     const t = setInterval(() => void refreshLive().catch(() => {}), 1500);
-    return () => clearInterval(t);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
   }, [busy, threadKey, pull]);
 
   useEffect(() => {
     const t = turnRef.current;
-    if (!t || t.phase === '正在发送' || Date.now() - t.startedAt < 3000) return;
-    if (!busy) putTurn(null);
-  }, [busy]);
+    if (!t || t.phase === '正在发送' || busy) return;
+    const elapsed = Date.now() - t.startedAt;
+    if (elapsed >= 3000) {
+      putTurn(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!threadRef.current?.busy && turnRef.current && turnRef.current.phase !== '正在发送') {
+        putTurn(null);
+      }
+    }, 3000 - elapsed);
+    return () => clearTimeout(timer);
+  }, [busy, turn?.startedAt, turn?.phase]);
 
   useEffect(
     () =>
       onLive((ev) => {
         if (ev.name === 'reconnected') {
-          if (threadKey) void pull().catch(() => {});
+          if (threadKey) {
+            if (!threadRef.current?.busy) {
+              dropLive();
+              commit();
+            }
+            void pull().catch(() => {});
+          }
           return;
         }
         const target = ev.thread ?? ev.agent;
         if (!threadKey || target !== threadKey) return;
         if (ev.name === 'job.started') phaseOf('处理中');
         if (ev.name === 'job.done' || ev.name === 'job.interrupted') {
+          doneEpoch.current += 1;
           putTurn(null);
           void pull().catch(() => {});
         }
@@ -313,25 +343,38 @@ export function useConversation(thread: ThreadItem | undefined) {
       const cur = threadRef.current;
       if (!cur) return;
       const sendGen = gen.current;
-      const mine = next();
-      itemsRef.current.push({ id: mine, kind: 'user', text, at: Date.now() });
-      commit();
-      const startedHere = !turnRef.current;
+      const trimmed = text.trim();
+      const willQueue = Boolean(cur.busy);
+      const mine = willQueue ? null : next();
+      const startedHere = !willQueue && !turnRef.current;
+      if (mine) {
+        itemsRef.current.push({ id: mine, kind: 'user', text, at: Date.now() });
+        commit();
+        echoed.current.push(trimmed);
+      }
       if (startedHere) putTurn({ startedAt: Date.now(), phase: '正在发送' });
+      const rollbackOptimistic = () => {
+        if (!mine) return;
+        itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
+        const idx = echoed.current.lastIndexOf(trimmed);
+        if (idx >= 0) echoed.current.splice(idx, 1);
+        commit();
+      };
       try {
-        echoed.current.push(text.trim());
-        await api('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text });
+        const res = await api<{ queued?: boolean }>('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text });
         if (gen.current === sendGen) {
-          itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
-          commit();
-          if (startedHere) phaseOf('已收到，开始处理');
+          if (res?.queued) {
+            rollbackOptimistic();
+            if (startedHere) putTurn(null);
+          } else if (mine) {
+            itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
+            commit();
+            if (startedHere && turnRef.current?.phase === '正在发送') phaseOf('已收到，开始处理');
+          }
         }
       } catch (e) {
         if (gen.current === sendGen) {
-          itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
-          const idx = echoed.current.lastIndexOf(text.trim());
-          if (idx >= 0) echoed.current.splice(idx, 1);
-          commit();
+          rollbackOptimistic();
           if (startedHere) putTurn(null);
         }
         throw e;

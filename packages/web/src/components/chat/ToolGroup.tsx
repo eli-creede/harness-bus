@@ -15,14 +15,14 @@ export function ToolGroup({ tools }: { tools: Tool[] }) {
   const now = useNow(Number.isFinite(since));
   return (
     <details className="group -my-1 min-w-0 text-[12.5px] text-muted">
-      <summary className="flex w-full min-w-0 cursor-pointer list-none items-center gap-1.5 py-0.5 whitespace-nowrap hover:text-ink [&::-webkit-details-marker]:hidden">
+      <summary className="trace-summary flex w-full min-w-0 items-center gap-1.5 whitespace-nowrap">
         <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
         <span className="shrink-0">{calls.length || 1} 次工具调用</span>
         {running ? <span className="shrink-0 text-accent">{running} 进行中{Number.isFinite(since) ? ` · 已 ${took(Math.max(0, now - since))}` : ''}</span> : null}
         {failed ? <span className="shrink-0 text-danger">{failed} 失败</span> : null}
         <span className="min-w-0 truncate font-mono text-[11.5px] opacity-80">{names.slice(0, 4).join('  ') + (names.length > 4 ? ' …' : '')}</span>
       </summary>
-      <ul className="m-0 mt-0.5 ml-1 min-w-0 list-none border-l border-line-2 p-0 pl-2.5">
+      <ul className="trace-panel m-0 min-w-0 list-none py-1.5 pr-2.5 pl-2.5">
         {tools.map((t) => (
           <ToolLine key={t.id} tool={t} />
         ))}

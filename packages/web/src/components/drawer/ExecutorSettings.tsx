@@ -69,6 +69,14 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   if (current && !options.some((o) => o.value === current)) {
     options.push({ value: current, label: modelName(catalog, current) ?? current });
   }
+  if (v.model && !options.some((o) => o.value === v.model)) {
+    options.push({ value: v.model, label: modelName(catalog, v.model) ?? v.model });
+  }
+
+  const roleOptions = [{ value: '', label: '不指定角色' }, ...roles.map((r) => ({ value: r.id, label: `${r.name} (${r.id})` }))];
+  if (v.role && !roleOptions.some((o) => o.value === v.role)) {
+    roleOptions.push({ value: v.role, label: v.role });
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -80,7 +88,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     if (v.effort !== savedBase.effort) patch.effort = v.effort || null;
     if (v.provider !== savedBase.provider || (v.provider && v.providerModel !== savedBase.providerModel)) {
       patch.provider = v.provider ? { id: v.provider, model: v.providerModel || providers.find((p) => p.id === v.provider)?.models[0] } : null;
-    } else if (t.providerDetached && !v.provider) {
+      if (!v.provider) patch.native = true;
+    } else if (!v.provider && (t.providerDetached || patch.model !== undefined || patch.type !== undefined)) {
       patch.provider = null;
       patch.native = true;
     }
@@ -91,7 +100,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       draft.clear();
       toast('已更新工作线配置');
       await qc.invalidateQueries({ queryKey: ['threads'] });
-      if (patch.type !== undefined) reloadConversation();
+      if (patch.type !== undefined && useUi.getState().sel === t.key) reloadConversation();
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -136,8 +145,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         }),
       ]);
       await qc.invalidateQueries({ queryKey: ['threads'] });
-      reloadConversation();
-      toast('已重置为全新上下文');
+      if (useUi.getState().sel === t.key) reloadConversation();
+      toast(`已重置「${t.topic || t.id}」为全新上下文`);
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -172,7 +181,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     <>
       <form onSubmit={submit} className="grid gap-2">
         {t.providerDetached ? (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-amber-800 dark:text-amber-200">
+          <div className="notice-warn rounded-md px-2.5 py-2 text-[12px] leading-relaxed">
             原渠道「{t.providerDetached.providerId}」已移除或不再支持当前 CLI，请重新选择供应商和模型，或保持“自带登录”并点击下方按钮确认启用。
           </div>
         ) : null}
@@ -204,7 +213,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             value={v.role}
             disabled={busy || saving}
             onChange={(x) => draft.set({ role: x })}
-            options={[{ value: '', label: '不指定角色' }, ...roles.map((r) => ({ value: r.id, label: `${r.name} (${r.id})` }))]}
+            options={roleOptions}
           />
         </Field>
         <RuntimeFields
@@ -221,7 +230,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             disabled: lazy && modelEffort.isFetching,
             loading: lazy && modelEffort.isFetching,
             onOpen: lazy ? () => setProbed(probeKey) : undefined,
-            options: effortOptions(effortSource?.options, effortSource?.current, savedBase.effort),
+            options: effortOptions(effortSource?.options, effortSource?.current, v.effort),
           }}
           base={{
             value: v.model,
@@ -236,6 +245,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         />
         <DraftActions
           dirty={draft.dirty || Boolean(t.providerDetached)}
+          canUndo={draft.dirty}
           valid={!busy && !saving}
           submitText={saving ? '保存中…' : t.providerDetached && !draft.dirty ? '确认使用自带登录' : '提交修改'}
           onUndo={draft.undo}
@@ -249,11 +259,11 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
       <div className="grid gap-3 border-t border-line pt-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy || draft.dirty || probing || resetting || saving} onClick={() => void runProbe()}>
+          <Button size="sm" disabled={busy || draft.dirty || Boolean(t.providerDetached) || probing || resetting || saving} onClick={() => void runProbe()}>
             {probing ? <Spinner /> : null}
             {probing ? '预检中…' : '快速预检'}
           </Button>
-          <Button size="sm" disabled={busy || draft.dirty || probing || resetting || saving} onClick={() => void resetContext()}>
+          <Button size="sm" disabled={busy || draft.dirty || Boolean(t.providerDetached) || probing || resetting || saving} onClick={() => void resetContext()}>
             {resetting ? <Spinner /> : null}
             {resetting ? '重置中…' : '重置上下文'}
           </Button>
