@@ -118,11 +118,28 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   for (const [relFile, list] of byFile) {
     const abs = join(root, relFile);
     const prev = readFileSync(abs, 'utf8');
+    const consts = {};
+    for (const m of prev.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
+      consts[m[1]] = m[2];
+    }
     let next = prev;
     for (const u of list) {
       const escOld = u.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      next = next.replace(new RegExp(`(version\\s*:\\s*['"])${escOld}(['"])`), `$1${u.latest}$2`);
-      next = next.replace(new RegExp(`(on\\s+)${escOld}(\\b)`), `$1${u.latest}$2`);
+      if (u.name) {
+        const escName = u.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const identNames = Object.entries(consts)
+          .filter(([, val]) => val === u.name)
+          .map(([k]) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const nameAlts = [`['"]${escName}['"]`, ...identNames];
+        next = next.replace(
+          new RegExp(`(\\{\\s*name\\s*:\\s*(?:${nameAlts.join('|')})\\s*,\\s*version\\s*:\\s*['"])${escOld}(['"])`),
+          `$1${u.latest}$2`,
+        );
+      } else {
+        next = next.replace(new RegExp(`(version\\s*:\\s*['"])${escOld}(['"])`), `$1${u.latest}$2`);
+      }
+      next = next.replace(new RegExp(`(on\\s+(?:adapter\\s+)?)${escOld}(?![0-9A-Za-z.-])`), `$1${u.latest}`);
+      next = next.replace(new RegExp(`(with\\s+[^'"\\n]*?\\s+)${escOld}(?![0-9A-Za-z.-])`), `$1${u.latest}`);
     }
     next = next.replace(/(verified\s*:\s*\{[\s\S]{0,40}?on\s*:\s*['"])\d{4}-\d{2}-\d{2}(['"])/, `$1${date}$2`);
     if (next !== prev) {

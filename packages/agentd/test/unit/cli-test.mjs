@@ -93,9 +93,16 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
   const restartIdx = upgBlock.indexOf("winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart'])");
   const initIdx = upgBlock.indexOf('winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs])');
+  const installFallbackBlock = upgBlock.slice(upgBlock.indexOf('if (initRun.error)'), upgBlock.indexOf('const okMsg ='));
   check(
-    'Batch 1 #9: hbus upgrade restarts daemon before running new init, avoids shell:true, and avoids old-process skill downgrade on protocol error',
-    restartIdx > 0 && initIdx > restartIdx && !upgBlock.includes('shell:') && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
+    'Batch 1 #9 & Batch 3 #6: hbus upgrade restarts daemon before running new init, avoids shell:true, skips local entry on source checkout, only falls back to installSkills on spawn error, and propagates non-zero init exit',
+    restartIdx > 0 &&
+      initIdx > restartIdx &&
+      !upgBlock.includes('shell:') &&
+      upgBlock.includes('installPrefix !== null && existsSync(localHbusEntry)') &&
+      installFallbackBlock.includes('installSkills(') &&
+      installFallbackBlock.indexOf('installSkills(') < installFallbackBlock.indexOf('else if') &&
+      installFallbackBlock.includes('return exitCode;'),
     JSON.stringify({ restartIdx, initIdx }),
   );
 

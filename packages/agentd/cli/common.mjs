@@ -72,6 +72,15 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
   return p1;
 }
 
+const FLAG_TOKEN_RE = /^-(?:-|[hvCn](?:$|=))/;
+
+export function findMissingValueFlag(flags) {
+  for (const [k, v] of Object.entries(flags ?? {})) {
+    if (v === true && !BOOL_FLAGS.has(k)) return k;
+  }
+  return null;
+}
+
 export function parseArgv(argv) {
   const positionals = [];
   const flags = {};
@@ -88,7 +97,7 @@ export function parseArgv(argv) {
       } else {
         const key = a.slice(2);
         const next = argv[i + 1];
-        if (!BOOL_FLAGS.has(key) && next !== undefined && !next.startsWith('--')) {
+        if (!BOOL_FLAGS.has(key) && next !== undefined && !FLAG_TOKEN_RE.test(next)) {
           flags[key] = next;
           i += 1;
         } else {
@@ -99,14 +108,24 @@ export function parseArgv(argv) {
     }
     if (a === '-h') flags.help = true;
     else if (a === '-v') flags.version = true;
-    else if (a === '-C' && argv[i + 1] !== undefined) {
-      flags.cwd = argv[i + 1];
-      i += 1;
+    else if (a === '-C') {
+      const next = argv[i + 1];
+      if (next !== undefined && !FLAG_TOKEN_RE.test(next)) {
+        flags.cwd = next;
+        i += 1;
+      } else {
+        flags.cwd = true;
+      }
     } else if (a.startsWith('-C=')) {
       flags.cwd = a.slice(3);
-    } else if (a === '-n' && argv[i + 1] !== undefined) {
-      flags.n = argv[i + 1];
-      i += 1;
+    } else if (a === '-n') {
+      const next = argv[i + 1];
+      if (next !== undefined && !FLAG_TOKEN_RE.test(next)) {
+        flags.n = next;
+        i += 1;
+      } else {
+        flags.n = true;
+      }
     } else positionals.push(a);
   }
   return { positionals, flags };
@@ -181,6 +200,10 @@ export function openBrowser(url) {
 
 export function targetSpecOf(raw, flags) {
   const s = String(raw ?? '').trim();
+  const explicitTopic = flags?.topic && flags.topic !== true ? String(flags.topic).trim() : null;
+  if (explicitTopic && explicitTopic === s && !(flags?.thread && flags.thread !== true)) {
+    return { cwd: resolveCwd(flags), topic: s };
+  }
   if (s.includes('~')) return { thread: s };
   return { cwd: resolveCwd(flags), topic: s };
 }

@@ -176,10 +176,17 @@ export class AgentdClient {
   }
 
   close() {
+    const hadPending = this.pending.size > 0;
     this.listeners.clear();
     this.closed = true;
+    for (const { reject } of this.pending.values()) {
+      reject(new Error('agentd connection closed'));
+    }
+    this.pending.clear();
+    this._refreshRef();
     try {
-      this.socket.end();
+      if (hadPending) this.socket.destroy();
+      else this.socket.end();
     } catch {
     }
   }

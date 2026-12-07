@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENTD_ROOT, callerMeta, isManagedCliEnv, managedBlockedLabel, parseArgv, readStdinText, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, callerMeta, findMissingValueFlag, isManagedCliEnv, managedBlockedLabel, parseArgv, readStdinText, withDaemon } from './common.mjs';
 import { runDispatchCli } from './dispatch.mjs';
 import { helpText, subHelpText } from './help.mjs';
 import { runLifecycleCli } from './lifecycle.mjs';
@@ -52,6 +52,12 @@ async function dispatchCli(positionals, flags, io) {
     const sub = topic ? subHelpText(topic) : null;
     io.out(sub || helpText());
     return 0;
+  }
+
+  const missingFlag = findMissingValueFlag(flags);
+  if (missingFlag) {
+    io.err(`参数 --${missingFlag} 缺少取值。`);
+    return 2;
   }
 
   if (isManagedCliEnv()) {

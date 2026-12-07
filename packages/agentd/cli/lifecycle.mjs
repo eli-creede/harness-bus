@@ -1,4 +1,3 @@
-import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,19 +5,6 @@ import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, winCmdSpec, withDaemon } from './common.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
-
-function checkTcpPortOpen(port, host = '127.0.0.1', timeoutMs = 400) {
-  return new Promise((resolveOpen) => {
-    const sock = net.createConnection({ port, host });
-    const done = (ok) => {
-      sock.destroy();
-      resolveOpen(ok);
-    };
-    sock.setTimeout(timeoutMs, () => done(false));
-    sock.once('connect', () => done(true));
-    sock.once('error', () => done(false));
-  });
-}
 
 async function isHarnessBusDashboardListening(port) {
   try {
@@ -48,6 +34,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     } catch {
       preData = { rows: [], raw: pre.stdout, error: pre.stderr };
     }
+    const preflightError =
+      pre.status !== 0 ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim() : null;
     const skillRows = installSkills({
       all: Boolean(flags.all),
       resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
@@ -70,10 +58,11 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const icebreaker = sampleCli ? `用 hbus 查看本机可用工具，顺便让 ${sampleCli} 帮我快速扫一眼当前项目结构。` : null;
 
     const payload = {
-      ok: !daemonError,
+      ok: !daemonError && !preflightError,
       readyClis,
       brokenClis,
       missingClis,
+      ...(preflightError ? { preflightError } : {}),
       skills: skillRows,
       daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
       icebreaker,
@@ -91,6 +80,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
 
     const lines = [
       '=== Harness Bus 初始化完成 ===',
+      ...(preflightError ? [`✗ 环境预检失败: ${preflightError}`] : []),
       `已就绪原生工具 (${readyClis.length}): ${readyClis.length ? readyClis.join(', ') : '(暂未检测到可用工具，请按下方指引先安装并登录至少一款支持的编码 CLI)'}`,
       ...(brokenRows.length
         ? [
@@ -119,7 +109,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       ...nextStepLines,
     ];
     print(payload, lines.join('\n'));
-    return daemonError ? 1 : 0;
+    return daemonError || preflightError ? 1 : 0;
   }
 
   if (cmd === 'doctor') {
@@ -215,7 +205,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     let ready = false;
     const deadline = Date.now() + 5000;
     while (exitedEarly === null && Date.now() < deadline) {
-      if (await checkTcpPortOpen(port)) {
+      if (await isHarnessBusDashboardListening(port)) {
         ready = true;
         break;
       }
@@ -254,7 +244,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   if (cmd === 'stop') {
     const running = await isRunning();
     if (!running) {
-      io.out('守护进程当前未运行。');
+      print({ running: false, stopping: false }, '守护进程当前未运行。');
       return 0;
     }
     const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false });
@@ -320,17 +310,22 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       return 2;
     }
 
-    io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
+    const childStdio = flags.json ? 'ignore' : 'inherit';
+    if (!flags.json) io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const installPrefix = detectInstallPrefix(MONO_ROOT);
     const npmSpec = winCmdSpec(npmBin, buildUpgradeNpmArgs(target, { installPrefix }));
     const inst = spawnSync(npmSpec.cmd, npmSpec.args, {
-      stdio: 'inherit',
+      stdio: childStdio,
       windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
       env: process.env,
     });
     if (inst.status !== 0) {
-      io.err(`npm 全局安装失败（退出码 ${inst.status ?? 1}），请检查网络或权限后重试。`);
+      if (flags.json) {
+        print({ ok: false, upgraded: false, target, npmExitCode: inst.status ?? 1 }, '');
+      } else {
+        io.err(`npm 全局安装失败（退出码 ${inst.status ?? 1}），请检查网络或权限后重试。`);
+      }
       return inst.status ?? 1;
     }
 
@@ -342,24 +337,26 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
 
     const localHbusEntry = join(AGENTD_ROOT, 'cli', 'hbus.mjs');
-    const useLocalHbusEntry = existsSync(localHbusEntry);
+    const useLocalHbusEntry = installPrefix !== null && existsSync(localHbusEntry);
     const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
     const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
+    let restartExitCode = 0;
     if (daemonWasRunning) {
       const restartSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart']);
-      spawnSync(restartSpec.cmd, restartSpec.args, {
-        stdio: 'inherit',
+      const restartRun = spawnSync(restartSpec.cmd, restartSpec.args, {
+        stdio: childStdio,
         windowsVerbatimArguments: restartSpec.windowsVerbatimArguments,
         env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
       });
+      restartExitCode = restartRun.status ?? (restartRun.error ? 1 : 0);
     }
 
     const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
     const initSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs]);
     const initRun = spawnSync(initSpec.cmd, initSpec.args, {
-      stdio: 'inherit',
+      stdio: childStdio,
       windowsVerbatimArguments: initSpec.windowsVerbatimArguments,
       env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
     });
@@ -367,11 +364,19 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     // never overwrite upgraded skills with the old process's bundled copies on daemon/protocol errors.
     if (initRun.error) {
       installSkills({ resetCustom: wantResetCustom });
+    } else if ((initRun.status ?? 1) !== 0) {
+      const exitCode = initRun.status ?? 1;
+      const msg = `Harness Bus 已安装 ${target}，但升级后执行初始化失败（退出码 ${exitCode}），请手动运行 "hbus init" 排查。`;
+      if (flags.json) {
+        print({ ok: false, upgraded: true, target, initExitCode: exitCode, restartExitCode, error: msg }, msg);
+      } else {
+        io.err(`✗ ${msg}`);
+      }
+      return exitCode;
     }
 
-    io.out(
-      `✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，${wantResetCustom ? '个人 custom.md 已重置。' : '个人 custom.md 已保留。'}`,
-    );
+    const okMsg = `✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，${wantResetCustom ? '个人 custom.md 已重置。' : '个人 custom.md 已保留。'}`;
+    print({ ok: true, upgraded: true, current: currentVersion, target, restartExitCode, resetCustom: wantResetCustom }, okMsg);
     return 0;
   }
 

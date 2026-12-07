@@ -63,7 +63,7 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
   const lines = [
     ...(chosen ? [`defaultModel: ${JSON.stringify(`custom_provider:${id}/${chosen}`)}`] : []),
     'custom_provider:',
-    `  ${id}:`,
+    `  ${JSON.stringify(String(id))}:`,
     `    name: ${JSON.stringify(id)}`,
     '    kind: custom',
     '    enabled: true',
