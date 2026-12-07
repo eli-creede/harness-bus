@@ -10,6 +10,9 @@ export function spawnProcess(client) {
 
   const l = client.spec.launch();
   if (l.missing?.length) {
+    if (l.brokenHint) {
+      throw new Error(`${client.type} is broken: ${l.brokenHint}`);
+    }
     throw new Error(`${client.type} is not installed: ${l.missing.join(', ')} not found. Run the preflight (npm run preflight) to see what is missing and where it looks.`);
   }
   const inj = client._inj();
@@ -157,19 +160,30 @@ export async function shutdownProcess(client, { clearQueue = false, dispose = fa
   client._shutdownGen = (client._shutdownGen ?? 0) + 1;
   if (dispose) client._disposed = true;
   if (clearQueue) client.line.clearWaiting();
+  if (clearQueue || dispose) client._hardStopping = true;
   if (client.run) client.run.cancelRequested = true;
   revokeManagedTokens(client.name);
   // Reset process pointers immediately so in-flight startup or recovery never reuses stale session state.
   client.initPromise = null;
   client.sessions.forgetProcess();
-  if (!client.child) return;
+  if (!client.child) {
+    if (client._stopPromise) await client._stopPromise.catch(() => {});
+    if (!dispose) client._hardStopping = false;
+    return;
+  }
   client.stopping = true;
   client._shuttingDown = true;
-  try {
-    await client.transport.stop();
-  } finally {
-    if (!client.child) revokeManagedTokens(client.name);
-    client.stopping = false;
-    client._shuttingDown = false;
-  }
+  const stopTask = (async () => {
+    try {
+      await client.transport.stop();
+    } finally {
+      if (!client.child) revokeManagedTokens(client.name);
+      client.stopping = false;
+      client._shuttingDown = false;
+      if (!client._disposed) client._hardStopping = false;
+      if (client._stopPromise === stopTask) client._stopPromise = null;
+    }
+  })();
+  client._stopPromise = stopTask;
+  await stopTask;
 }

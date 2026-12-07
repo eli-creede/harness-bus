@@ -167,7 +167,8 @@ export class RunTracker {
       if (u.toolCallId) {
         let rec = run.tools.get(u.toolCallId);
         if (!rec) {
-          rec = { id: u.toolCallId, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'in_progress', input: clippedIn, startedAt: Date.now(), endedAt: null };
+          const now = Date.now();
+          rec = { id: u.toolCallId, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'in_progress', input: clippedIn, startedAt: now, endedAt: done ? now : null };
           run.tools.set(u.toolCallId, rec);
           run.toolTrace ??= [];
           run.toolTrace.push(rec);
@@ -379,21 +380,38 @@ export class RunTracker {
     run.segAt = null;
   }
 
-  closeOpenTools(run, detail = null) {
-    if (!run?.sessionId || !this.openTools.size) return;
-    for (const toolCallId of [...this.openTools]) {
-      const tool = run.tools?.get(toolCallId);
-      appendEntry(this.name, run.sessionId, {
-        role: 'tool',
-        jobId: run.jobId,
-        toolCallId,
-        title: tool?.title ?? null,
-        kind: null,
-        status: 'failed',
-        input: tool?.input ?? null,
-        output: detail ? `中断：${String(detail).slice(0, 240)}` : '中断',
-      });
+  clearOpenTools(run) {
+    const now = Date.now();
+    if (run) {
+      for (const rec of run.toolTrace ?? []) {
+        if (!rec.endedAt) rec.endedAt = now;
+      }
+      for (const rec of run.tools?.values() ?? []) {
+        if (!rec.endedAt) rec.endedAt = now;
+      }
+      run.openToolCount = 0;
     }
     this.openTools.clear();
+  }
+
+  closeOpenTools(run, detail = null) {
+    const now = Date.now();
+    if (run?.sessionId && this.openTools.size) {
+      for (const toolCallId of [...this.openTools]) {
+        const tool = run.tools?.get(toolCallId);
+        if (tool && !tool.endedAt) tool.endedAt = now;
+        appendEntry(this.name, run.sessionId, {
+          role: 'tool',
+          jobId: run.jobId,
+          toolCallId,
+          title: tool?.title ?? null,
+          kind: null,
+          status: 'failed',
+          input: tool?.input ?? null,
+          output: detail ? `中断：${String(detail).slice(0, 240)}` : '中断',
+        });
+      }
+    }
+    this.clearOpenTools(run);
   }
 }

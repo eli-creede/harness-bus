@@ -122,8 +122,15 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   lines.push('=== Harness Bus 可用能力 ===');
   if (Array.isArray(cliStatus) && cliStatus.length) {
     const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
-    const missing = cliStatus.filter((c) => !c.installed).map((c) => c.type);
+    const broken = cliStatus.filter((c) => !c.installed && c.broken);
+    const missing = cliStatus.filter((c) => !c.installed && !c.broken).map((c) => c.type);
     lines.push(`已就绪工具 (${installed.length}): ${installed.length ? installed.join(', ') : '(暂无，请先安装至少一款受支持的原生 CLI)'}`);
+    if (broken.length) {
+      lines.push(`安装不完整工具 (${broken.length}): ${broken.map((c) => c.type).join(', ')}`);
+      for (const c of broken) {
+        if (c.brokenHint) lines.push(`  ✗ ${c.type}: ${c.brokenHint}`);
+      }
+    }
     if (missing.length) lines.push(`未安装工具 (${missing.length}): ${missing.join(', ')}`);
   } else {
     lines.push(`原生工具: ${clis.length ? clis.join(', ') : '(无)'}`);

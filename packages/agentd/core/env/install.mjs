@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries } from '@harness-bus/drivers';
+import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, findMissingPlatformDeps, getDriver, spawnCommandSpec, wantedBinaries } from '@harness-bus/drivers';
 import { GLOBAL_DIR } from '../base/index.mjs';
 
 export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.json');
@@ -10,9 +10,21 @@ export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.
 let cached = { mtime: -1, data: null };
 let npmRootCache = { at: 0, path: null };
 const binCompatCache = new Map();
+const healthyPkgCache = new Map();
 const NPM_ROOT_TTL_MS = 60_000;
+const HEALTHY_PKG_TTL_MS = 5_000;
+
+function isFileSafe(p) {
+  if (!p) return false;
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
 
 function isBinaryCompatible(file, match) {
+  if (!isFileSafe(file)) return false;
   if (!match?.rejectVersionRe) return true;
   try {
     const mtime = statSync(file).mtimeMs;
@@ -26,11 +38,14 @@ function isBinaryCompatible(file, match) {
       windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-    const ok = !match.rejectVersionRe.test(text);
-    binCompatCache.set(key, ok);
-    return ok;
-  } catch {
+    if (match.rejectVersionRe.test(text) || r.error || (r.status !== 0 && r.status !== undefined)) {
+      binCompatCache.set(key, false);
+      return false;
+    }
+    binCompatCache.set(key, true);
     return true;
+  } catch {
+    return false;
   }
 }
 
@@ -129,27 +144,55 @@ export function currentInstall() {
   const node = nodeBin();
   const manifest = readManifest();
   const fastRoots = candidateNodeModuleRoots({ node });
+  const brokenPackages = new Map();
+  const checkPkgDir = (name, dir, rootDir = null) => {
+    const pkgFile = dir ? join(dir, 'package.json') : null;
+    if (!pkgFile) return null;
+    let mtime;
+    try {
+      mtime = statSync(pkgFile).mtimeMs;
+    } catch {
+      return null;
+    }
+    const cacheKey = `${dir}|${rootDir ?? ''}|${mtime}|${process.env.CODEX_PATH ?? ''}|${process.env.CODEX_BINARY_PATH ?? ''}`;
+    const now = Date.now();
+    const cachedAt = healthyPkgCache.get(cacheKey);
+    if (cachedAt && now - cachedAt < HEALTHY_PKG_TTL_MS) {
+      brokenPackages.delete(name);
+      return dir;
+    }
+    const missingDeps = findMissingPlatformDeps(dir, rootDir);
+    if (missingDeps.length > 0) {
+      healthyPkgCache.delete(cacheKey);
+      if (!brokenPackages.has(name)) brokenPackages.set(name, { dir, missingPlatformDeps: missingDeps });
+      return null;
+    }
+    healthyPkgCache.set(cacheKey, now);
+    brokenPackages.delete(name);
+    return dir;
+  };
   const find = (name) => {
     const m = manifest?.packages?.[name];
-    if (m?.dir && existsSync(join(m.dir, 'package.json'))) return m.dir;
+    const fromManifest = checkPkgDir(name, m?.dir);
+    if (fromManifest) return fromManifest;
     for (const root of fastRoots) {
-      const dir = join(root, name);
-      if (existsSync(join(dir, 'package.json'))) return dir;
+      const hit = checkPkgDir(name, join(root, name), root);
+      if (hit) return hit;
     }
     const npmRoot = cachedNpmGlobalRoot();
     if (npmRoot && !fastRoots.includes(npmRoot)) {
-      const dir = join(npmRoot, name);
-      if (existsSync(join(dir, 'package.json'))) return dir;
+      const hit = checkPkgDir(name, join(npmRoot, name), npmRoot);
+      if (hit) return hit;
     }
     return null;
   };
   const binMatchByName = new Map(wantedBinaries().map((b) => [b.name, b.match ?? null]));
   const findBin = (name) => {
-    const override = process.env[binaryEnvKey(name)];
-    if (override && existsSync(override)) return override;
     const match = binMatchByName.get(name) ?? null;
+    const override = process.env[binaryEnvKey(name)];
+    if (override && isFileSafe(override) && isBinaryCompatible(override, match)) return override;
     const m = manifest?.binaries?.[name];
-    if (m?.path && existsSync(m.path) && isBinaryCompatible(m.path, match)) return m.path;
+    if (m?.path && isFileSafe(m.path) && isBinaryCompatible(m.path, match)) return m.path;
     return findBinaryInDirs(name, defaultBinDirs(), process.platform, {
       preferDirs: match?.preferDirs,
       filter: match?.rejectVersionRe ? (file) => isBinaryCompatible(file, match) : undefined,
@@ -158,6 +201,10 @@ export function currentInstall() {
   return {
     node,
     dir: find,
+    broken: (name) => {
+      if (find(name)) return null;
+      return brokenPackages.get(name) ?? null;
+    },
     version: (name) => {
       const dir = find(name);
       return dir ? readVersion(dir) : null;
@@ -165,7 +212,7 @@ export function currentInstall() {
     bin: findBin,
     binVersion: (name) => {
       const m = manifest?.binaries?.[name];
-      return m?.path && existsSync(m.path) ? (m.version ?? null) : null;
+      return m?.path && isFileSafe(m.path) ? (m.version ?? null) : null;
     },
   };
 }

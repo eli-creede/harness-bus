@@ -48,6 +48,8 @@ export const MANAGED_BLOCKED_COMMANDS = new Set([
   'restart',
   'stop',
   'logs',
+  'doctor',
+  '__bg-update-check',
 ]);
 
 export function isManagedCliEnv(env = process.env) {

@@ -111,8 +111,12 @@ export function eventsSince(afterId, limit = 500) {
     return { reset: true, epoch: EPOCH, events: [], reason: 'epoch-mismatch' };
   }
 
-  const events = ring.filter((e) => e.seq > fromSeq).slice(0, limit);
-  return { reset: false, epoch: EPOCH, events, hasMore: events.length === limit };
+  if (ring.length > 0 && fromSeq < ring[0].seq - 1) {
+    return { reset: true, epoch: EPOCH, events: [], reason: 'ring-evicted' };
+  }
+
+  const newer = ring.filter((e) => e.seq > fromSeq);
+  return { reset: false, epoch: EPOCH, events: newer.slice(0, limit), hasMore: newer.length > limit };
 }
 
 export const addClient = (sock) => clients.add(sock);

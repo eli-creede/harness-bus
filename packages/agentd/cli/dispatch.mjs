@@ -15,10 +15,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       ]);
       const cliStatus = Array.isArray(th.clis) ? th.clis : null;
       const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : th.types;
-      const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed).map((x) => x.type) : [];
+      const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
+      const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
       return {
         clis: th.types,
         installedClis,
+        ...(brokenClis.length ? { brokenClis } : {}),
         missingClis,
         ...(cliStatus ? { cliStatus } : {}),
         roles: rl.roles,
@@ -44,10 +46,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         hintMap = cliStatus ? Object.fromEntries(cliStatus.filter((x) => x.authHint).map((x) => [x.type, x.authHint])) : null;
         if (!cli) {
           const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : (hello.types ?? []);
-          const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed).map((x) => x.type) : [];
+          const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
+          const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
           return {
             clis: hello.types ?? [],
             installedClis,
+            ...(brokenClis.length ? { brokenClis } : {}),
             missingClis,
             ...(cliStatus ? { cliStatus } : {}),
             providers: pv.providers ?? [],
@@ -77,6 +81,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
           ...(data.cliStatus
             ? [
                 `已就绪工具 (${data.installedClis.length}): ${data.installedClis.length ? data.installedClis.join(', ') : '(暂无)'}`,
+                ...(data.brokenClis?.length ? [`安装不完整工具 (${data.brokenClis.length}): ${data.brokenClis.join(', ')}`] : []),
                 ...(data.missingClis.length ? [`未安装工具 (${data.missingClis.length}): ${data.missingClis.join(', ')}`] : []),
               ]
             : [`原生工具: ${data.clis.join(', ')}`]),
@@ -142,7 +147,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const cwd = resolveCwd(flags);
+    const explicitCwd = Boolean(flags.cwd && flags.cwd !== true);
+    const cwd = flags.thread && !explicitCwd ? undefined : resolveCwd(flags);
     const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
     const waitSec = rawWait !== undefined ? Number(rawWait) : 90;
     const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
@@ -154,7 +160,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         c.call(
           'run',
           {
-            cwd,
+            ...(cwd ? { cwd } : {}),
             ...(flags.thread ? { thread: String(flags.thread) } : {}),
             ...(flags.topic ? { topic: String(flags.topic) } : {}),
             ...(flags.cli ? { cli: String(flags.cli) } : {}),
