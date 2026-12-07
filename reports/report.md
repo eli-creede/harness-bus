@@ -21,7 +21,7 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
 
 - **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
 - **自动化测试与安全反例套件**：
-  - `packages/agentd/test/unit/`（**34 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（**39 项**守护进程操作表 + **30 条**后端 `/api` 路由与 **26 处**前端调用全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、1:1 会话、唯一改配通路、`providerDetached` 解绑重选、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、离线 `logs`、11 端分层技能分发与自定义主目录环境变量、每日缓存升级回归）、`security-audit-test.mjs`（**29 项**越权、令牌鉴权、跨工作区拦截、符号链接防逃逸与审计告警反例）、`run-tracker-test.mjs` & `nudge-test.mjs`（上游重连可见性、`AGENTD_MAX_UPSTREAM_RETRIES` 熔断与静默卡死自愈）、`data-layout-test.mjs`（两棵顶层目录与 `agentd.log` 5 MB 轮转 / 512 KB 有界尾读）、`release-script-test.mjs`（版本同步与驱动 npm 最新版巡检）、`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`forced-stop-test.mjs`、`stop-guard-test.mjs`、`queue-test.mjs` 等。
+  - `packages/agentd/test/unit/`（**37 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（**39 项**守护进程操作表 + **30 条**后端 `/api` 路由与 **26 处**前端调用全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、1:1 会话、唯一改配通路、`providerDetached` 解绑重选、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、离线 `logs`、角色 `.md` 导入、11 端分层技能分发与自定义主目录环境变量、每日缓存升级回归）、`security-audit-test.mjs`（**29 项**越权、令牌鉴权、跨工作区拦截、符号链接防逃逸与审计告警反例）、`run-tracker-test.mjs` & `nudge-test.mjs`（上游重连可见性、`AGENTD_MAX_UPSTREAM_RETRIES` 熔断与静默卡死自愈）、`data-layout-test.mjs`（两棵顶层目录与 `agentd.log` 5 MB 轮转 / 512 KB 有界尾读）、`release-script-test.mjs`（版本同步与驱动 npm 最新版巡检）、`unix-socket-path-test.mjs` / `apfs-case-path-test.mjs` / `upgrade-prefix-test.mjs`（macOS / POSIX 跨平台兼容回归）、`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`forced-stop-test.mjs`、`stop-guard-test.mjs`、`queue-test.mjs` 等。
   - `packages/drivers/test/drivers-test.mjs`（10 端驱动契约、子目录单入口守卫、探活双向编号防碰撞与渠道协议回归）。
   - `packages/preflight/test/preflight-test.mjs`（只读离线包/独立二进制探测、平台可选依赖核验、`CODEX_PATH` 覆盖与认证提示回归）。
   - `packages/backend/test/api-test.mjs`（**36 项**本地网关路由、安全头、静态资源托管、端口占用友好提示与缺产物 `503` 引导测试）。
@@ -45,7 +45,7 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
 | **6. 安全** | 是否防范跨工作区越权、受管代理篡改工作线/重置上下文/重启守护进程、悬空符号链接逃逸与 `!` 前缀命令注入？第三方渠道是否严守进程级隔离（`scope: 'process'`）？凭证落盘与返回是否脱敏？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs`） | 未登记高危/严重漏洞 `0` 条；历史/源码/前端产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint`；严禁 `scope: 'global'` 或改写宿主配置 |
 | **7. 性能** | 长对话与超长回复是否支持游标分页与 3000 字头尾裁剪（`core/records/reply.mjs`）？前端长对话是否窗口切片渲染？事件广播是否去重并清理完结任务订阅？进程池与双 LRU 工作线是否有上限？ | `reply-test.mjs`、`compaction-test.mjs`、`threads-test.mjs`、`packages/web/test/web.test.ts`、`scripts/bench.mjs` | 严格受 `maxProcesses()` 与双 LRU（15 命名 / 20 临时）限制；订阅去重无双倍刷新；`GET /api/receipts` P95 `< 16 ms`、错误率 `0%` |
 
-### 3.2 闭环代码审核记录（十份实证）
+### 3.2 闭环代码审核记录（十二份实证）
 
 | # | 用什么手段查 | 查了什么 | 怎么判的 | 发现与闭环结果 |
 | --- | --- | --- | --- | --- |
@@ -58,7 +58,9 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
 | **07** | Batch 1 回归与多端实测（PR #22） | 驱动兼容性、第三方渠道协议探测、`fanout`、升级时序与空闲定时器 | 覆盖 `claude`/`dsh`/`mcode`/`opencode`/`pi` 驱动、协议降级与升级回归 | 补齐 OpenAI `/responses` 与 `max_completion_tokens` 预检兼容、修复 `hbus upgrade` 先重启旧守护进程再执行新 `init` 防协议错配覆盖技能、修正 `fanout` 与空闲回收边界缺陷 |
 | **08** | Batch 2 易用性与状态一致性加固（PR #23） | CLI 工作线/历史/队列/角色管理补齐、渠道删除解绑、离线日志与 Web SSE 重连 | 新增 `cli-test.mjs`、`threads-test.mjs`、`api-test.mjs` 对应回归全绿 | 新增 `hbus thread`（后统一收口 `recover`/`transcript`/`queue`）、`role add|save|remove`（支持 `.md` 一键导入）及 `--native`；实现 `providerDetached` 安全解绑并提示重选；支持守护进程停机时离线读 `hbus logs`；补齐端口占用友好提示与缺 `web/dist` 的 `503` 构建指引；修复 Web SSE 断线重连后状态同步 |
 | **09** | Layer 2 上游重连观测与有界自愈（PR #24） | `codex` 等上游频繁静默重连导致长耗时挂起且外界不可见 | `run-tracker-test.mjs`、`nudge-test.mjs`、`cli-test.mjs` 全绿 | 在 `RunTracker` 解析 ACP `session_info_update` 重连告警并透传至 `hbus ps` / `hbus tail` / Web `ChatHeader`（`reconnecting` 阶段与重连次数）；新增 `AGENTD_MAX_UPSTREAM_RETRIES`（默认 `3`）熔断器与有界重启重挂自愈（网络/上游重连上限 2 次、静默卡死上限 1 次） |
-| **10** | Batch 3 全面加固、日志有界化与视觉/发版对齐（`feat/batch3-hardening-and-polish`） | 日志增长治理、11 端技能分发、蓝图蓝视觉统一、驱动版本巡检与受管审计闭环 | 34 套核心单测 + 36 项后端测试 + 7 项前端单测 + 安全门禁全绿 | 落地 `agentd.log` 5 MB 启动轮转与 512 KB 有界尾读；技能分发扩至 11 端（补 `dsh`/`mcode` 并全面尊重自定义主目录环境变量）；Web 仪表盘配色统一为蓝图蓝（`#2b6cb0`/`#63b3ed`）并清理残留陶土色与死代码；新增 `npm run release:drivers` 与 `prepare --sync-drivers` 自动巡检/更新推荐 CLI 版本；补齐受管代理深度/环路/改配拒绝审计、`CODEX_PATH` 预检识别与 `pi` 适配器启动自检 |
+| **10** | Batch 3 全面加固、日志有界化与视觉/发版对齐（PR #25） | 日志增长治理、11 端技能分发、蓝图蓝视觉统一、驱动版本巡检与受管审计闭环 | 34 套核心单测 + 36 项后端测试 + 7 项前端单测 + 安全门禁全绿 | 落地 `agentd.log` 5 MB 启动轮转与 512 KB 有界尾读；技能分发扩至 11 端（补 `dsh`/`mcode` 并全面尊重自定义主目录环境变量）；Web 仪表盘配色统一为蓝图蓝（`#2b6cb0`/`#63b3ed`）并清理残留陶土色与死代码；新增 `npm run release:drivers` 与 `prepare --sync-drivers` 自动巡检/更新推荐 CLI 版本；补齐受管代理深度/环路/改配拒绝审计、`CODEX_PATH` 预检识别与 `pi` 适配器启动自检 |
+| **11** | 脚本拆分与命令行模块拆薄收敛（PR #27） | 发版脚本职责解耦、工作线顶层命令收口、角色 `.md` 导入与 1251 行单文件拆分 | `layers-test.mjs` + `ops-test.mjs` + 34 套单测 + 独立包校验全绿 | 将推荐驱动巡检拆出至 `scripts/release-drivers.mjs`；将 `recover`/`transcript`/`queue` 收口至 `hbus thread`；支持 `hbus role add --file <角色.md>` 自动解析 frontmatter/标题/文件名 ID；将 `cli/commands.mjs` 拆薄为 6 个平级模块 |
+| **12** | macOS 与 POSIX 跨平台四项修复（PR #26，社区贡献） | Unix 套接字 104 字节上限、APFS 大小写路径归一化、自定义 npm `--prefix` 升级与 POSIX `+x` 探测 | 新增 3 套跨平台回归（共 **37 套**核心单测），macOS / Windows / Linux 三端 CI 全绿 | 超长数据目录自动哈希回退短 socket 路径；优先 `realpathSync.native` 兼容大小写不敏感 APFS 卷；升级自动保留原安装前缀并用当前本地入口拉起重启/初始化；POSIX `findBinary` 校验 `X_OK` 执行权限并补齐 Windows `junction` 测试兼容 |
 
 ---
 
@@ -166,7 +168,7 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
   ```
 
 ### 6.2 持续集成流水线与提交号反查（`.github/workflows/ci.yml`）
-每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `npm run release:check` 校验全仓版本一致 → ③ `npm run check` 质量总门禁（安全门禁 + `drivers` + `preflight` + 全部 **34 套**核心单测）→ ④ `web` 类型检查、`web` **7 项**单元测试与 `backend` **36 项**网关接口测试 → ⑤ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑥ `docker compose -f docker/docker-compose.yml up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
+每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `npm run release:check` 校验全仓版本一致 → ③ `npm run check` 质量总门禁（安全门禁 + `drivers` + `preflight` + 全部 **37 套**核心单测）→ ④ `web` 类型检查、`web` **7 项**单元测试与 `backend` **36 项**网关接口测试 → ⑤ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑥ `docker compose -f docker/docker-compose.yml up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
 
 ### 6.3 运行观测指标与三段式告警验证
 观测指标由 `core/records/metrics.mjs` 聚合自 `receipts.jsonl`、`audit.jsonl` 与执行者池实时队列（`GET /api/metrics` 与 `GET /api/metrics?format=prom`），由 `security-audit-test.mjs` 常驻核验：
@@ -177,7 +179,7 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
 ### 6.4 本地验证命令与 3 分钟演示顺序
 - **同源验证命令**：
   - 安全门禁：`npm run check:security`（`make check-security`）
-  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **34 套**单元与契约套件）
+  - 质量总门禁：`npm run check`（`make check`，安全门禁 + `drivers` + `preflight` + `agentd` 全部 **37 套**单元与契约套件）
   - 前端与网关验证：`npm run typecheck -w @harness-bus/web`、`npm test -w @harness-bus/web`（**7 项**）、`npm run build -w @harness-bus/web`、`npm test -w @harness-bus/backend`（**36 项**）
   - 版本与驱动巡检：`npm run release:check`、`npm run release:drivers`
   - 本机体检与状态核验：`hbus doctor [--probe]` / `hbus list` / `hbus ps` / `hbus logs`
