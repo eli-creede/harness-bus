@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinary, prioritizeBinDirs, spawnCommandSpec } from '@harness-bus/drivers';
+import { dirname, join, resolve } from 'node:path';
+import { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findMissingPlatformDeps, prioritizeBinDirs, spawnCommandSpec } from '@harness-bus/drivers';
 import { compareVersions } from './version.mjs';
 
-export { binaryEnvKey, defaultBinDirs, findBinary };
+export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findMissingPlatformDeps };
 
 function isFileSafe(p) {
   if (!p) return false;
@@ -68,8 +68,8 @@ export function globalRoot(
     // On Windows npm is npm.cmd, which only a shell can start; one command string, so no argument is passed through the shell.
     const r =
       platform === 'win32'
-        ? spawn('npm.cmd root -g', [], { encoding: 'utf8', timeout: 20_000, shell: true, windowsHide: true })
-        : spawn('npm', ['root', '-g'], { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+        ? spawn('npm.cmd root -g', [], { encoding: 'utf8', timeout: 20_000, shell: true, windowsHide: true, env })
+        : spawn('npm', ['root', '-g'], { encoding: 'utf8', timeout: 20_000, windowsHide: true, env });
     const out = String(r.stdout ?? '').trim().split(/\r?\n/).pop();
     if (r.status === 0 && out && existsSync(out)) return out;
   } catch {
@@ -110,87 +110,12 @@ export function defaultRoots(
   return roots;
 }
 
-const OS_TOKENS = {
-  win32: ['win32', 'windows'],
-  darwin: ['darwin', 'macos'],
-  linux: ['linux', 'linuxmusl'],
-};
-
-const ALL_OS_RE = /(?:^|[-_/@])(win32|windows|darwin|macos|linuxmusl|linux)(?:$|[-_])/i;
-const ALL_ARCH_RE = /(?:^|[-_/@])(x64|arm64|ia32|amd64|aarch64|ppc64le|ppc64|riscv64|s390x|loong64|mips64el|mips64|arm|x86)(?:$|[-_])/i;
-
-function matchesCurrentPlatform(pkgName, platform, arch) {
-  const osMatch = ALL_OS_RE.exec(pkgName);
-  if (!osMatch) return false;
-  const wantOs = OS_TOKENS[platform] ?? [platform];
-  if (!wantOs.includes(osMatch[1].toLowerCase())) return false;
-  const archMatch = ALL_ARCH_RE.exec(pkgName);
-  if (!archMatch) return true;
-  const a = archMatch[1].toLowerCase();
-  const norm = a === 'amd64' ? 'x64' : a === 'aarch64' ? 'arm64' : a === 'x86' ? 'ia32' : a;
-  return norm === arch;
-}
-
 function readJsonSafe(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }
-}
-
-function realNodeModulesOf(dir) {
-  try {
-    const real = realpathSync(dir);
-    const parent = dirname(real);
-    const nm = basename(parent).startsWith('@') ? dirname(parent) : parent;
-    return nm ? [nm] : [];
-  } catch {
-    return [];
-  }
-}
-
-function isPkgPresent(pkgName, searchRoots) {
-  for (const r of searchRoots) {
-    if (r && existsSync(join(r, pkgName, 'package.json'))) return true;
-  }
-  return false;
-}
-
-export function findMissingPlatformDeps(pkgDir, rootDir = null, { platform = process.platform, arch = process.arch, env = process.env } = {}) {
-  const missing = [];
-  const checkOne = (dir, extraRoots) => {
-    const json = readJsonSafe(join(dir, 'package.json'));
-    if (!json || typeof json !== 'object') return json;
-    if (json.name === '@openai/codex' && (isFileSafe(env?.CODEX_PATH) || isFileSafe(env?.CODEX_BINARY_PATH))) {
-      return json;
-    }
-    const optKeys = Object.keys(json.optionalDependencies ?? {});
-    const platformKeys = optKeys.filter((k) => ALL_OS_RE.test(k));
-    if (platformKeys.length > 0) {
-      const wantKeys = platformKeys.filter((k) => matchesCurrentPlatform(k, platform, arch));
-      if (wantKeys.length > 0) {
-        const searchRoots = [...new Set([join(dir, 'node_modules'), ...realNodeModulesOf(dir), ...extraRoots].filter(Boolean))];
-        if (!wantKeys.some((k) => isPkgPresent(k, searchRoots))) {
-          missing.push(...wantKeys);
-        }
-      }
-    }
-    return json;
-  };
-
-  const pkgRealRoots = realNodeModulesOf(pkgDir);
-  const baseRoots = [...new Set([join(pkgDir, 'node_modules'), ...pkgRealRoots, rootDir].filter(Boolean))];
-  const top = checkOne(pkgDir, baseRoots);
-  if (top?.dependencies && typeof top.dependencies === 'object') {
-    for (const dep of Object.keys(top.dependencies)) {
-      const depDir = [join(pkgDir, 'node_modules', dep), ...pkgRealRoots.map((r) => join(r, dep)), rootDir ? join(rootDir, dep) : null].find(
-        (p) => p && existsSync(join(p, 'package.json')),
-      );
-      if (depDir) checkOne(depDir, [join(depDir, 'node_modules'), ...realNodeModulesOf(depDir), ...baseRoots]);
-    }
-  }
-  return [...new Set(missing)];
 }
 
 export function readPackage(root, name) {
@@ -242,13 +167,15 @@ export function readBinaryVersion(file, spawn = spawnSync, match = null) {
   try {
     const spec = spawnCommandSpec(file, ['--version']);
     const r = spawn(spec.cmd, spec.args, { encoding: 'utf8', timeout: 10_000, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
-    if (r.error || (r.status !== 0 && r.status !== undefined)) return null;
-    const text = `${r.stdout ?? ''}${r.status === 0 ? `\n${r.stderr ?? ''}` : ''}`;
+    const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
     if (match?.rejectVersionRe?.test(text)) return { rejected: true };
-    const m = text.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/);
+    if (r.error || (r.status !== 0 && r.status !== undefined)) {
+      return match?.rejectVersionRe ? { rejected: true } : null;
+    }
+    const m = text.match(/(?:^|[^0-9A-Za-z])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/i);
     return m ? m[1] : null;
   } catch {
-    return null;
+    return match?.rejectVersionRe ? { rejected: true } : null;
   }
 }
 
@@ -270,8 +197,9 @@ export function detectBinaries(wanted, dirs, { env = process.env, readVersion = 
     const envKey = binaryEnvKey(w.name);
     if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey);
     for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
-      const file = findBinary(d.path, w.name, platform);
-      if (file) push(file, d.label);
+      for (const file of findBinaries(d.path, w.name, platform)) {
+        push(file, d.label);
+      }
     }
     const exact = found.find((f) => f.version === w.version);
     const pick = exact ?? found[0] ?? null;

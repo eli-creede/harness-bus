@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ignoreAllowlist = process.argv.includes('--no-allowlist');
+const allowOffline = process.argv.includes('--allow-offline') || process.env.HARNESS_BUS_OFFLINE_AUDIT === '1';
 let failed = false;
 
 const SECRET_RULES = [
@@ -21,9 +22,15 @@ function walkFiles(dir) {
   const out = [];
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    const st = statSync(p);
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) out.push(...walkFiles(p));
-    else if (st.size <= 5 * 1024 * 1024 && !/\.(png|jpg|jpeg|gif|ico|woff2?|zip|pdf)$/i.test(name)) out.push(p);
+    else if (st.isFile() && st.size <= 5 * 1024 * 1024 && !/\.(png|jpg|jpeg|gif|ico|woff2?|zip|pdf)$/i.test(name)) out.push(p);
   }
   return out;
 }
@@ -64,12 +71,21 @@ for (const f of [...new Set([...tracked, ...distFiles])]) {
 console.log(`  ${distHits === 0 ? '✓' : '✗'} 扫描工作区与前端产物 …… ${distHits === 0 ? '通过（0 命中）' : `失败（${distHits} 命中）`}`);
 if (distHits > 0) failed = true;
 
+function collectRuntimeArtifactFiles(baseDir) {
+  if (!existsSync(baseDir)) return [];
+  const globalDir = join(baseDir, 'global');
+  const workspacesDir = join(baseDir, 'workspaces');
+  const globalFiles = walkFiles(globalDir).filter((f) => f.endsWith('.log') || /[\\/]audit\.jsonl$/i.test(f));
+  const wsFiles = walkFiles(workspacesDir).filter((f) => /\.(?:log|jsonl|md)$/i.test(f));
+  return [...globalFiles, ...wsFiles];
+}
+
 const dataDir = process.env.AGENTD_DATA_DIR ? resolve(process.env.AGENTD_DATA_DIR) : join(homedir(), '.harness-bus');
 const logFiles = [
   ...new Set([
     ...walkFiles(join(ROOT, 'logs')),
-    ...walkFiles(join(dataDir, 'global')).filter((f) => f.endsWith('.log')),
-    ...walkFiles(join(ROOT, 'packages', 'agentd', 'data', 'global')).filter((f) => f.endsWith('.log')),
+    ...collectRuntimeArtifactFiles(dataDir),
+    ...collectRuntimeArtifactFiles(join(ROOT, 'packages', 'agentd', 'data')),
   ]),
 ];
 let logHits = 0;
@@ -95,7 +111,7 @@ const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const auditProc = spawnSync(npmCmd, ['audit', '--json', '--registry=https://registry.npmjs.org'], {
   cwd: ROOT,
   encoding: 'utf8',
-  timeout: 8_000,
+  timeout: 15_000,
   shell: process.platform === 'win32',
 });
 
@@ -116,15 +132,21 @@ function semverLte(a, b) {
 }
 
 if (!vulns) {
-  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
-  const picoVer = lock.packages?.['node_modules/picomatch']?.version ?? '';
-  vulns = {};
-  if (picoVer && semverLte(picoVer, '4.0.7')) {
-    for (const pkg of ['picomatch', 'fdir', 'tinyglobby', 'vite', '@vitejs/plugin-react', '@tailwindcss/vite']) {
-      if (lock.packages?.[`node_modules/${pkg}`]) vulns[pkg] = { name: pkg, severity: 'high' };
+  if (!allowOffline) {
+    console.log('  ✗ 在线审计接口连接超时或受限；离线开发请显式传 --allow-offline 或设置 HARNESS_BUS_OFFLINE_AUDIT=1 进行离线基线核验');
+    failed = true;
+    vulns = {};
+  } else {
+    const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
+    const picoVer = lock.packages?.['node_modules/picomatch']?.version ?? '';
+    vulns = {};
+    if (picoVer && semverLte(picoVer, '4.0.7')) {
+      for (const pkg of ['picomatch', 'fdir', 'tinyglobby', 'vite', '@vitejs/plugin-react', '@tailwindcss/vite']) {
+        if (lock.packages?.[`node_modules/${pkg}`]) vulns[pkg] = { name: pkg, severity: 'high' };
+      }
     }
+    console.log('  ! 在线审计接口连接超时或受限，已按 --allow-offline 回退至 package-lock.json 离线基线核验');
   }
-  console.log('  ! 在线审计接口连接超时或受限，已自动回退至 package-lock.json 离线基线核验');
 }
 
 const highOrCritical = Object.values(vulns).filter((v) => v.severity === 'high' || v.severity === 'critical');

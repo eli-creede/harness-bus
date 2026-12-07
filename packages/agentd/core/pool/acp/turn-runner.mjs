@@ -75,9 +75,23 @@ async function restartProcessForRecovery(client, sessionId, cwd) {
   await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
 }
 
+function cancelledError(name) {
+  const err = new Error(`${name} cancelled`);
+  err.stopped = true;
+  err.kind = 'cancelled';
+  return err;
+}
+
+function assertNotCancelled(client, run) {
+  if (run?.cancelRequested || client._disposed || client._hardStopping) {
+    throw cancelledError(client.name);
+  }
+}
+
 async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt += 1) {
+    assertNotCancelled(client, run);
     try {
       return await client._request(
         'session/prompt',
@@ -86,6 +100,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
       );
     } catch (err) {
       lastErr = err;
+      if (run?.cancelRequested || client._disposed || client._hardStopping) throw err;
       if (!client.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message)) throw err;
       if (attempt === 3) {
         // Recover wedged turn lock (e.g. after a silent stall) by restarting once and reattaching the same session.
@@ -94,6 +109,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
           if (run) run.lockRecovered = true;
           log(`[${client.name}] session lock stayed wedged (${err.message}); restarting process and reattaching ${sid}`);
           await restartProcessForRecovery(client, sid, client.cwd);
+          assertNotCancelled(client, run);
           return await client._request(
             'session/prompt',
             { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
@@ -105,6 +121,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
       const waitMs = Math.min(1200 * 2 ** attempt, Math.max(60, Math.floor(timeoutMs / 4)));
       log(`[${client.name}] session still releasing lock (${err.message}); retrying in ${waitMs}ms (${attempt + 1}/3)`);
       await new Promise((r) => setTimeout(r, waitMs));
+      assertNotCancelled(client, run);
     }
   }
   throw lastErr;
@@ -241,7 +258,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
     while (client.openTools.size > 0 && client.child && client.run === run && !run.cancelRequested && Date.now() < settleDeadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
-    client.openTools.clear();
+    client.tracker.clearOpenTools(run);
     const settleMs = Number(process.env.AGENTD_NUDGE_SETTLE_MS ?? Math.min(600, Math.max(20, Math.floor(timeoutMs / 30))));
     if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
     if (!client.child || client.run !== run || run.cancelRequested) break;
@@ -337,12 +354,22 @@ function failTurn(client, run, err, meta) {
 }
 
 export async function executeTurn(client, jobId, text, opts) {
-  if (client._shuttingDown || client._disposed) {
+  if (client._disposed || client._hardStopping || (client._shuttingDown && !client._stopPromise)) {
     throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
       health: 'warn',
       text: 'the run was cancelled while stopping the process',
       neverStarted: true,
     });
+  }
+  if (client._stopPromise) {
+    await client._stopPromise.catch(() => {});
+    if (client._disposed || client._hardStopping || client._shuttingDown) {
+      throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
+        health: 'warn',
+        text: 'the run was cancelled while stopping the process',
+        neverStarted: true,
+      });
+    }
   }
   if (client.unstable) {
     const message =
@@ -354,6 +381,7 @@ export async function executeTurn(client, jobId, text, opts) {
   try {
     client.onRunStart?.({ jobId });
     await prepareTurn(client, run, opts);
+    assertNotCancelled(client, run);
     const res = await sendTurn(client, run, text, opts);
     return completeTurn(client, run, text, res, opts.meta);
   } catch (err) {

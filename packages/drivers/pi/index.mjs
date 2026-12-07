@@ -1,4 +1,4 @@
-import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, openCodeHeaders, packageDir } from '../shared/index.mjs';
 import { modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
@@ -45,12 +45,37 @@ export default {
     scope: 'process',
     apply({ provider, endpoint, model, dir, env = {} }) {
       const modelIds = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
-      const models = modelIds.map((id) => ({
-        id,
-        ...(provider.contexts?.[id] ? { contextWindow: provider.contexts[id] } : {}),
-        ...modelProfileFor(id, env.PI_CLI, provider.id),
-      }));
-      const modelsJson = { providers: { [provider.id]: { baseUrl: endpoint, api: 'openai-completions', apiKey: '$SCAFFOLD_PROVIDER_KEY', models } } };
+      const models = modelIds.map((id) => {
+        const profile = modelProfileFor(id, env.PI_CLI, provider.id);
+        const explicitCtx = Number(provider.contexts?.[id]);
+        const contextWindow =
+          Number.isFinite(explicitCtx) && explicitCtx >= 1000 ? Math.round(explicitCtx) : profile.contextWindow ?? null;
+        const effectiveCtx = contextWindow ?? 128000;
+        const maxTokens =
+          profile.maxTokens != null
+            ? profile.maxTokens > effectiveCtx
+              ? Math.max(1000, Math.floor(effectiveCtx / 2))
+              : profile.maxTokens
+            : undefined;
+        return {
+          id,
+          ...profile,
+          ...(contextWindow ? { contextWindow } : {}),
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
+        };
+      });
+      const extraHeaders = openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`);
+      const modelsJson = {
+        providers: {
+          [provider.id]: {
+            baseUrl: endpoint,
+            api: 'openai-completions',
+            apiKey: '$SCAFFOLD_PROVIDER_KEY',
+            ...(Object.keys(extraHeaders).length ? { headers: extraHeaders } : {}),
+            models,
+          },
+        },
+      };
       const exact = model ? model : null;
       const settings = { defaultProvider: provider.id, ...(exact ? { defaultModel: exact } : {}) };
       return {

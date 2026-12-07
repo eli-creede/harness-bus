@@ -236,13 +236,17 @@ async function executeRun(params, sock) {
   let effectiveCwd;
   if (resolvedMeta) {
     effectiveCwd = resolvedMeta.cwd;
-  } else if (cwd) {
-    if (found) {
-      const baseCwd = threads.resolveInside(found.ws.root, cwd);
-      effectiveCwd = dir ? threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir))) : baseCwd;
+  } else if (found) {
+    // A thread stays anchored to the directory where it was created unless `dir` is explicitly given.
+    const boundCwd = threads.resolveInside(found.ws.root, found.th.dir || '.');
+    if (dir !== undefined && dir !== null && String(dir).trim() !== '') {
+      const baseCwd = cwd ? threads.resolveInside(found.ws.root, cwd) : found.ws.root;
+      effectiveCwd = threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir)));
     } else {
-      effectiveCwd = cwd;
+      effectiveCwd = boundCwd;
     }
+  } else if (cwd) {
+    effectiveCwd = cwd;
   }
   const taskId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const task = {

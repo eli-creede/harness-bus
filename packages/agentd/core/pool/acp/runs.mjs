@@ -112,7 +112,7 @@ export class RunLog {
     const run = jobId ? this.jobs.get(jobId) : this.run ?? [...this.jobs.values()].pop();
     if (!run) return null;
     const now = Date.now();
-    const openRecs = !run.endedAt ? (run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
+    const openRecs = !run.endedAt && (run.openToolCount ?? 0) > 0 ? (run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
     const oldestOpen = openRecs[0] ?? null;
     const openToolMs = oldestOpen?.startedAt ? Math.max(0, now - oldestOpen.startedAt) : 0;
     const openToolSummary = oldestOpen

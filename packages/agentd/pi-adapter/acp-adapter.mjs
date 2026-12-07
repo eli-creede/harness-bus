@@ -143,6 +143,11 @@ class AdapterPi extends PiRpc {
     if (rec.type === 'message_end' && rec.message?.role === 'assistant') {
       this.modelError = rec.message.stopReason === 'error' ? String(rec.message.errorMessage || 'the model call failed') : null;
     }
+    if (rec.type === 'agent_settled' && rec.failure && !this.modelError) {
+      const f = rec.failure;
+      const detail = typeof f === 'string' ? f : f.message || f.reason || f.kind || 'incomplete turn';
+      this.modelError = String(detail);
+    }
     if (
       this.eventListeners.length &&
       (rec.type === 'tool_execution_start' ||
@@ -387,6 +392,10 @@ async function handle(method, params, id) {
         .join('')
         .trim();
       await ensureSession(sid);
+      if (cancelling.delete(sid)) {
+        reply(id, { stopReason: 'cancelled' });
+        return;
+      }
 
       const onText = (delta) => emitChunk(sid, delta);
       rpc.textListeners.push(onText);
@@ -411,9 +420,10 @@ async function handle(method, params, id) {
       const onEvent = (rec) => emitActivity(sid, rec);
       rpc.eventListeners.push(onEvent);
 
+      let settled = null;
       try {
         rpc.modelError = null;
-        const settled = rpc.waitSettled(0);
+        settled = rpc.waitSettled(0);
         settled.catch(() => {}); // if pi dies before the command is answered, the failure surfaces there, not as an unhandled rejection
         const r = await rpc.command('prompt', { message: text });
         if (r?.disposition === 'handled') settled.cancel?.();
@@ -438,6 +448,7 @@ async function handle(method, params, id) {
         }
         reply(id, { stopReason: cancelling.delete(sid) ? 'cancelled' : 'end_turn' });
       } finally {
+        settled?.cancel?.();
         const i = rpc.textListeners.indexOf(onText);
         if (i >= 0) rpc.textListeners.splice(i, 1);
         const j = rpc.eventListeners.indexOf(onEvent);

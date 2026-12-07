@@ -8,8 +8,35 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 export const PI_ADAPTER_PATH = join(ROOT, 'pi-adapter', 'acp-adapter.mjs');
 
+function brokenInfoFor(driver, install) {
+  if (typeof install?.broken !== 'function') return null;
+  const pkgs = [];
+  const deps = [];
+  for (const p of driver.packages ?? []) {
+    const info = install.broken(p.name);
+    if (info?.missingPlatformDeps?.length) {
+      pkgs.push(p.name);
+      deps.push(...info.missingPlatformDeps);
+    }
+  }
+  const missingPlatformDeps = [...new Set(deps)];
+  if (!missingPlatformDeps.length) return null;
+  return {
+    missingPlatformDeps,
+    hint: `缺少当前平台原生可选依赖 (${missingPlatformDeps.join(', ')})，请重新安装 ${pkgs.join(' ')}（勿使用 --omit=optional）`,
+  };
+}
+
 function specFor(driver) {
-  const launch = () => driver.launch(currentInstall(), { piAdapterPath: PI_ADAPTER_PATH });
+  const launch = () => {
+    const install = currentInstall();
+    const res = driver.launch(install, { piAdapterPath: PI_ADAPTER_PATH });
+    if (res?.missing?.length) {
+      const broken = brokenInfoFor(driver, install);
+      if (broken) return { ...res, brokenHint: broken.hint, missingPlatformDeps: broken.missingPlatformDeps };
+    }
+    return res;
+  };
   return {
     type: driver.type,
     label: driver.label,
@@ -66,10 +93,13 @@ export function cliAvailability(install = currentInstall()) {
     const driver = getDriver(t);
     const l = driver.launch(install, { piAdapterPath: PI_ADAPTER_PATH });
     const missing = Array.isArray(l?.missing) ? l.missing : [];
+    const broken = missing.length > 0 ? brokenInfoFor(driver, install) : null;
     return {
       type: t,
       label: driver.label,
       installed: missing.length === 0,
+      broken: Boolean(broken),
+      ...(broken ? { missingPlatformDeps: broken.missingPlatformDeps, brokenHint: broken.hint } : {}),
       missing,
       authHint: driver.authHint ?? null,
     };

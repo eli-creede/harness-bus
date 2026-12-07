@@ -27,6 +27,8 @@ export class AcpClient {
     this.lastActive = Date.now();
     this.stopping = false;
     this._shuttingDown = false;
+    this._hardStopping = false;
+    this._stopPromise = null;
     this._disposed = false;
     this._shutdownGen = 0;
     this._initializing = false;
@@ -365,11 +367,22 @@ export class AcpClient {
       if (this.line.cancelWaiting(jobId)) return { cancelled: true, jobId, queued: true };
       if (this.run?.jobId !== jobId) return { cancelled: false, jobId, reason: 'not running: it is over, or unknown' };
     }
-    if (!this.sessionId) return { cancelled: false, reason: 'no active session' };
-    this._write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
     const run = this.run;
+    if (run) run.cancelRequested = true;
+    if (!this.sessionId) {
+      if (!run) return { cancelled: false, reason: 'no active session' };
+      if (this.child) {
+        this.transport.abandon(() => {
+          const err = new Error(`${this.name} cancelled during startup`);
+          err.stopped = true;
+          err.kind = 'cancelled';
+          return err;
+        });
+      }
+      return { cancelled: true, jobId: run.jobId, startup: true };
+    }
+    this._write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
     if (run) {
-      run.cancelRequested = true;
       const t = setTimeout(() => {
         if (this.run === run) this._forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`);
       }, CANCEL_GRACE_MS);

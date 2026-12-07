@@ -49,6 +49,9 @@ function readStepEndpointInfo(opts = {}) {
 
   let defaultProvider = String(env.STEP_PROVIDER ?? '').trim() || null;
   let defaultModel = String(env.STEP_MODEL ?? '').trim() || null;
+  if (!defaultProvider && defaultModel && defaultModel.includes('/')) {
+    defaultProvider = defaultModel.slice(0, defaultModel.indexOf('/')).trim() || null;
+  }
 
   if (existsSync(cfgFile)) {
     try {
@@ -85,7 +88,8 @@ function readStepEndpointInfo(opts = {}) {
   const isCustomProvider = Boolean(defaultProvider && !/^step$/i.test(defaultProvider));
   const isCustomUrl = Boolean(baseUrl && !OFFICIAL_STEP_RE.test(baseUrl));
   if (!isCustomProvider && !isCustomUrl) return { mode: 'official' };
-  const modelName = defaultModel && defaultModel.includes('/') ? defaultModel.split('/').slice(1).join('/') : defaultModel;
+  const prefix = defaultProvider ? `${defaultProvider}/` : '';
+  const modelName = defaultModel && prefix && defaultModel.startsWith(prefix) ? defaultModel.slice(prefix.length) : defaultModel;
   return {
     mode: 'custom',
     ...(baseUrl ? { baseUrl } : {}),
@@ -98,6 +102,7 @@ function compatFor(modelId, isAnthropic) {
   const s = String(modelId ?? '');
   if (/deepseek/i.test(s)) {
     return {
+      supportsStore: false,
       supportsDeveloperRole: false,
       maxTokensField: 'max_tokens',
       thinkingFormat: 'deepseek',
@@ -105,22 +110,24 @@ function compatFor(modelId, isAnthropic) {
     };
   }
   if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+    const noEffort = /(?:^|[\/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[\/_:-])/i.test(s);
     return {
       supportsStore: false,
       supportsDeveloperRole: false,
       maxTokensField: 'max_tokens',
       thinkingFormat: 'zai',
-      supportsReasoningEffort: true,
+      supportsReasoningEffort: !noEffort,
     };
   }
   if (/qwen|qwq/i.test(s)) {
     return {
+      supportsStore: false,
       supportsDeveloperRole: false,
       maxTokensField: 'max_tokens',
       thinkingFormat: 'qwen',
     };
   }
-  return { supportsDeveloperRole: false };
+  return { supportsStore: false, supportsDeveloperRole: false };
 }
 
 export default {
@@ -201,6 +208,7 @@ export default {
         return {
           id,
           reasoning: true,
+          thinkingLevelMap: { minimal: null, max: 'max' },
           contextWindow,
           maxTokens,
           ...(compat ? { compat } : {}),

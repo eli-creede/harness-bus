@@ -166,9 +166,13 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
     mkdirSync(qoderPkg, { recursive: true });
     writeFileSync(join(qoderPkg, 'package.json'), JSON.stringify({ name: '@qoder-ai/qodercli', version: '1.1.105' }), 'utf8');
     const grokBin = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
-    const stepBin = join(binDir, process.platform === 'win32' ? 'step.exe' : 'step');
+    const stepBin = join(binDir, process.platform === 'win32' ? 'step.cmd' : 'step');
     writeFileSync(grokBin, '', 'utf8');
-    writeFileSync(stepBin, '', 'utf8');
+    writeFileSync(
+      stepBin,
+      process.platform === 'win32' ? '@echo off\r\necho step 0.1.9\r\n' : '#!/bin/sh\necho "step 0.1.9"\n',
+      'utf8',
+    );
     if (process.platform !== 'win32') {
       chmodSync(grokBin, 0o755);
       chmodSync(stepBin, 0o755);

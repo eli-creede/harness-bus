@@ -1139,5 +1139,129 @@ if (process.platform !== 'win32') {
   }
 }
 
+{
+  // Batch 2 #10: stepcode slash-containing model IDs, STEP_MODEL-only provider inference, and compat fields
+  const scDir = mkdtempSync(join(tmpdir(), 'drivers-sc-b2-'));
+  try {
+    writeFileSync(
+      join(scDir, 'config.toml'),
+      'defaultProvider = "openrouter"\ndefaultModel = "anthropic/claude-sonnet-4"\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(scDir, 'models.json'),
+      JSON.stringify({ providers: { openrouter: { baseUrl: 'https://openrouter.ai/api/v1' }, myproxy: { baseUrl: 'https://proxy.example/v1' } } }),
+      'utf8',
+    );
+    const infoSlash = getDriver('stepcode').endpointInfo({ root: scDir, env: {} });
+    check(
+      'stepcode: endpointInfo preserves slash-containing defaultModel when defaultProvider is separate',
+      infoSlash.mode === 'custom' && infoSlash.models?.default === 'anthropic/claude-sonnet-4' && infoSlash.baseUrl === 'https://openrouter.ai/api/v1',
+      JSON.stringify(infoSlash),
+    );
+    const infoEnvOnly = getDriver('stepcode').endpointInfo({ root: scDir, env: { STEP_MODEL: 'myproxy/deepseek-ai/DeepSeek-V3' } });
+    check(
+      'stepcode: endpointInfo infers defaultProvider from STEP_MODEL and strips only matching provider prefix',
+      infoEnvOnly.mode === 'custom' && infoEnvOnly.baseUrl === 'https://proxy.example/v1' && infoEnvOnly.models?.default === 'deepseek-ai/DeepSeek-V3',
+      JSON.stringify(infoEnvOnly),
+    );
+
+    const scApplied = getDriver('stepcode').provider.apply({
+      provider: { ...P, models: ['deepseek-v4', 'glm-4.7', 'glm-5-turbo', 'glm-5', 'qwen3-coder'] },
+      endpoint: 'https://relay.example/v1',
+      model: 'glm-4.7',
+      dir: scDir,
+    });
+    const scModels = JSON.parse(scApplied.files.find((f) => f.name === 'models.json').content).providers.mm.models;
+    const ds = scModels.find((m) => m.id === 'deepseek-v4');
+    const g47 = scModels.find((m) => m.id === 'glm-4.7');
+    const g5t = scModels.find((m) => m.id === 'glm-5-turbo');
+    const g5 = scModels.find((m) => m.id === 'glm-5');
+    check(
+      'stepcode: custom models include thinkingLevelMap, supportsStore:false, and disable reasoning_effort on glm-4.7/glm-5-turbo',
+      ds?.compat?.supportsStore === false &&
+        g47?.compat?.supportsReasoningEffort === false &&
+        g5t?.compat?.supportsReasoningEffort === false &&
+        g5?.compat?.supportsReasoningEffort === true &&
+        g5?.thinkingLevelMap?.max === 'max',
+      JSON.stringify({ ds, g47, g5t, g5 }),
+    );
+  } finally {
+    rmSync(scDir, { recursive: true, force: true });
+  }
+
+  // Batch 2 #11: pi first-party catalog wins for supportsReasoningEffort:false, clamps maxTokens <= contextWindow, and adds openCodeHeaders
+  const piB2 = mkdtempSync(join(tmpdir(), 'drivers-pi-b2-'));
+  try {
+    const scopeDir = join(piB2, 'node_modules', '@earendil-works');
+    const piCliFile = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+    const dataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+    mkdirSync(join(scopeDir, 'pi-coding-agent', 'dist', 'bundle'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(piCliFile, '// fake');
+    writeFileSync(
+      join(dataDir, 'zai.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'glm-4.7': { id: 'glm-4.7', reasoning: true, contextWindow: 128000, maxTokens: 32768, compat: { thinkingFormat: 'zai', supportsReasoningEffort: false } },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dataDir, 'deepseek.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'deepseek-v4-mega': { id: 'deepseek-v4-mega', reasoning: true, maxTokens: 384000, compat: { thinkingFormat: 'deepseek' } },
+        },
+      }),
+    );
+    const applied = getDriver('pi').provider.apply({
+      provider: { ...P, models: ['glm-4.7', 'deepseek-v4-mega'], contexts: { 'deepseek-v4-mega': 64000 } },
+      endpoint: 'https://opencode.ai/zen/v1',
+      model: 'glm-4.7',
+      dir: piB2,
+      env: { PI_CLI: piCliFile },
+    });
+    const provObj = JSON.parse(applied.files.find((f) => f.name === 'models.json').content).providers.mm;
+    const g47 = provObj.models.find((m) => m.id === 'glm-4.7');
+    const dsMega = provObj.models.find((m) => m.id === 'deepseek-v4-mega');
+    check(
+      'pi: preserves first-party supportsReasoningEffort:false, clamps maxTokens <= contextWindow, and emits openCodeHeaders',
+      g47?.compat?.supportsReasoningEffort === false &&
+        dsMega?.contextWindow === 64000 &&
+        dsMega?.maxTokens === 32000 &&
+        typeof provObj.headers?.['x-opencode-session'] === 'string',
+      JSON.stringify({ g47, dsMega, headers: provObj.headers }),
+    );
+  } finally {
+    rmSync(piB2, { recursive: true, force: true });
+  }
+
+  // Batch 2 #12: Windows PATH quote stripping + platform delimiter + same-dir multi-extension fallback (.exe -> .cmd/.bat)
+  const quotedWinDirs = defaultBinDirs({ PATH: '"C:\\Program Files\\Tools";"D:\\Bin"', USERPROFILE: 'C:\\Users\\u' }, 'win32').map((d) => d.path);
+  check(
+    'bin: defaultBinDirs strips Windows PATH quotes and splits by platform delimiter',
+    quotedWinDirs.includes('C:\\Program Files\\Tools') && quotedWinDirs.includes('D:\\Bin'),
+    JSON.stringify(quotedWinDirs),
+  );
+  const sameDir = mkdtempSync(join(tmpdir(), 'drivers-win-same-dir-'));
+  try {
+    const exeFile = join(sameDir, 'step.exe');
+    const batFile = join(sameDir, 'step.bat');
+    writeFileSync(exeFile, 'fake exe');
+    writeFileSync(batFile, '@echo off\r\n');
+    const fallbackPicked = findBinaryInDirs('step', [{ path: sameDir }], 'win32', {
+      filter: (f) => !f.endsWith('.exe'),
+    });
+    check(
+      'bin: findBinaryInDirs checks remaining Windows extensions (.cmd/.bat) in same dir when .exe is rejected',
+      fallbackPicked === batFile,
+      String(fallbackPicked),
+    );
+  } finally {
+    rmSync(sameDir, { recursive: true, force: true });
+  }
+}
+
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

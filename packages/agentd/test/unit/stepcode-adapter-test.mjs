@@ -180,6 +180,11 @@ rl.on('line', async (line) => {
   } else if (msg.type === 'prompt') {
     ok();
     out({ type: 'agent_start' });
+    if (msg.message === 'fail-settled') {
+      out({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
+      out({ type: 'agent_settled', failure: { kind: 'incomplete_turn', reason: 'no_visible_output', message: 'model produced no visible output' } });
+      return;
+    }
     const confirmResp = await askUi({ id: 'ui-confirm-1', method: 'confirm', title: 'Approve run_command', message: 'echo ok' });
     const inputResp = await askUi({ id: 'ui-input-1', method: 'input', title: 'Optional note' });
     out({ type: 'tool_execution_start', toolCallId: 'tc-1', toolName: 'read_file', args: { path: 'a.txt' } });
@@ -316,6 +321,13 @@ rl.on('line', async (line) => {
 
       const compactRes = await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: '/compact' }] });
       check('adapter handles /compact passthrough cleanly', compactRes?.result?.stopReason === 'end_turn', JSON.stringify(compactRes));
+
+      const settledFail = await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'fail-settled' }] });
+      check(
+        'adapter surfaces agent_settled.failure instead of returning empty end_turn',
+        Boolean(settledFail?.error?.message) && /model produced no visible output/i.test(settledFail.error.message),
+        JSON.stringify(settledFail),
+      );
     } finally {
       await c.close();
     }
