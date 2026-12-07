@@ -300,6 +300,9 @@ Usage:
   node scripts/release.mjs --check
       Verify root, all workspace packages, package-lock.json, and CLI fallback version match.
 
+  node scripts/release.mjs verify-bundle [version]
+      Verify dist-pkg bundle contents, versions, and CLI entry point smoke test.
+
   node scripts/release.mjs notes <version> [--out <file>]
       Generate a ~200-char Chinese annotated tag notes draft from commits since the previous v* tag.
 
@@ -342,6 +345,24 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       console.error(`  - ${m.location}: expected ${m.expected}, got ${m.actual}`);
     }
     process.exit(1);
+  }
+
+  if (cmd === 'verify-bundle') {
+    const expectedVersion = positionals[1] || JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+    const bundle = verifyReleaseBundle(root, expectedVersion);
+    if (!bundle.ok) {
+      console.error('✗ 发版产物校验失败：');
+      for (const err of bundle.errors) console.error(`  - ${err}`);
+      process.exit(1);
+    }
+    const cliEntry = join(root, 'dist-pkg', 'bin', 'hbus.mjs');
+    const smoke = spawnSync(process.execPath, [cliEntry, '--version'], { cwd: root, encoding: 'utf8' });
+    if (smoke.status !== 0 || !String(smoke.stdout ?? '').includes(expectedVersion)) {
+      console.error(`✗ dist-pkg CLI 冒烟校验失败 (exit=${smoke.status ?? 1}): ${(smoke.stderr || smoke.stdout || '').trim()}`);
+      process.exit(1);
+    }
+    console.log(`✓ dist-pkg 产物与 CLI 冒烟校验通过 (${PACKAGE_NAME}@${expectedVersion})`);
+    return;
   }
 
   if (cmd === 'notes') {
@@ -406,6 +427,14 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
     }
 
+    if (wantTag && !wantCommit && !dryRun) {
+      const preview = syncVersions(root, targetVersion, { dryRun: true });
+      if (preview.changedFiles.length > 0 || flags['sync-drivers']) {
+        console.error('✗ 检测到版本或驱动文件将发生变更，不能在不传 --commit 的情况下单独使用 --tag（否则标签会打在旧版本提交上）。请同时传 --commit，或先提交版本变更后再打标签。');
+        process.exit(1);
+      }
+    }
+
     let driverChangedFiles = [];
     if (flags['sync-drivers'] || (!dryRun && !flags['skip-driver-check'])) {
       try {
@@ -433,6 +462,11 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       `${dryRun ? '[dry-run] ' : ''}Version sync: ${syncRes.fromVersion} -> ${syncRes.toVersion} (${allChangedFiles.length} files)`,
     );
     for (const f of allChangedFiles) console.log(`  - ${f}`);
+
+    if (wantTag && !wantCommit && allChangedFiles.length > 0) {
+      console.error('✗ 检测到版本或驱动文件发生变更，不能在不传 --commit 的情况下单独使用 --tag（否则标签会打在旧版本提交上）。请同时传 --commit，或先提交版本变更后再打标签。');
+      process.exit(1);
+    }
 
     if (dryRun) {
       console.log('\n[dry-run] 未写入文件，未执行门禁与 Git 操作。');
@@ -477,6 +511,16 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     if (wantTag) {
+      const headPkgRaw = gitText(root, ['show', 'HEAD:package.json'], { allowFail: true });
+      let headVersion = null;
+      try {
+        headVersion = JSON.parse(headPkgRaw).version;
+      } catch {
+      }
+      if (headVersion !== targetVersion) {
+        console.error(`✗ HEAD 的 package.json 版本为 "${headVersion ?? 'unknown'}"，与待打标签版本 "${targetVersion}" 不一致，已中止打标签。`);
+        process.exit(1);
+      }
       const tmpDir = mkdtempSync(join(tmpdir(), 'hbus-tag-'));
       try {
         const noteFile = join(tmpDir, 'tag-notes.txt');

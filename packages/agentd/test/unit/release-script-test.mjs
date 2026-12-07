@@ -140,6 +140,53 @@ try {
 
   const draft = buildTagNotesTemplate('0.2.2', ['ci: add idempotent publish check', 'chore: add release helper']);
   check('tag notes template matches Harness Bus annotated tag style', draft.includes('Harness Bus v0.2.2') && draft.includes('- ci: add idempotent publish check'));
+
+  // Batch 3 #8: anchored multi-package driver version replacement + prerelease boundary safety
+  mkdirSync(join(tmp, 'packages', 'drivers', 'multi'), { recursive: true });
+  const multiDrvFile = join(tmp, 'packages', 'drivers', 'multi', 'index.mjs');
+  writeFileSync(
+    multiDrvFile,
+    [
+      "const ADAPTER = '@demo/adapter';",
+      "const CLI = '@demo/cli';",
+      'export default {',
+      "  packages: [{ name: ADAPTER, version: '0.2.2' }, { name: CLI, version: '2.1.0' }],",
+      "  verified: { on: '2026-11-01', note: 'checked on adapter 0.2.2 with Demo CLI 2.1.0 (earlier 0.2.2-rc.5)' },",
+      '};',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  syncDriverVersions(
+    tmp,
+    [
+      { file: 'packages/drivers/multi/index.mjs', name: '@demo/adapter', version: '0.2.2', latest: '0.2.3' },
+      { file: 'packages/drivers/multi/index.mjs', name: '@demo/cli', version: '2.1.0', latest: '2.2.0' },
+    ],
+    { dryRun: false, date: '2026-12-08' },
+  );
+  const multiAfter = readFileSync(multiDrvFile, 'utf8');
+  check(
+    'syncDriverVersions anchors replacements by package name, updates dual-version note, and does not corrupt prerelease versions',
+    multiAfter.includes("{ name: ADAPTER, version: '0.2.3' }") &&
+      multiAfter.includes("{ name: CLI, version: '2.2.0' }") &&
+      multiAfter.includes('on adapter 0.2.3 with Demo CLI 2.2.0 (earlier 0.2.2-rc.5)'),
+    multiAfter,
+  );
+
+  // Batch 3 #8 & #9: release.mjs forbids --tag without --commit on pending version bumps; CI/publish run release:build + verify-bundle
+  const relSrc = readFileSync(join(REPO_ROOT, 'scripts', 'release.mjs'), 'utf8');
+  const ciSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const pubSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
+  check(
+    'release.mjs guards --tag without --commit and HEAD version match; ci.yml and publish.yml verify standalone release bundle',
+    relSrc.includes('if (wantTag && !wantCommit && !dryRun)') &&
+      relSrc.includes("gitText(root, ['show', 'HEAD:package.json']") &&
+      ciSrc.includes('npm run release:build') &&
+      ciSrc.includes('verify-bundle') &&
+      pubSrc.includes('verify-bundle'),
+    'missing release/CI guards',
+  );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

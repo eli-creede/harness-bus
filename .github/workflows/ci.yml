@@ -40,6 +40,11 @@ jobs:
           npm test -w @harness-bus/web
           npm test -w @harness-bus/backend
 
+      - name: Build and verify standalone release package
+        run: |
+          npm run release:build
+          node scripts/release.mjs verify-bundle
+
       - name: Build multi-stage Docker image tagged with commit SHA
         run: |
           docker build -f docker/Dockerfile --build-arg GIT_SHA=${{ github.sha }} -t harness-bus:${{ github.sha }} .
