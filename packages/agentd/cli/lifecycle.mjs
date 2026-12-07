@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, withDaemon } from './common.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
-import { PACKAGE_NAME, checkForUpdate, writeUpdateCache } from './update.mjs';
+import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
 function checkTcpPortOpen(port, host = '127.0.0.1', timeoutMs = 400) {
   return new Promise((resolveOpen) => {
@@ -322,7 +322,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
 
     io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const inst = spawnSync(npmBin, ['install', '-g', `${PACKAGE_NAME}@${target}`], {
+    const installPrefix = detectInstallPrefix(MONO_ROOT);
+    const inst = spawnSync(npmBin, buildUpgradeNpmArgs(target, { installPrefix }), {
       stdio: 'inherit',
       shell: process.platform === 'win32',
       env: process.env,
@@ -339,21 +340,24 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       }
     }
 
-    const hbusBin = process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
+    const localHbusEntry = join(AGENTD_ROOT, 'cli', 'hbus.mjs');
+    const useLocalHbusEntry = existsSync(localHbusEntry);
+    const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
+    const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
     if (daemonWasRunning) {
-      spawnSync(hbusBin, ['restart'], {
+      spawnSync(hbusBin, [...hbusEntryArgs, 'restart'], {
         stdio: 'inherit',
-        shell: process.platform === 'win32',
+        shell: !useLocalHbusEntry && process.platform === 'win32',
         env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
       });
     }
 
     const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
-    const initRun = spawnSync(hbusBin, initArgs, {
+    const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs], {
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: !useLocalHbusEntry && process.platform === 'win32',
       env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
     });
     // Only fall back to in-process installSkills if the newly installed binary itself could not be spawned;

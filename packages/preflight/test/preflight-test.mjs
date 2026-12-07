@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,10 @@ const agyExe = join(binDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
 const grokExe = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
 writeFileSync(agyExe, '');
 writeFileSync(grokExe, '');
+if (process.platform !== 'win32') {
+  chmodSync(agyExe, 0o755);
+  chmodSync(grokExe, 0o755);
+}
 const binVerByName = Object.fromEntries(wantedBins.map((b) => [b.name, b.version]));
 const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], {
   env: {},

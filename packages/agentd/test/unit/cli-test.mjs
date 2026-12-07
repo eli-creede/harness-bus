@@ -91,8 +91,8 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   // Batch 1 #9: upgrade restarts daemon before running new init and only falls back to in-process installSkills on spawn error
   const lifecycleSrc = readFileSync(join(ROOT, 'cli', 'lifecycle.mjs'), 'utf8');
   const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
-  const restartIdx = upgBlock.indexOf("spawnSync(hbusBin, ['restart']");
-  const initIdx = upgBlock.indexOf("const initRun = spawnSync(hbusBin, initArgs");
+  const restartIdx = upgBlock.indexOf("spawnSync(hbusBin, [...hbusEntryArgs, 'restart']");
+  const initIdx = upgBlock.indexOf("const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs]");
   check(
     'Batch 1 #9: hbus upgrade restarts daemon before running new init and avoids old-process skill downgrade on protocol error',
     restartIdx > 0 && initIdx > restartIdx && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
