@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { dirname } from 'node:path';
 import { atomicWriteJson } from '../core/base/index.mjs';
@@ -53,6 +53,35 @@ function probeUnixSocket(pipe, timeoutMs = 500) {
     sock.once('connect', () => finish(true));
     sock.on('error', () => finish(false));
   });
+}
+
+function probeTcpEndpoint(host, port, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host, port });
+    let settled = false;
+    const finish = (alive) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(alive);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    sock.once('connect', () => finish(true));
+    sock.on('error', () => finish(false));
+  });
+}
+
+function readLiveTcpEndpoint(endpointFile) {
+  if (!endpointFile) return null;
+  try {
+    const ep = JSON.parse(readFileSync(endpointFile, 'utf8'));
+    if (ep?.transport === 'tcp' && ep.host && Number.isInteger(ep.port) && ep.port > 0) {
+      return { host: ep.host, port: ep.port };
+    }
+  } catch {
+  }
+  return null;
 }
 
 function tryAcquireLock(lockPath) {
@@ -256,7 +285,36 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
     }
     mkdirSync(dirname(pipe), { recursive: true });
   }
-  listen();
+  if (isTcp && port === 0 && endpointFile) {
+    mkdirSync(dirname(endpointFile), { recursive: true });
+    const lockPath = `${endpointFile}.lock`;
+    (async () => {
+      const acquired = await acquireRecoveryLock(lockPath);
+      if (!acquired) {
+        const existing = readLiveTcpEndpoint(endpointFile);
+        if (existing && (await probeTcpEndpoint(existing.host, existing.port))) {
+          log('another agentd is already listening; exiting');
+          process.exit(0);
+        }
+        log('could not acquire tcp endpoint lock; exiting');
+        process.exit(1);
+      }
+      heldLockPath = lockPath;
+      const existing = readLiveTcpEndpoint(endpointFile);
+      if (existing && (await probeTcpEndpoint(existing.host, existing.port))) {
+        log('another agentd is already listening; exiting');
+        releaseRecoveryLock();
+        process.exit(0);
+      }
+      listen();
+    })().catch((e) => {
+      releaseRecoveryLock();
+      log('tcp startup lock error:', e?.message ?? String(e));
+      process.exit(1);
+    });
+  } else {
+    listen();
+  }
 
   return { stats, server, setDraining };
 }

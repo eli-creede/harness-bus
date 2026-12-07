@@ -72,7 +72,7 @@ function persistWorkspace(ws) {
     const a = pool.get(k);
     if (a) {
       pool.delete(k);
-      a.shutdown({ clearQueue: false }).catch(() => {});
+      a.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
     }
     unmarkEphemeral(k);
     forgetTranscriptsForInstance(k);
@@ -155,6 +155,7 @@ function registerThread(ws, th) {
     systemPrompt: () => executorRulesFor(th.role, { cwd }) || null,
     ephemeral: Boolean(th.ephemeral),
     onSession: (sid) => {
+      if (pool.get(key) !== agent) return;
       th.sessionId = sid;
       touchThread(ws, th);
       persistWorkspace(ws);
@@ -465,10 +466,10 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
 
   if (typeChanged) {
     const prevType = th.type;
-    await agent.shutdown({ clearQueue: true });
+    pool.delete(key);
+    await agent.shutdown({ clearQueue: true, dispose: true });
     forgetTranscriptsForInstance(key);
     cleanupThreadRuntimeDirs(key, prevType);
-    pool.delete(key);
     th.type = nextType;
     th.sessionId = null;
     th.role = nextRole;
@@ -576,7 +577,7 @@ export async function removeThread(key) {
   });
   // Stop any busy child and let run completion handlers close the journal before forgetting workspace state.
   if (removed.agent) {
-    await removed.agent.shutdown({ clearQueue: true }).catch(() => {});
+    await removed.agent.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
     await new Promise((r) => setImmediate(r));
   }
   await withResolveLock(async () => {

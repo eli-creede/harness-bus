@@ -47,34 +47,60 @@ export function spawnProcess(client) {
   }
 }
 
+function stoppedError(name) {
+  const err = new Error(`${name} process stopped`);
+  err.stopped = true;
+  err.kind = 'cancelled';
+  return err;
+}
+
 export async function initProcess(client) {
+  if (client._disposed) throw stoppedError(client.name);
   if (client.initPromise) return client.initPromise;
+  const gen = client._shutdownGen ?? 0;
+  const aborted = () => Boolean(client._disposed || (client._shutdownGen ?? 0) !== gen);
   // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
   client.initPromise = client.withStartLock(client.type, async () => {
+    if (aborted()) throw stoppedError(client.name);
     client._initializing = true;
     try {
       let lastErr;
       for (let attempt = 1; attempt <= START_ATTEMPTS; attempt += 1) {
+        if (aborted()) throw stoppedError(client.name);
         try {
           if (typeof client.ensureProcessSlot === 'function') {
-            await client.ensureProcessSlot(client, () => client._spawn());
+            await client.ensureProcessSlot(client, () => {
+              if (aborted()) throw stoppedError(client.name);
+              client._spawn();
+            });
           } else {
+            if (aborted()) throw stoppedError(client.name);
             client._spawn();
+          }
+          if (aborted()) {
+            await client.transport.stop();
+            throw stoppedError(client.name);
           }
           const init = await client._request('initialize', {
             protocolVersion: 1,
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
           });
+          if (aborted()) {
+            await client.transport.stop();
+            throw stoppedError(client.name);
+          }
           client.agentInfo = init?.agentInfo ?? null;
           client.capabilities = init?.agentCapabilities ?? null;
           return client.capabilities;
         } catch (err) {
           lastErr = err;
-          if (!/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
+          if (aborted() || err?.stopped || !/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
           log(`[${client.name}] died while starting (attempt ${attempt}/${START_ATTEMPTS}); retrying`);
           await new Promise((r) => setTimeout(r, attempt * 1500));
+          if (aborted()) throw stoppedError(client.name);
         }
       }
+      if (aborted() || lastErr?.stopped) throw lastErr?.stopped ? lastErr : stoppedError(client.name);
       const tail = (client.stderrTail ?? []).join(' | ');
       throw new Error(`${client.name} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
     } finally {
@@ -127,16 +153,18 @@ export function forceStopProcess(client, reason) {
   return true;
 }
 
-export async function shutdownProcess(client, { clearQueue = false } = {}) {
+export async function shutdownProcess(client, { clearQueue = false, dispose = false } = {}) {
+  client._shutdownGen = (client._shutdownGen ?? 0) + 1;
+  if (dispose) client._disposed = true;
   if (clearQueue) client.line.clearWaiting();
+  if (client.run) client.run.cancelRequested = true;
   revokeManagedTokens(client.name);
+  // Reset process pointers immediately so in-flight startup or recovery never reuses stale session state.
+  client.initPromise = null;
+  client.sessions.forgetProcess();
   if (!client.child) return;
   client.stopping = true;
   client._shuttingDown = true;
-  if (client.run) client.run.cancelRequested = true;
-  // Reset process pointers immediately so a concurrent restart never reuses stale session state.
-  client.initPromise = null;
-  client.sessions.forgetProcess();
   try {
     await client.transport.stop();
   } finally {
