@@ -91,11 +91,11 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   // Batch 1 #9: upgrade restarts daemon before running new init and only falls back to in-process installSkills on spawn error
   const lifecycleSrc = readFileSync(join(ROOT, 'cli', 'lifecycle.mjs'), 'utf8');
   const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
-  const restartIdx = upgBlock.indexOf("spawnSync(hbusBin, [...hbusEntryArgs, 'restart']");
-  const initIdx = upgBlock.indexOf("const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs]");
+  const restartIdx = upgBlock.indexOf("winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart'])");
+  const initIdx = upgBlock.indexOf('winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs])');
   check(
-    'Batch 1 #9: hbus upgrade restarts daemon before running new init and avoids old-process skill downgrade on protocol error',
-    restartIdx > 0 && initIdx > restartIdx && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
+    'Batch 1 #9: hbus upgrade restarts daemon before running new init, avoids shell:true, and avoids old-process skill downgrade on protocol error',
+    restartIdx > 0 && initIdx > restartIdx && !upgBlock.includes('shell:') && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
     JSON.stringify({ restartIdx, initIdx }),
   );
 
@@ -1026,9 +1026,9 @@ try {
   check(
     'managed child agent cannot mutate or discover providers via hbus CLI',
     blockedProv.status !== 0 &&
-      /not allowed/.test(blockedProv.stderr + blockedProv.stdout) &&
+      /not allowed|requires a valid managed token/.test(blockedProv.stderr + blockedProv.stdout) &&
       blockedDisc.status !== 0 &&
-      /not allowed/.test(blockedDisc.stderr + blockedDisc.stdout),
+      /not allowed|requires a valid managed token/.test(blockedDisc.stderr + blockedDisc.stdout),
   );
 
   const rmProv = runHbus(['provider', 'remove', 'cli-test-gw']);

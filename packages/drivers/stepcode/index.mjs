@@ -157,7 +157,7 @@ export default {
           'auto',
           '--non-interactive-approval',
           'allow',
-          '--approve',
+          '--no-approve',
           '--no-update-check',
         ]),
         PI_RPC_AUTO_APPROVE_UI: '1',

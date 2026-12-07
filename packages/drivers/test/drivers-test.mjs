@@ -81,7 +81,8 @@ check(
       sArgs.includes('--include-live-events') &&
       sArgs.includes('--approval-mode') &&
       sArgs.includes('--non-interactive-approval') &&
-      sArgs.includes('--approve') &&
+      sArgs.includes('--no-approve') &&
+      !sArgs.includes('--approve') &&
       sArgs.includes('--no-update-check'),
     JSON.stringify(sl),
   );
