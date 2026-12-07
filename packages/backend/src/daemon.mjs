@@ -21,6 +21,7 @@ let opening = null;
 let openingSpawn = false;
 let reconnectTimer = null;
 let everConnected = false;
+let shuttingDown = false;
 const listeners = new Set();
 let shouldReconnectFn = () => listeners.size > 0;
 
@@ -38,14 +39,18 @@ export function onLive(fn) {
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer || !shouldReconnectFn()) return;
+  if (shuttingDown || reconnectTimer || !shouldReconnectFn()) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    if (!shouldReconnectFn()) return;
+    if (shuttingDown || !shouldReconnectFn()) return;
     // Passive reconnect must never respawn an intentionally stopped daemon.
     daemon({ spawnOnDemand: false }).catch(() => scheduleReconnect());
   }, 1500);
   reconnectTimer.unref?.();
+}
+
+export function ensureReconnect() {
+  if (!client || client.closed) scheduleReconnect();
 }
 
 async function open({ spawnOnDemand = true } = {}) {
@@ -67,6 +72,7 @@ async function open({ spawnOnDemand = true } = {}) {
   }
   c.socket.once('close', () => {
     if (client === c) client = null;
+    if (shuttingDown) return;
     emitLocal('daemon.disconnected', { ts: new Date().toISOString() });
     scheduleReconnect();
   });
@@ -111,6 +117,7 @@ export async function call(op, args = {}, opts) {
 }
 
 export function close() {
+  shuttingDown = true;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
