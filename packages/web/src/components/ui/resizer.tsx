@@ -1,13 +1,17 @@
-import type { KeyboardEvent, PointerEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { cn } from '@/lib/utils';
 
 export function Resizer({ edge, value, min, max, onChange, onReset, label }: { edge: 'left' | 'right'; value: number; min: number; max: number; onChange: (v: number) => void; onReset?: () => void; label: string }) {
   const sign = edge === 'right' ? 1 : -1;
   const clamp = (v: number) => Math.round(Math.min(max, Math.max(min, v)));
+  const stopDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => stopDragRef.current?.(), []);
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    stopDragRef.current?.();
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     const startX = e.clientX;
@@ -19,12 +23,16 @@ export function Resizer({ edge, value, min, max, onChange, onReset, label }: { e
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
+      el.removeEventListener('lostpointercapture', up);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      if (stopDragRef.current === up) stopDragRef.current = null;
     };
+    stopDragRef.current = up;
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
   };
 
   const key = (e: KeyboardEvent) => {

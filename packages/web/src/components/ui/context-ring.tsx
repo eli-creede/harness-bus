@@ -14,7 +14,7 @@ export function ContextRing({ c, className }: { c?: Context | null; className?: 
     <RT.Provider delayDuration={150}>
       <RT.Root>
         <RT.Trigger asChild>
-          <span role="img" aria-label={`上下文已用 ${Math.round(pct)}%`} className={cn('inline-flex shrink-0', tone, className)}>
+          <span role="img" tabIndex={0} aria-label={`上下文已用 ${Math.round(pct)}%`} className={cn('inline-flex shrink-0 rounded-full', tone, className)}>
             <svg viewBox="0 0 20 20" className="size-4 -rotate-90">
               <circle cx="10" cy="10" r={R} fill="none" strokeWidth="2.5" className="stroke-line-2" />
               <circle cx="10" cy="10" r={R} fill="none" strokeWidth="2.5" strokeLinecap="round" stroke="currentColor" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)} />

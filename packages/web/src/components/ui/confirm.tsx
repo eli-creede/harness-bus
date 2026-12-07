@@ -19,6 +19,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const resolver = useRef<((ok: boolean) => void) | null>(null);
 
   const confirm = useCallback<Confirm>((o) => {
+    resolver.current?.(false);
+    resolver.current = null;
     setOpts(o);
     return new Promise<boolean>((res) => {
       resolver.current = res;
@@ -36,12 +38,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {children}
       <AD.Root open={opts !== null} onOpenChange={(o) => !o && resolver.current && settle(false)}>
         <AD.Portal>
-          <AD.Overlay className="fixed inset-0 z-50 bg-black/40" />
-          <AD.Content className="fixed top-1/2 left-1/2 z-50 w-[min(420px,94vw)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-raised p-5 shadow-pop">
+          <AD.Overlay className="fixed inset-0 z-[60] bg-black/40" />
+          <AD.Content className="surface fixed top-1/2 left-1/2 z-[60] w-[min(420px,94vw)] -translate-x-1/2 -translate-y-1/2 p-5">
             <AD.Title className="m-0 text-base font-semibold">{opts?.title}</AD.Title>
             <AD.Description className="mt-2 mb-4 whitespace-pre-wrap text-[13px] text-ink-2">{opts?.description}</AD.Description>
             <div className="flex justify-end gap-2">
-              <Button onClick={() => settle(false)}>取消</Button>
+              <AD.Cancel asChild>
+                <Button onClick={() => settle(false)}>取消</Button>
+              </AD.Cancel>
               <Button variant="primary" className={opts?.danger ? 'bg-danger text-danger-ink hover:bg-danger hover:opacity-90' : ''} onClick={() => settle(true)}>
                 {opts?.confirmText ?? '确定'}
               </Button>

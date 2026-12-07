@@ -1,5 +1,5 @@
 import * as RS from '@radix-ui/react-select';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fieldClass } from './input';
 
@@ -36,14 +36,17 @@ export function Select({ value, onChange, options, placeholder, disabled, classN
         <RS.Content
           position="popper"
           sideOffset={4}
-          className="surface z-[70] max-h-72 min-w-(--radix-select-trigger-width) overflow-hidden p-1.5"
+          className="surface z-[70] flex max-h-[min(18rem,var(--radix-select-content-available-height))] min-w-(--radix-select-trigger-width) max-w-[min(24rem,var(--radix-select-content-available-width))] flex-col overflow-hidden p-1.5"
         >
-          <RS.Viewport>
+          <RS.ScrollUpButton className="flex h-5 cursor-default items-center justify-center text-muted">
+            <ChevronUp className="size-3.5" />
+          </RS.ScrollUpButton>
+          <RS.Viewport className="min-h-0 flex-1">
             {options.map((o) => (
               <RS.Item
                 key={o.value || EMPTY}
                 value={o.value === '' ? EMPTY : o.value}
-                className="relative flex cursor-pointer select-none items-center rounded-sm py-1.5 pr-7 pl-2.5 text-[13.5px] outline-none data-highlighted:bg-hover"
+                className="relative flex cursor-pointer select-none items-center rounded-sm py-1.5 pr-7 pl-2.5 text-[13.5px] text-ink outline-none data-highlighted:bg-hover"
               >
                 <RS.ItemText>{o.label}</RS.ItemText>
                 <RS.ItemIndicator className="absolute right-2">
@@ -52,6 +55,9 @@ export function Select({ value, onChange, options, placeholder, disabled, classN
               </RS.Item>
             ))}
           </RS.Viewport>
+          <RS.ScrollDownButton className="flex h-5 cursor-default items-center justify-center text-muted">
+            <ChevronDown className="size-3.5" />
+          </RS.ScrollDownButton>
         </RS.Content>
       </RS.Portal>
     </RS.Root>

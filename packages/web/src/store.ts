@@ -1,5 +1,13 @@
 import { create } from 'zustand';
 import { readStorage, writeStorage } from '@/lib/storage';
+import {
+  applyTheme,
+  nextToggledTheme,
+  parseThemeMode,
+  systemPrefersDark,
+  type ResolvedTheme,
+  type ThemeMode,
+} from '@/lib/theme';
 import type { UpstreamRetryInfo } from '@/lib/types';
 
 export interface Activity {
@@ -30,10 +38,16 @@ function loadWidths(): Widths {
 }
 
 interface UiState {
+  theme: ThemeMode;
+  resolvedTheme: ResolvedTheme;
+  setTheme: (mode: ThemeMode) => void;
+  toggleTheme: () => void;
+  syncSystemTheme: () => void;
   widths: Widths;
   setWidth: (k: keyof Widths, v: number | null) => void;
   activity: Record<string, Activity>;
   setActivity: (key: string, a: Activity | null) => void;
+  clearActivity: () => void;
   sel: string;
   drawer: boolean;
   conn: 'connecting' | 'on' | 'off';
@@ -46,7 +60,24 @@ interface UiState {
   reloadConversation: () => void;
 }
 
-export const useUi = create<UiState>((set) => ({
+const initialTheme = parseThemeMode(readStorage('theme', 'system'));
+
+export const useUi = create<UiState>((set, get) => ({
+  theme: initialTheme,
+  resolvedTheme: applyTheme(initialTheme),
+  setTheme: (mode) => {
+    writeStorage('theme', mode);
+    set({ theme: mode, resolvedTheme: applyTheme(mode) });
+  },
+  toggleTheme: () => {
+    const next = nextToggledTheme(get().theme, systemPrefersDark());
+    writeStorage('theme', next);
+    set({ theme: next, resolvedTheme: applyTheme(next) });
+  },
+  syncSystemTheme: () => {
+    const mode = get().theme;
+    if (mode === 'system') set({ resolvedTheme: applyTheme('system') });
+  },
   widths: loadWidths(),
   setWidth: (k, v) =>
     set((s) => {
@@ -62,6 +93,7 @@ export const useUi = create<UiState>((set) => ({
       else delete next[key];
       return { activity: next };
     }),
+  clearActivity: () => set({ activity: {} }),
   sel: readStorage('selectedThread', ''),
   drawer: false,
   conn: 'connecting',
