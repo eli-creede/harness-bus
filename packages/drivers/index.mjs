@@ -41,7 +41,7 @@ export function wantedBinaries() {
   return [...byName.values()];
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
+export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
   PROBE_IDS,

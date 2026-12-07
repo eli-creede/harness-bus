@@ -11,13 +11,14 @@ function preferredProvidersFor(id) {
   const s = String(id ?? '');
   if (/deepseek/i.test(s)) return ['deepseek'];
   if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return ['zai', 'zhipu'];
-  if (/qwen|qwq/i.test(s)) return ['qwen', 'dashscope', 'alibaba'];
+  if (/qwen|qwq/i.test(s)) return ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba'];
   if (/claude/i.test(s)) return ['anthropic'];
   if (/gemini/i.test(s)) return ['google', 'google-gemini-cli'];
   if (/^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s)) return ['openai'];
-  if (/kimi/i.test(s)) return ['moonshot', 'kimi'];
+  if (/kimi/i.test(s)) return ['moonshotai', 'moonshotai-cn', 'kimi-coding', 'moonshot', 'kimi'];
   if (/minimax/i.test(s)) return ['minimax'];
   if (/grok/i.test(s)) return ['xai', 'grok'];
+  if (/xiaomi|mimo/i.test(s)) return ['xiaomi'];
   return [];
 }
 
@@ -56,6 +57,7 @@ function catalogOf(cli) {
               reasoning: Boolean(m.reasoning),
               map: m.thinkingLevelMap ?? null,
               compat: m.compat && typeof m.compat === 'object' ? m.compat : null,
+              contextWindow: Number.isFinite(m.contextWindow) && m.contextWindow > 0 ? m.contextWindow : null,
               maxTokens: Number.isFinite(m.maxTokens) && m.maxTokens > 0 ? m.maxTokens : null,
             });
           }
@@ -150,13 +152,22 @@ export function modelProfileFor(id, cli, providerId) {
   const inferred = inferPiCompat(id);
   const isCompletionsHit = !hit?.api || hit.api === 'openai-completions';
   const catalogCompat = isCompletionsHit && hit?.compat ? hit.compat : {};
-  const compat = {
-    ...catalogCompat,
-    ...inferred,
-    supportsDeveloperRole: false,
-  };
+  const isFirstPartyHit = Boolean(hit && preferredProvidersFor(id).includes(hit.provider));
+  const compat = isFirstPartyHit
+    ? {
+        ...inferred,
+        ...catalogCompat,
+        supportsDeveloperRole: false,
+      }
+    : {
+        ...catalogCompat,
+        ...inferred,
+        ...(catalogCompat.supportsReasoningEffort === false ? { supportsReasoningEffort: false } : {}),
+        supportsDeveloperRole: false,
+      };
   return {
     ...reasoning,
+    ...(hit?.contextWindow ? { contextWindow: hit.contextWindow } : {}),
     ...(hit?.maxTokens ? { maxTokens: hit.maxTokens } : {}),
     compat,
   };

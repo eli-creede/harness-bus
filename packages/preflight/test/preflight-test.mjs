@@ -416,5 +416,31 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   );
 }
 
+{
+  // Batch 2 #12: v-prefixed versions, fail-closed rejectVersionRe on non-zero exit, and env forwarding in globalRoot
+  check(
+    'readBinaryVersion parses v-prefixed semver and compareVersions normalizes leading v',
+    readBinaryVersion('agy', () => ({ status: 0, stdout: 'agy v1.5.9\n', stderr: '' })) === '1.5.9' &&
+      compareVersions('v1.5.9', '1.5.9') === 0,
+  );
+  const rejNonZero = readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'Smallstep CLI error\n' }), { rejectVersionRe: /\bsmallstep\b/i });
+  const rejErr = readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'unknown failure\n' }), { rejectVersionRe: /\bsmallstep\b/i });
+  check(
+    'readBinaryVersion fails closed when rejectVersionRe is configured and binary rejects or exits non-zero',
+    rejNonZero?.rejected === true && rejErr?.rejected === true,
+    JSON.stringify({ rejNonZero, rejErr }),
+  );
+  let seenEnv = null;
+  globalRoot(process.execPath, {
+    env: { CUSTOM_ENV_MARKER: 'ok-123' },
+    platform: 'linux',
+    spawn: (_cmd, _args, opts) => {
+      seenEnv = opts?.env ?? null;
+      return { status: 1, stdout: '' };
+    },
+  });
+  check('globalRoot forwards env to npm spawn', seenEnv?.CUSTOM_ENV_MARKER === 'ok-123', JSON.stringify(seenEnv));
+}
+
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');
 process.exit(failed ? 1 : 0);
