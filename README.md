@@ -90,6 +90,14 @@ hbus uninstall                                                    # 无痕卸载
 
 `docker compose` 起的整栈已为各服务开启 `init: true`（由 tini 作为 PID 1 回收孤儿进程）。如果你自己用 `docker run` 或在 Kubernetes pod 里跑守护进程，请加 `--init`（或搭配 tini）：PID 1 不回收孤儿时，被整树回收杀掉的子进程会长期残留为僵尸进程，`npm run restart-daemon` 也会把已经停掉的守护进程误判为仍在运行。
 
+## 贡献者
+
+感谢每一位参与贡献与反馈的开发者：
+
+<a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" alt="Harness Bus contributors" />
+</a>
+
 ---
 
 [AI 自动安装指南](SETUP_FOR_AI.md) · [架构手册](ARCHITECTURE.md) · [工程红线](AGENTS.md) · [质量与安全报告](reports/report.md)
