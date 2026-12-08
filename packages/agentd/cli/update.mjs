@@ -237,6 +237,7 @@ export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = f
         windowsHide: true,
         env: dataDir ? { ...process.env, AGENTD_DATA_DIR: dataDir } : process.env,
       });
+      child.on('error', () => {});
       child.unref();
     } catch {
     }
