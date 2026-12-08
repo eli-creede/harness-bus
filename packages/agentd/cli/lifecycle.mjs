@@ -203,10 +203,15 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     });
     let exitedEarly = null;
     const exitPromise = new Promise((resolveCode) => {
-      child.once('exit', (code) => {
-        exitedEarly = code ?? 1;
+      const finish = (code) => {
+        if (exitedEarly === null) exitedEarly = code;
         resolveCode(exitedEarly);
+      };
+      child.once('error', (err) => {
+        io.err(`启动本地网关失败: ${err.message}`);
+        finish(1);
       });
+      child.once('exit', (code) => finish(code ?? 1));
     });
     let ready = false;
     const deadline = Date.now() + 5000;

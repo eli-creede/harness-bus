@@ -82,7 +82,11 @@ async function main() {
   for (const script of scripts) {
     code = await new Promise((resolve) => {
       const child = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', script], { cwd: ROOT, env, stdio: 'inherit', shell: process.platform === 'win32' });
-      child.on('close', (c) => resolve(c ?? 1));
+      child.once('error', (err) => {
+        console.error(`failed to start npm run ${script}: ${err.message}`);
+        resolve(1);
+      });
+      child.once('close', (c) => resolve(c ?? 1));
     });
     if (code) break;
   }
