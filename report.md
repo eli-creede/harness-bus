@@ -6,7 +6,7 @@
   - `lilcreed789`（命令行参数守卫与登录态探测协作——提交集中在 PR #33 `adbbd58` 与 PR #35 `d5a444f`，涵盖 `packages/agentd/cli/`、`packages/drivers/` 与 `packages/agentd/test/unit/cli-arg-guard-test.mjs`、`auth-probe-test.mjs`）
   - `myw2333`（跨平台兼容与文档核查协作——对应提交历史跨平台验证与文档修订）
 - **仓库地址**：`https://github.com/leaveWhite9088/harness-bus`（当前核验提交：`4780a73`，分支 `main`）
-- **演示视频下载地址**：`[待上传百度网盘或北大网盘后填入 3 分钟录屏分享链接与提取码]`
+- **演示视频下载地址**：[百度网盘 · Harness_Bus_3分钟演示录屏.mp4](https://pan.baidu.com/s/1l1GyReq0ewSz2k4JvVI-qw?pwd=k2an)（链接：`https://pan.baidu.com/s/1l1GyReq0ewSz2k4JvVI-qw?pwd=k2an`，提取码：`k2an`）
 - **使用的 Harness**：主力开发与多模型交叉审计使用 Claude Code、OpenAI Codex、DeepSeek Harness、Google Antigravity（并接入验证 11 款原生编程 Harness：`claude`、`codex`、`dsh`、`agy`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`）
 - **支撑记录目录**：`reports/`（评审记录 `review-01.md`～`review-04.md`、高风险三查 `risk-*.md`、门禁先红后绿 `gate-red-green.md`、安全基线 `security-baseline.md`、压测对比 `bench.md`、真实反馈 `feedback.md` 及全量质量台账 `report.md`）
 - **提交日期**：2026-12-08
