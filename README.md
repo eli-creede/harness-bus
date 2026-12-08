@@ -70,6 +70,7 @@ hbus role add --file ./auditor.md                                 # 从用户编
 hbus ps                                                           # 一眼看清全部活跃任务、实时阶段与上游重连状态（加 --watch 实时刷新）
 hbus ui                                                           # 按需弹开轻量仪表盘（左树全展开 · 渠道密钥配置 · 人工接管）
 hbus doctor --probe                                               # 体检本机 CLI 与技能分发状态（加 --probe 做零消耗适配器握手实测）
+hbus auth                                                         # 探测各原生 CLI 是否已登录并给出登录指引（hbus 不会替你登录）
 hbus logs                                                         # 查看守护进程末尾日志（守护进程未启动时也可离线直读本地日志，不拉起后台进程）
 hbus upgrade                                                      # 一键平滑升级到最新 npm 版本（刷新官方技能，保留个人 custom.md）
 hbus uninstall                                                    # 无痕卸载分发的官方技能并停止后台守护进程（默认保留已修改的 custom.md，加 --force 彻底清除）

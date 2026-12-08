@@ -40,6 +40,13 @@ export default {
   label: 'Claude Code',
   description: 'Claude Code through the ACP adapter. Uses the endpoint and login configured in ~/.claude/settings.json.',
   authHint: '运行 "claude" 完成官方登录，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'claude',
+    envKeys: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    dir: { env: ['CLAUDE_CONFIG_DIR'], home: '.claude' },
+    credentials: ['.credentials.json', '~/.claude.json'],
+    config: ['settings.json'],
+  },
 
   packages: [
     { name: ADAPTER, version: '0.115.0' },

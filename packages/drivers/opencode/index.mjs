@@ -7,6 +7,13 @@ export default {
   label: 'OpenCode',
   description: 'OpenCode. Speaks ACP natively; many providers.',
   authHint: '运行 "opencode" 完成模型登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'opencode',
+    envKeys: [],
+    dir: null,
+    credentials: [],
+    config: [],
+  },
 
   packages: [{ name: PKG, version: '1.19.6' }],
   verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on 1.19.6 (earlier 1.19.1)' },

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runAuthCli } from './auth.mjs';
 import { AGENTD_ROOT, KNOWN_FLAGS, callerMeta, findMissingValueFlag, isManagedCliEnv, managedBlockedLabel, maxPositionals, parseArgv, readStdinText, withDaemon } from './common.mjs';
 import { runDispatchCli } from './dispatch.mjs';
 import { helpText, subHelpText } from './help.mjs';
@@ -137,7 +138,7 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   const ctx = { cmd, rest, flags, io, print, readCurrentVersion };
-  for (const handler of [runDispatchCli, runManageCli, runLifecycleCli]) {
+  for (const handler of [runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
     const result = await handler(ctx);
     if (result !== null) return result;
   }

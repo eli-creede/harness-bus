@@ -7,6 +7,13 @@ export default {
   label: 'Antigravity',
   description: 'Google Antigravity CLI; native ACP, uses its own Google login.',
   authHint: '运行 "agy" 或在 Antigravity 客户端中完成官方登录（暂不支持第三方中转渠道）',
+  auth: {
+    login: 'agy',
+    envKeys: [],
+    dir: { env: ['AGY_CONFIG_DIR'], home: '.gemini/antigravity-cli' },
+    credentials: ['jetski_state.pbtxt'],
+    config: ['settings.json'],
+  },
 
   packages: [],
   binaries: [{ name: BIN, version: '1.5.9' }],

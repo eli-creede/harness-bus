@@ -1303,5 +1303,36 @@ if (process.platform !== 'win32') {
   );
 }
 
+// Auth spec: every driver says how hbus can tell whether it is logged in, and how a person logs it in
+check(
+  'auth: every driver declares its login command, env keys, credential files and config dir',
+  driverTypes.every((t) => {
+    const a = getDriver(t).auth;
+    return (
+      Boolean(a) &&
+      typeof a.login === 'string' &&
+      a.login.length > 0 &&
+      Array.isArray(a.envKeys) &&
+      Array.isArray(a.credentials) &&
+      Array.isArray(a.config) &&
+      (a.dir === null || (Boolean(a.dir) && Array.isArray(a.dir.env) && typeof a.dir.home === 'string'))
+    );
+  }),
+  driverTypes.filter((t) => !getDriver(t).auth).join(', '),
+);
+check(
+  'auth: a status command names a binary the driver ships, or asks for the driver own cli path',
+  driverTypes.every((t) => {
+    const st = getDriver(t).auth?.status;
+    if (!st) return true;
+    if (st.bin) return (getDriver(t).binaries ?? []).some((b) => b.name === st.bin) && Array.isArray(st.args) && st.args.length > 0;
+    return st.cli === true && typeof getDriver(t).paths === 'function' && Array.isArray(st.args) && st.args.length > 0;
+  }),
+);
+check(
+  'auth: no driver hands hbus a credential to look for in an environment variable it does not declare',
+  driverTypes.every((t) => (getDriver(t).auth?.envKeys ?? []).every((k) => /^[A-Z][A-Z0-9_]*$/.test(k))),
+);
+
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

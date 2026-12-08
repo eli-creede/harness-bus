@@ -27,6 +27,13 @@ export default {
   label: 'DeepSeek Harness',
   description: 'DeepSeek Harness agent. Fast startup and short answers.',
   authHint: '运行 "dsh" 完成登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'dsh',
+    envKeys: [],
+    dir: null,
+    credentials: [],
+    config: [],
+  },
 
   packages: [{ name: PKG, version: '0.2.2-rc.5' }],
   verified: { on: '2026-12-07', note: 'rules and ACP runtime checked on 0.2.2-rc.5 (earlier 0.2.2-rc.1)' },
