@@ -95,7 +95,7 @@ hbus uninstall                                                    # 无痕卸载
 感谢每一位参与贡献与反馈的开发者：
 
 <a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" alt="Harness Bus contributors" />
+  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
 </a>
 
 ---
