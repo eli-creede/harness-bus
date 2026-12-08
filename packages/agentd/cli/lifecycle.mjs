@@ -21,6 +21,48 @@ async function isHarnessBusDashboardListening(port) {
   }
 }
 
+function formatDoctorCliLines(rows) {
+  return (rows ?? []).flatMap((r) => {
+    const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
+    const pkgs = Array.isArray(r.packages) ? r.packages : [];
+    const wantedList = pkgs.map((p) => p.wanted).filter(Boolean);
+    const verifiedText = wantedList.length ? `已验证 ${wantedList.join(' + ')}` : '';
+    if (r.status === 'missing') {
+      const hint = r.installHint ? ` -> ${r.installHint}` : '';
+      return [`  ${mark} ${String(r.type).padEnd(10)} ${String(r.status).padEnd(8)} ${verifiedText}${hint}`.trimEnd()];
+    }
+    const pkgSummary = pkgs
+      .map((p) => {
+        if (!p.version) return `${p.name} (未装, 已验证 ${p.wanted})`;
+        return p.wanted && p.version !== p.wanted ? `${p.name} ${p.version} (已验证 ${p.wanted})` : `${p.name} ${p.version}`;
+      })
+      .join(' + ');
+    const rowLine = `  ${mark} ${String(r.type).padEnd(10)} ${String(r.status).padEnd(8)} ${pkgSummary || verifiedText}`.trimEnd();
+    if (r.status === 'broken') {
+      const extra = [];
+      if (Array.isArray(r.hints)) extra.push(...r.hints.map((h) => `      ${h}`));
+      if (r.installHint) extra.push(`      安装/修复: ${r.installHint}`);
+      return [rowLine, ...extra];
+    }
+    return [rowLine];
+  });
+}
+
+function initInstallGuideLines(rows) {
+  const byType = new Map((rows ?? []).map((r) => [r.type, r]));
+  const picked = ['codex', 'claude', 'opencode'].map((t) => byType.get(t)).filter(Boolean);
+  const sample = picked.length ? picked : (rows ?? []).slice(0, 3);
+  return [
+    '下一步 —— 当前尚无已就绪的可派活原生 CLI，请先安装并登录至少一款再运行 "hbus init"：',
+    ...sample.map((r) => {
+      const cmd = r.installHint || '';
+      const login = r.login ? `；登录: ${r.login}` : '';
+      return `  - ${String(r.label || r.type).padEnd(12)} ${cmd}${login}`;
+    }),
+    '  （运行 "hbus doctor" 可查看全部 11 款工具的已验证版本号与精确安装命令；安装或修复完成后运行 "hbus init && hbus doctor --probe" 验证。）',
+  ];
+}
+
 export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrentVersion }) {
   if (cmd === '__bg-update-check') {
     await checkForUpdate({ currentVersion: readCurrentVersion(), force: true, timeoutMs: 2500 });
@@ -71,13 +113,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
 
     const nextStepLines = icebreaker
       ? [`破冰一试 —— 回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
-      : [
-          '下一步 —— 当前尚无已就绪的可派活原生 CLI，请先安装并登录至少一款再运行 "hbus init"：',
-          '  - Codex:       npm install -g @openai/codex @agentclientprotocol/codex-acp && codex login',
-          '  - Claude Code: npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp && claude',
-          '  - OpenCode:    npm install -g opencode-ai',
-          '  安装或修复完成后，运行 "hbus init && hbus doctor --probe" 确认适配器实际握手通过。',
-        ];
+      : initInstallGuideLines(rows);
 
     const lines = [
       '=== Harness Bus 初始化完成 ===',
@@ -86,10 +122,13 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       ...(brokenRows.length
         ? [
             `安装不完整工具 (${brokenRows.length}): ${brokenClis.join(', ')}`,
-            ...brokenRows.flatMap((r) => (r.hints ?? []).map((h) => `  ✗ ${r.type}: ${h}`)),
+            ...brokenRows.flatMap((r) => [
+              ...(r.hints ?? []).map((h) => `  ✗ ${r.type}: ${h}`),
+              ...(r.installHint ? [`  → ${r.type} 安装/修复: ${r.installHint}`] : []),
+            ]),
           ]
         : []),
-      ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}`] : []),
+      ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}（运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
       '',
       '技能分发结果:',
       ...skillRows
@@ -138,15 +177,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const authReport = authRes.ok ? authRes.report : null;
     const skills = statusSkills();
     const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), ...(authReport ? { auth: authReport } : {}), skills };
-    const cliLines = (preData?.rows ?? []).flatMap((r) => {
-      const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
-      const ver = r.packages?.[0]?.version ? ` (${r.packages[0].version})` : '';
-      const rowLine = `  ${mark} ${String(r.type).padEnd(10)} ${r.status}${ver}`;
-      if (r.status === 'broken' && Array.isArray(r.hints) && r.hints.length) {
-        return [rowLine, ...r.hints.map((h) => `      ${h}`)];
-      }
-      return [rowLine];
-    });
+    const cliLines = formatDoctorCliLines(preData?.rows);
     const healthLines = healthData
       ? [
           '适配器实测握手 (--probe):',

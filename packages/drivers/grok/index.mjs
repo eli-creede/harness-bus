@@ -22,6 +22,7 @@ export default {
 
   packages: [],
   binaries: [{ name: BIN, version: '1.0.50' }],
+  install: { note: '按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径）' },
   verified: {
     on: '2026-12-04',
     note: 'ACP v1 over stdio, --always-approve, --no-leader, /compact, MCP servers, session/resume and GROK_HOME custom provider checked on 1.0.50',

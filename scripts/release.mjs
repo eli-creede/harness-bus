@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkDriverVersions, syncDriverVersions } from './release-drivers.mjs';
+import { checkDriverDocs, checkDriverVersions, loadCliCatalog, renderCliNotesSummary, syncDriverDocs, syncDriverVersions } from './release-drivers.mjs';
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
@@ -126,7 +126,9 @@ export function collectVersionState(root = DEFAULT_ROOT) {
 
 export function checkVersions(root = DEFAULT_ROOT) {
   const state = collectVersionState(root);
-  return { ok: state.mismatches.length === 0, ...state };
+  const docs = checkDriverDocs(root);
+  const mismatches = [...state.mismatches, ...docs.mismatches];
+  return { ok: mismatches.length === 0, ...state, mismatches, driverDocsChecked: docs.checked };
 }
 
 export function syncVersions(root = DEFAULT_ROOT, nextVersion, { dryRun = false } = {}) {
@@ -210,7 +212,7 @@ export function verifyReleaseBundle(root = DEFAULT_ROOT, expectedVersion) {
   return { ok: errors.length === 0, errors };
 }
 
-export function buildTagNotesTemplate(version, commits = []) {
+export function buildTagNotesTemplate(version, commits = [], { cliSummary = null } = {}) {
   const bullets = commits.length > 0
     ? commits.slice(0, 8).map((c) => `- ${c}`).join('\n')
     : '- 补充本次核心功能与体验改进\n- 补充问题修复与稳定性增强\n- 补充文档、模板或工程流水线完善';
@@ -219,6 +221,7 @@ export function buildTagNotesTemplate(version, commits = []) {
     '',
     '核心变更：',
     bullets,
+    ...(cliSummary ? ['', cliSummary] : []),
     '',
     '质量门禁：本地全量门禁、前端类型检查、后端接口测试及独立发版产物构建全部通过。',
   ].join('\n');
@@ -335,7 +338,8 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
   if (cmd === 'check') {
     const res = checkVersions(root);
-    console.log(`Root version: ${res.expected} (${res.entries.length} locations checked)`);
+    const docsNote = res.driverDocsChecked ? ' + SETUP_FOR_AI.md CLI table' : '';
+    console.log(`Root version: ${res.expected} (${res.entries.length} locations checked${docsNote})`);
     if (res.ok) {
       console.log('✓ All repository versions are synchronized.');
       return;
@@ -372,7 +376,8 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       process.exit(1);
     }
     const { prevTag, commits } = commitsSinceLastTag(root);
-    const draft = buildTagNotesTemplate(version, commits);
+    const cliSummary = renderCliNotesSummary(loadCliCatalog(root) ?? []);
+    const draft = buildTagNotesTemplate(version, commits, { cliSummary });
     if (flags.out) {
       writeFileSync(resolve(String(flags.out)), `${draft}\n`, 'utf8');
       console.log(`已写入标签说明草稿至 ${flags.out}（参考自 ${prevTag || '初始提交'} 以来 ${commits.length} 条提交）`);
@@ -402,9 +407,10 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
       if (!tagNotes) {
         const { commits } = commitsSinceLastTag(root);
+        const cliSummary = renderCliNotesSummary(loadCliCatalog(root) ?? []);
         console.error('创建附注标签时必须通过 --notes-file 或 --notes 提供约 200 字中文说明（不会自动创建 GitHub Release）。');
         console.error('\n参考草稿：\n');
-        console.error(buildTagNotesTemplate(targetVersion, commits));
+        console.error(buildTagNotesTemplate(targetVersion, commits, { cliSummary }));
         process.exit(1);
       }
       if (tagNotes.length < 40) {
@@ -429,7 +435,8 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
     if (wantTag && !wantCommit && !dryRun) {
       const preview = syncVersions(root, targetVersion, { dryRun: true });
-      if (preview.changedFiles.length > 0 || flags['sync-drivers']) {
+      const docPreview = syncDriverDocs(root, { dryRun: true });
+      if (preview.changedFiles.length > 0 || docPreview.changedFiles.length > 0 || flags['sync-drivers']) {
         console.error('✗ 检测到版本或驱动文件将发生变更，不能在不传 --commit 的情况下单独使用 --tag（否则标签会打在旧版本提交上）。请同时传 --commit，或先提交版本变更后再打标签。');
         process.exit(1);
       }
@@ -456,8 +463,9 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
     }
 
+    const docSync = syncDriverDocs(root, { dryRun });
     const syncRes = syncVersions(root, targetVersion, { dryRun });
-    const allChangedFiles = [...new Set([...driverChangedFiles, ...syncRes.changedFiles])];
+    const allChangedFiles = [...new Set([...driverChangedFiles, ...docSync.changedFiles, ...syncRes.changedFiles])];
     console.log(
       `${dryRun ? '[dry-run] ' : ''}Version sync: ${syncRes.fromVersion} -> ${syncRes.toVersion} (${allChangedFiles.length} files)`,
     );

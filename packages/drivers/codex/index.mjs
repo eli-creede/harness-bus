@@ -126,6 +126,7 @@ export default {
   },
 
   packages: [{ name: PKG, version: '2.13.0' }],
+  install: { note: '官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp' },
   verified: { on: '2026-12-07', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.13.0 (earlier 2.12.1)' },
   capabilities: { compact: '/compact', rules: 'meta' },
 

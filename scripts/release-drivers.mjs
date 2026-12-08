@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+export const CLI_MATRIX_BEGIN = '<!-- BEGIN:CLI_VERSIONS_TABLE -->';
+export const CLI_MATRIX_END = '<!-- END:CLI_VERSIONS_TABLE -->';
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const SKIP_DRIVER_DIRS = new Set(['shared', 'probes', 'test', 'node_modules']);
@@ -150,13 +153,137 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   return { changedFiles, dryRun };
 }
 
+function escapeMdCell(value) {
+  return String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+}
+
+export function loadCliCatalog(root = DEFAULT_ROOT) {
+  const indexFile = join(root, 'packages', 'drivers', 'index.mjs');
+  if (!existsSync(indexFile)) return null;
+  const href = pathToFileURL(indexFile).href;
+  const script = `import(${JSON.stringify(href)}).then((m) => process.stdout.write(JSON.stringify(m.cliCatalog())));`;
+  const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return JSON.parse(raw);
+}
+
+export function renderCliMatrixMarkdown(catalog = []) {
+  const header = [
+    '| CLI | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  const rows = catalog.map((entry) => {
+    const pkgs = Array.isArray(entry.packages) ? entry.packages : [];
+    const bins = Array.isArray(entry.binaries) ? entry.binaries : [];
+    const versionCell =
+      pkgs.length === 1
+        ? `\`${pkgs[0].version}\``
+        : pkgs.length > 1
+          ? pkgs.map((p) => `\`${p.name}@${p.version}\``).join(' + ')
+          : bins.map((b) => `\`${b.name} ${b.version}\``).join(' + ') || '-';
+    const installCell = entry.installCommand
+      ? entry.installNote
+        ? `\`${entry.installCommand}\`（${escapeMdCell(entry.installNote)}）`
+        : `\`${entry.installCommand}\``
+      : escapeMdCell(entry.installHint || '-');
+    const loginCell = entry.login ? `\`${entry.login}\`` : '-';
+    return `| \`${entry.type}\` | ${escapeMdCell(entry.label || entry.type)} | ${versionCell} | ${installCell} | ${loginCell} |`;
+  });
+  return [...header, ...rows].join('\n');
+}
+
+export function renderCliNotesSummary(catalog = []) {
+  if (!Array.isArray(catalog) || catalog.length === 0) return '';
+  const items = catalog.map((entry) => {
+    const pkgs = Array.isArray(entry.packages) ? entry.packages : [];
+    const bins = Array.isArray(entry.binaries) ? entry.binaries : [];
+    const vers = (pkgs.length ? pkgs : bins).map((x) => x.version).filter(Boolean).join('+');
+    return `${entry.type} ${vers}`;
+  });
+  return `已验证 CLI 版本基线：${items.join(' · ')}`;
+}
+
+function replaceMatrixBlock(raw, rendered) {
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const beginIdx = raw.indexOf(CLI_MATRIX_BEGIN);
+  const endIdx = raw.indexOf(CLI_MATRIX_END);
+  if (beginIdx === -1 || endIdx === -1 || endIdx < beginIdx) {
+    return { found: false, content: raw };
+  }
+  const before = raw.slice(0, beginIdx + CLI_MATRIX_BEGIN.length);
+  const after = raw.slice(endIdx);
+  const body = rendered.replace(/\r?\n/g, eol);
+  return { found: true, content: `${before}${eol}${body}${eol}${after}` };
+}
+
+export function checkDriverDocs(root = DEFAULT_ROOT, { catalog = null } = {}) {
+  const docPath = join(root, 'SETUP_FOR_AI.md');
+  if (!existsSync(docPath)) return { ok: true, checked: false, mismatches: [] };
+  const resolvedCatalog = catalog ?? loadCliCatalog(root);
+  if (!resolvedCatalog) return { ok: true, checked: false, mismatches: [] };
+  const raw = readFileSync(docPath, 'utf8');
+  const rendered = renderCliMatrixMarkdown(resolvedCatalog);
+  const replaced = replaceMatrixBlock(raw, rendered);
+  if (!replaced.found) {
+    return {
+      ok: false,
+      checked: true,
+      mismatches: [
+        {
+          location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)',
+          expected: `${CLI_MATRIX_BEGIN} ... ${CLI_MATRIX_END}`,
+          actual: 'missing auto-sync markers',
+        },
+      ],
+    };
+  }
+  const normalize = (s) => s.replace(/\r\n/g, '\n');
+  if (normalize(raw) !== normalize(replaced.content)) {
+    return {
+      ok: false,
+      checked: true,
+      mismatches: [
+        {
+          location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)',
+          expected: 'synced with packages/drivers',
+          actual: 'out of date (run: npm run release:drivers -- --sync-docs)',
+        },
+      ],
+    };
+  }
+  return { ok: true, checked: true, mismatches: [] };
+}
+
+export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false, catalog = null } = {}) {
+  const docPath = join(root, 'SETUP_FOR_AI.md');
+  if (!existsSync(docPath)) return { changedFiles: [], dryRun, skipped: true };
+  const resolvedCatalog = catalog ?? loadCliCatalog(root);
+  if (!resolvedCatalog) return { changedFiles: [], dryRun, skipped: true };
+  const prev = readFileSync(docPath, 'utf8');
+  const rendered = renderCliMatrixMarkdown(resolvedCatalog);
+  const replaced = replaceMatrixBlock(prev, rendered);
+  if (!replaced.found) {
+    throw new Error(`Missing ${CLI_MATRIX_BEGIN} / ${CLI_MATRIX_END} markers in SETUP_FOR_AI.md`);
+  }
+  const changedFiles = [];
+  if (replaced.content !== prev) {
+    changedFiles.push('SETUP_FOR_AI.md');
+    if (!dryRun) writeFileSync(docPath, replaced.content, 'utf8');
+  }
+  return { changedFiles, dryRun, skipped: false };
+}
+
 function printUsage() {
   console.log(`Harness Bus Recommended CLI Version Checker
 
 Usage:
-  node scripts/release-drivers.mjs [--update] [--dry-run] [--json]
+  node scripts/release-drivers.mjs [--update] [--sync-docs] [--dry-run] [--json]
       Check pinned CLI npm package versions in packages/drivers against npm registry;
-      with --update, bump outdated entries to latest.
+      with --update, bump outdated entries to latest and refresh SETUP_FOR_AI.md;
+      with --sync-docs, refresh SETUP_FOR_AI.md from packages/drivers offline.
 `);
 }
 
@@ -166,14 +293,30 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     return;
   }
   const wantUpdate = argv.includes('--update');
+  const wantSyncDocs = argv.includes('--sync-docs');
   const dryRun = argv.includes('--dry-run');
   const asJson = argv.includes('--json');
 
+  if (wantSyncDocs && !wantUpdate) {
+    const docRes = syncDriverDocs(root, { dryRun });
+    if (asJson) {
+      console.log(JSON.stringify({ docs: docRes }, null, 2));
+      return;
+    }
+    if (docRes.changedFiles.length > 0) {
+      console.log(`${dryRun ? '[dry-run] ' : ''}Synced CLI version table in: ${docRes.changedFiles.join(', ')}`);
+    } else {
+      console.log('✓ SETUP_FOR_AI.md CLI version table is already up to date.');
+    }
+    return;
+  }
+
   const report = await checkDriverVersions(root);
   const syncRes = wantUpdate && report.outdated.length > 0 ? syncDriverVersions(root, report.outdated, { dryRun }) : null;
+  const docRes = wantUpdate ? syncDriverDocs(root, { dryRun }) : null;
 
   if (asJson) {
-    console.log(JSON.stringify({ ...report, updated: syncRes }, null, 2));
+    console.log(JSON.stringify({ ...report, updated: syncRes, docs: docRes }, null, 2));
     return;
   }
   for (const e of report.entries) {
@@ -187,8 +330,9 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       console.log(`✓ ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (latest)`);
     }
   }
-  if (syncRes) {
-    console.log(`\n${dryRun ? '[dry-run] ' : ''}Updated ${syncRes.changedFiles.length} driver file(s): ${syncRes.changedFiles.join(', ')}`);
+  if (syncRes || docRes?.changedFiles?.length) {
+    const files = [...new Set([...(syncRes?.changedFiles ?? []), ...(docRes?.changedFiles ?? [])])];
+    console.log(`\n${dryRun ? '[dry-run] ' : ''}Updated ${files.length} file(s): ${files.join(', ')}`);
   } else if (report.outdated.length > 0) {
     console.log(`\n${report.outdated.length} CLI package(s) have newer npm releases. Run: npm run release:drivers -- --update`);
   } else if (report.failed.length === 0) {

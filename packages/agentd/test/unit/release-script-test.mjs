@@ -13,8 +13,15 @@ import {
   verifyReleaseBundle,
 } from '../../../../scripts/release.mjs';
 import {
+  CLI_MATRIX_BEGIN,
+  CLI_MATRIX_END,
+  checkDriverDocs,
   checkDriverVersions,
   collectDriverPackages,
+  loadCliCatalog,
+  renderCliMatrixMarkdown,
+  renderCliNotesSummary,
+  syncDriverDocs,
   syncDriverVersions,
 } from '../../../../scripts/release-drivers.mjs';
 
@@ -138,8 +145,67 @@ try {
     demoAfter,
   );
 
-  const draft = buildTagNotesTemplate('0.2.2', ['ci: add idempotent publish check', 'chore: add release helper']);
-  check('tag notes template matches Harness Bus annotated tag style', draft.includes('Harness Bus v0.2.2') && draft.includes('- ci: add idempotent publish check'));
+  const draft = buildTagNotesTemplate('0.2.2', ['ci: add idempotent publish check', 'chore: add release helper'], {
+    cliSummary: renderCliNotesSummary(loadCliCatalog(REPO_ROOT)),
+  });
+  check(
+    'tag notes template matches Harness Bus annotated tag style and carries driver CLI version baseline',
+    draft.includes('Harness Bus v0.2.2') &&
+      draft.includes('- ci: add idempotent publish check') &&
+      draft.includes('已验证 CLI 版本基线：') &&
+      draft.includes('claude ') &&
+      draft.includes('stepcode '),
+  );
+
+  // Driver-derived SETUP_FOR_AI.md CLI matrix sync & drift gate
+  const liveDocs = checkDriverDocs(REPO_ROOT);
+  check('live SETUP_FOR_AI.md CLI version matrix matches packages/drivers', liveDocs.ok && liveDocs.checked, JSON.stringify(liveDocs.mismatches));
+
+  const docTmp = mkdtempSync(join(tmpdir(), 'hbus-drv-docs-'));
+  try {
+    mkdirSync(join(docTmp, 'packages', 'drivers'), { recursive: true });
+    writeFileSync(
+      join(docTmp, 'packages', 'drivers', 'index.mjs'),
+      [
+        'export function cliCatalog() {',
+        '  return [',
+        "    { type: 'demo', label: 'Demo CLI', kind: 'npm', packages: [{ name: '@demo/cli', version: '1.2.3' }], binaries: [], login: 'demo login', installCommand: 'npm install -g @demo/cli@1.2.3', installNote: null, installHint: 'npm install -g @demo/cli@1.2.3' },",
+        "    { type: 'binx', label: 'BinX', kind: 'binary', packages: [], binaries: [{ name: 'binx', version: '0.5.0' }], login: 'binx auth', installCommand: null, installNote: '官方安装包（支持 BINX_BIN）', installHint: '官方安装包（支持 BINX_BIN）' },",
+        '  ];',
+        '}',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(join(docTmp, 'package.json'), '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n', 'utf8');
+    writeFileSync(
+      join(docTmp, 'SETUP_FOR_AI.md'),
+      `# Setup\r\n\r\n${CLI_MATRIX_BEGIN}\r\nstale table\r\n${CLI_MATRIX_END}\r\n`,
+      'utf8',
+    );
+
+    const drifted = checkVersions(docTmp);
+    const dryDoc = syncDriverDocs(docTmp, { dryRun: true });
+    const syncedDoc = syncDriverDocs(docTmp, { dryRun: false });
+    const fixed = checkVersions(docTmp);
+    const updatedDocText = readFileSync(join(docTmp, 'SETUP_FOR_AI.md'), 'utf8');
+    const renderedSample = renderCliMatrixMarkdown(loadCliCatalog(docTmp));
+    check(
+      'checkVersions detects stale SETUP_FOR_AI.md CLI table and syncDriverDocs repairs it while preserving CRLF',
+      !drifted.ok &&
+        drifted.mismatches.some((m) => m.location.includes('SETUP_FOR_AI.md')) &&
+        dryDoc.changedFiles.join() === 'SETUP_FOR_AI.md' &&
+        syncedDoc.changedFiles.join() === 'SETUP_FOR_AI.md' &&
+        fixed.ok &&
+        updatedDocText.includes('\r\n') &&
+        updatedDocText.includes('npm install -g @demo/cli@1.2.3') &&
+        updatedDocText.includes('官方安装包（支持 BINX_BIN）') &&
+        renderedSample.includes('| `demo` | Demo CLI | `1.2.3` |'),
+      JSON.stringify({ drifted: drifted.mismatches, fixed: fixed.mismatches }),
+    );
+  } finally {
+    rmSync(docTmp, { recursive: true, force: true });
+  }
 
   // Batch 3 #8: anchored multi-package driver version replacement + prerelease boundary safety
   mkdirSync(join(tmp, 'packages', 'drivers', 'multi'), { recursive: true });
