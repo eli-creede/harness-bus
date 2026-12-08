@@ -224,10 +224,10 @@ export default {
     ],
   },
 
-  packages: [{ name: PKG, version: '0.8.4' }],
+  packages: [{ name: PKG, version: '0.8.5' }],
   verified: {
-    on: '2026-12-07',
-    note: 'rules channel, MINIMAX_DATA_DIR config.yaml and MCP servers checked on 0.8.4 (earlier verified on 0.7.7)',
+    on: '2026-12-08',
+    note: 'rules channel, MINIMAX_DATA_DIR config.yaml and MCP servers checked on 0.8.5 (earlier verified on 0.7.7)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 

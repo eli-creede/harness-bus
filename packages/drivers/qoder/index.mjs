@@ -14,10 +14,10 @@ export default {
     credentials: ['.auth/user'],
   },
 
-  packages: [{ name: PKG, version: '1.1.106' }],
+  packages: [{ name: PKG, version: '1.1.107' }],
   verified: {
-    on: '2026-12-07',
-    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.106 (earlier 1.1.105)',
+    on: '2026-12-08',
+    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.107 (earlier 1.1.105)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 

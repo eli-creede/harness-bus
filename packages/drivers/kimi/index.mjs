@@ -167,8 +167,8 @@ export default {
     status: { pkg: PKG, bin: 'kimi', fallback: 'dist/main.mjs', args: ['provider', 'list'], parse: 'kimi', envFallback: true, timeoutMs: 10_000 },
   },
 
-  packages: [{ name: PKG, version: '2.9.0' }],
-  verified: { on: '2026-12-07', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.9.0 (earlier 2.6.3)' },
+  packages: [{ name: PKG, version: '2.9.1' }],
+  verified: { on: '2026-12-08', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.9.1 (earlier 2.6.3)' },
   capabilities: { compact: '/compact', rules: 'prompt' },
 
   launch(install) {
