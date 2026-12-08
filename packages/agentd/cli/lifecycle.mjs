@@ -2,7 +2,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, winCmdSpec, withDaemon } from './common.mjs';
+import { collectAuthReport, formatAuthBrief } from './auth.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
@@ -113,7 +114,13 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   }
 
   if (cmd === 'doctor') {
-    const pre = runPreflight(['check', '--json']);
+    const targetCli = flags.probe ? rest[0] || (flags.cli ? String(flags.cli) : null) : null;
+    const [pre, authRes, hRes, running] = await Promise.all([
+      runPreflightAsync(['check', '--json']),
+      collectAuthReport({ allowDaemon: true }),
+      flags.probe ? runPreflightAsync(['health', '--json', ...(targetCli ? ['--type', targetCli] : [])]) : Promise.resolve(null),
+      isRunning(),
+    ]);
     let preData = null;
     try {
       preData = JSON.parse(pre.stdout);
@@ -121,19 +128,16 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       preData = { rows: [], raw: pre.stdout };
     }
     let healthData = null;
-    if (flags.probe) {
-      const targetCli = rest[0] || (flags.cli ? String(flags.cli) : null);
-      const hArgs = ['health', '--json', ...(targetCli ? ['--type', targetCli] : [])];
-      const hRes = runPreflight(hArgs);
+    if (hRes) {
       try {
         healthData = JSON.parse(hRes.stdout);
       } catch {
         healthData = { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' };
       }
     }
+    const authReport = authRes.ok ? authRes.report : null;
     const skills = statusSkills();
-    const running = await isRunning();
-    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), skills };
+    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), ...(authReport ? { auth: authReport } : {}), skills };
     const cliLines = (preData?.rows ?? []).flatMap((r) => {
       const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
       const ver = r.packages?.[0]?.version ? ` (${r.packages[0].version})` : '';
@@ -160,6 +164,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       '原生 CLI 探测:',
       ...cliLines,
       ...healthLines,
+      '登录状态 (运行 "hbus auth" 查看完整登录指引):',
+      ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
       '技能安装状态:',
       ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
       ...(process.platform === 'win32'

@@ -12,6 +12,13 @@ export default {
   label: 'Grok Build',
   description: 'xAI Grok Build CLI; native ACP, supports custom OpenAI and Anthropic providers.',
   authHint: '运行 "grok login" 登录、设置 XAI_API_KEY，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'grok login',
+    envKeys: ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY'],
+    dir: { env: ['GROK_HOME'], home: '.grok' },
+    credentials: ['auth.json', 'credentials.json'],
+    status: { bin: 'grok', args: ['models'], parse: 'grok', timeoutMs: 8_000 },
+  },
 
   packages: [],
   binaries: [{ name: BIN, version: '1.0.50' }],

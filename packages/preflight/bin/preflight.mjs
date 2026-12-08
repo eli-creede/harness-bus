@@ -1,15 +1,20 @@
 import { existsSync } from 'node:fs';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import {
+  authGuidance,
   buildManifest,
   defaultBinDirs,
   defaultRoots,
   detectBinaries,
   detectPackages,
+  formatAuthReport,
   formatReport,
+  installFrom,
   installPlan,
   manifestPath,
   ownPrefix,
+  probeAuth,
+  probeAuthAsync,
   readProbes,
   runHealthChecks,
   runInstall,
@@ -27,7 +32,7 @@ const value = (n) => {
 const command = args.find((a) => !a.startsWith('-') && a !== value('type')) ?? 'check';
 const wantsHelp = flag('help') || flag('h') || args.includes('-h');
 
-if (wantsHelp || !['check', 'write', 'install', 'probe', 'health'].includes(command)) {
+if (wantsHelp || !['check', 'write', 'install', 'probe', 'health', 'auth'].includes(command)) {
   console.log(readHelp());
   process.exit(wantsHelp ? 0 : 2);
 }
@@ -91,6 +96,25 @@ if (command === 'health') {
   process.exit(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
 }
 
+if (command === 'auth') {
+  const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
+  const install = installFrom(detected, node, binaries);
+  const statusOf = Object.fromEntries(summarize(drivers, detected, process.env, null, binaries).map((r) => [r.type, r.status]));
+  const results = await Promise.all(
+    chosen.map(async (d) => {
+      const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
+      const probe = await probeAuthAsync(d, { env: process.env, install, installed });
+      return { ...probe, guidance: authGuidance(d, probe) };
+    }),
+  );
+  if (flag('json')) {
+    console.log(JSON.stringify({ node, results }, null, 2));
+  } else {
+    console.log(formatAuthReport({ results }));
+  }
+  process.exit(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
+}
+
 if (command === 'probe') {
   const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
   console.log(`probing ${chosen.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)
@@ -124,10 +148,11 @@ process.exit(flag('strict') && rows.some((r) => r.status === 'missing' || r.stat
 
 function readHelp() {
   return [
-    'preflight [check|write|health|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict]',
+    'preflight [check|write|health|auth|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict]',
     '  check    report only (default)',
     '  write    report, and write the manifest the daemon reads',
     '  health   start each installed adapter and verify ACP initialize handshake (zero model cost)',
+    '  auth     report whether each CLI is logged in, and how to log it in (zero model cost)',
     '  probe    run the behaviour probes (real models; opt-in)',
     '  install  show what would be installed; with --yes install the verified versions of what is missing into ~/.harness-bus/global/tools',
   ].join('\n');

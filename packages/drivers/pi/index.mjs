@@ -8,6 +8,15 @@ export default {
   label: 'Pi',
   description: 'A separate pi instance, exposed through an ACP adapter over pi RPC mode.',
   authHint: '运行 "hbus ui" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证',
+  auth: {
+    login: 'pi auth login <provider>',
+    envKeys: [],
+    dir: { env: ['PI_CODING_AGENT_DIR'], home: '.pi/agent' },
+    credentials: ['auth.json'],
+    // pi reads a key per provider from the environment, so no fixed env list can answer "logged in?";
+    // asking pi itself for its model list does, and it costs no model call.
+    status: { cli: true, args: ['--list-models'], parse: 'models', timeoutMs: 15_000 },
+  },
 
   packages: [{ name: PKG, version: '1.8.0' }],
   verified: { on: '2026-12-07', note: 'rpc mode, rules, /compact and project dispatcher checked on 1.8.0 (earlier 1.5.2)' },

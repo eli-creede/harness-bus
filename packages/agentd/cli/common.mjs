@@ -33,6 +33,7 @@ export const BOOL_FLAGS = new Set([
   'reset-custom',
   'reset-routing',
   'stdin',
+  'strict',
   'tail',
   'test',
   'version',
@@ -93,60 +94,113 @@ export const VALUE_FLAGS = new Set([
 
 export const KNOWN_FLAGS = new Set([...BOOL_FLAGS, ...VALUE_FLAGS]);
 
-// Maximum positional arguments per command. Commands absent here either take no positional at
-// all (see NO_POSITIONAL_COMMANDS in commands.mjs), treat positionals as prompt text (run,
-// fanout, `role add`) or as a list (`wait`), so they must not be capped.
-export const POSITIONAL_LIMITS = { models: 1, tail: 1, cancel: 1, help: 1 };
-
-// Per-subcommand maxima. A subcommand missing here either takes prompt text (role add/save/edit)
-// or is unknown, in which case the handler reports it and the guard must stay out of the way.
-export const SUBCOMMAND_LIMITS = {
-  provider: {
-    help: 1,
-    '--help': 1,
-    '-h': 1,
-    list: 1,
-    ls: 1,
-    show: 2,
-    get: 2,
-    discover: 2,
-    probe: 2,
-    add: 2,
-    save: 2,
-    update: 2,
-    set: 2,
-    edit: 2,
-    remove: 2,
-    rm: 2,
-    test: 2,
+// Unified single source of truth for top-level CLI commands, their accepted flags, and positional limits.
+export const COMMAND_SPECS = {
+  list: { flags: ['cwd', 'json'], positionals: 0 },
+  models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
+  run: {
+    flags: ['cwd', 'dir', 'thread', 'topic', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    positionals: Infinity,
   },
-  role: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
+  fanout: {
+    flags: ['cwd', 'dir', 'targets', 'spec-file', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    positionals: Infinity,
+  },
+  tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
+  wait: { flags: ['timeout', 'stall-warn', 'json'], positionals: Infinity },
+  cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'json'], positionals: (rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
+  ps: { flags: ['cwd', 'all', 'watch', 'interval', 'json'], positionals: 0 },
+  auth: { flags: ['strict', 'json'], positionals: Infinity },
+  doctor: { flags: ['probe', 'cli', 'json'], positionals: (rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
+  init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
+  upgrade: { flags: ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
+  update: { flags: ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
+  ui: { flags: ['port', 'no-open'], positionals: 0 },
+  logs: { flags: ['lines', 'n', 'json'], positionals: 0 },
+  restart: { flags: [], positionals: 0 },
+  stop: { flags: ['json'], positionals: 0 },
+  uninstall: { flags: ['targets', 'force', 'json'], positionals: 0 },
+  version: { flags: [], positionals: 0 },
+  help: { flags: [], positionals: 1 },
+  '__bg-update-check': { flags: [], positionals: 0, internal: true },
+  provider: {
+    flags: ['id', 'name', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin', 'models', 'add-models', 'remove-models', 'contexts', 'context', 'types', 'add-types', 'remove-types', 'discover', 'test', 'model', 'clear-openai', 'clear-anthropic', 'json'],
+    subcommands: {
+      help: 1,
+      list: 1,
+      ls: 1,
+      show: 2,
+      get: 2,
+      discover: 2,
+      probe: 2,
+      add: 2,
+      save: 2,
+      update: 2,
+      set: 2,
+      edit: 2,
+      remove: 2,
+      rm: 2,
+      test: 2,
+    },
+  },
+  role: {
+    flags: ['cwd', 'id', 'name', 'role', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin', 'json'],
+    subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
+  },
   thread: {
-    show: 2,
-    get: 2,
-    update: 2,
-    edit: 2,
-    set: 2,
-    reset: 2,
-    new: 2,
-    probe: 2,
-    recover: 2,
-    transcript: 2,
-    queue: 2,
+    flags: ['cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after', 'job', 'jobId', 'json'],
+    subcommands: {
+      show: 2,
+      get: 2,
+      update: 2,
+      edit: 2,
+      set: 2,
+      reset: 2,
+      new: 2,
+      probe: 2,
+      recover: 2,
+      transcript: 2,
+      queue: 2,
+    },
   },
 };
+
+export const TOP_LEVEL_COMMANDS = new Set(Object.keys(COMMAND_SPECS).filter((k) => !COMMAND_SPECS[k].internal));
 
 // `hbus thread queue [list|show|clear|promote] <topic|key> [jobId]`
 export const QUEUE_SUBCOMMAND_LIMITS = { list: 3, show: 3, clear: 3, promote: 4 };
 
-export function maxPositionals(cmd, rest = []) {
+export function allowedFlagsFor(cmd) {
+  const spec = COMMAND_SPECS[cmd];
+  if (!spec) return null;
+  return new Set([...spec.flags, 'help', 'version']);
+}
+
+export function maxPositionals(cmd, rest = [], flags = {}) {
+  const spec = COMMAND_SPECS[cmd];
+  if (!spec) return undefined;
+  const hasThreadFlag = Boolean((flags?.thread && flags.thread !== true) || (flags?.topic && flags.topic !== true));
   if (cmd === 'thread' && rest[0] === 'queue') {
     const qSub = rest[1];
-    return qSub in QUEUE_SUBCOMMAND_LIMITS ? QUEUE_SUBCOMMAND_LIMITS[qSub] : SUBCOMMAND_LIMITS.thread.queue;
+    if (qSub === 'promote') {
+      const hasJobFlag = Boolean((flags?.job && flags.job !== true) || (flags?.jobId && flags.jobId !== true));
+      return 4 - (hasThreadFlag ? 1 : 0) - (hasJobFlag ? 1 : 0);
+    }
+    if (qSub in QUEUE_SUBCOMMAND_LIMITS) {
+      return QUEUE_SUBCOMMAND_LIMITS[qSub] - (hasThreadFlag ? 1 : 0);
+    }
+    return spec.subcommands.queue - (hasThreadFlag ? 1 : 0);
   }
-  const table = SUBCOMMAND_LIMITS[cmd];
-  if (table) return table[rest[0]];
-  return POSITIONAL_LIMITS[cmd];
+  if (spec.subcommands) {
+    const sub = rest[0];
+    const base = spec.subcommands[sub];
+    if (base === undefined) return undefined;
+    if (cmd === 'thread' && hasThreadFlag && base >= 2) return base - 1;
+    if ((cmd === 'role' || cmd === 'provider') && flags?.id && flags.id !== true && base >= 2) return base - 1;
+    return base;
+  }
+  if (typeof spec.positionals === 'function') return spec.positionals(rest, flags);
+  return spec.positionals === Infinity ? undefined : spec.positionals;
 }
 
 export const MANAGED_BLOCKED_COMMANDS = new Set([
@@ -159,6 +213,7 @@ export const MANAGED_BLOCKED_COMMANDS = new Set([
   'stop',
   'logs',
   'doctor',
+  'auth',
   '__bg-update-check',
 ]);
 
@@ -182,7 +237,8 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
   return p1;
 }
 
-const FLAG_TOKEN_RE = /^-(?:-|[hvCn](?:$|=))/;
+const FLAG_TOKEN_RE = /^-(?:-|[A-Za-z])/;
+const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*$/;
 
 export function findMissingValueFlag(flags) {
   for (const [k, v] of Object.entries(flags ?? {})) {
@@ -194,6 +250,7 @@ export function findMissingValueFlag(flags) {
 export function parseArgv(argv) {
   const positionals = [];
   const flags = {};
+  const unknownShortFlags = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--') {
@@ -236,9 +293,11 @@ export function parseArgv(argv) {
       } else {
         flags.n = true;
       }
+    } else if (SHORT_FLAG_RE.test(a)) {
+      unknownShortFlags.push(a);
     } else positionals.push(a);
   }
-  return { positionals, flags };
+  return { positionals, flags, unknownShortFlags };
 }
 
 export function resolveCwd(flags, { fallbackNull = false } = {}) {
@@ -293,6 +352,25 @@ export function runPreflight(subArgs) {
   const bin = locateScript(join('packages', 'preflight', 'bin', 'preflight.mjs'), join('..', 'preflight', 'bin', 'preflight.mjs'));
   const r = spawnSync(process.execPath, [bin, ...subArgs], { encoding: 'utf8', env: process.env });
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+export function runPreflightAsync(subArgs) {
+  const bin = locateScript(join('packages', 'preflight', 'bin', 'preflight.mjs'), join('..', 'preflight', 'bin', 'preflight.mjs'));
+  return new Promise((resolveDone) => {
+    const child = spawn(process.execPath, [bin, ...subArgs], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: process.env,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.once('error', (err) => resolveDone({ status: 1, stdout, stderr: stderr || err.message }));
+    child.once('close', (code) => resolveDone({ status: code ?? 1, stdout, stderr }));
+  });
 }
 
 export function openBrowser(url) {

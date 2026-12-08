@@ -1,5 +1,5 @@
 import '../lib/isolate.mjs';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -131,7 +131,7 @@ try {
     await removeThread(th.key);
     check(
       '#6: run by thread key keeps thread anchored to its bound subdir even when caller passes workspace root cwd',
-      resolve(capturedCwd).toLowerCase() === resolve(feDir).toLowerCase(),
+      realpathSync(capturedCwd).toLowerCase() === realpathSync(feDir).toLowerCase(),
       JSON.stringify({ capturedCwd, feDir }),
     );
   }

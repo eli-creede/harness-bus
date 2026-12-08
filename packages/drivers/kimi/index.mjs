@@ -159,6 +159,13 @@ export default {
   label: 'Kimi Code',
   description: 'Moonshot AI coding agent; native ACP.',
   authHint: '运行 "kimi" 登录 Kimi 账号，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'kimi login',
+    envKeys: ['KIMI_API_KEY', 'MOONSHOT_API_KEY'],
+    dir: { env: ['KIMI_CODE_HOME'], home: '.kimi-code' },
+    credentials: ['credentials/kimi-code.json'],
+    status: { pkg: PKG, bin: 'kimi', fallback: 'dist/main.mjs', args: ['provider', 'list'], parse: 'kimi', envFallback: true, timeoutMs: 10_000 },
+  },
 
   packages: [{ name: PKG, version: '2.9.0' }],
   verified: { on: '2026-12-07', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.9.0 (earlier 2.6.3)' },

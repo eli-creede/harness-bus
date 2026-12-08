@@ -135,6 +135,15 @@ export default {
   label: 'Step Code',
   description: 'StepFun Step Code CLI; Pi-compatible RPC mode via ACP adapter, supports custom OpenAI and Anthropic providers.',
   authHint: '运行 "step login" 完成阶跃账号登录、设置 STEP_API_KEY，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'step login',
+    envKeys: ['STEP_API_KEY'],
+    // STEP_CODING_AGENT_DIR points at <root>/agent while the credentials sit in <root>.
+    dir: { env: ['STEP_CODING_AGENT_DIR'], home: '.stepcode', fromEnv: 'parent' },
+    credentials: ['auth.json', 'step-login.json'],
+    // step answers for itself, without a model call and without a terminal.
+    status: { bin: 'step', args: ['login', 'status', '--json'], parse: 'json', timeoutMs: 10_000 },
+  },
 
   packages: [],
   binaries: [{ name: BIN, version: '0.1.9' }],

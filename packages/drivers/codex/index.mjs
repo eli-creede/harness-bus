@@ -117,6 +117,13 @@ export default {
   label: 'Codex',
   description: 'OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.',
   authHint: '运行 "codex login" 完成登录，或运行 "hbus ui" 配置第三方兼容渠道',
+  auth: {
+    login: 'codex login',
+    envKeys: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
+    dir: { env: ['CODEX_HOME'], home: '.codex' },
+    credentials: ['auth.json'],
+    status: { optionalBin: 'codex', args: ['login', 'status'], parse: 'codex', envFallback: true, timeoutMs: 8_000 },
+  },
 
   packages: [{ name: PKG, version: '2.13.0' }],
   verified: { on: '2026-12-07', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.13.0 (earlier 2.12.1)' },

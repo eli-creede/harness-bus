@@ -4,17 +4,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const { helpText, runCli } = await import('../../cli/index.mjs');
-const { BOOL_FLAGS, KNOWN_FLAGS, POSITIONAL_LIMITS, QUEUE_SUBCOMMAND_LIMITS, SUBCOMMAND_LIMITS, VALUE_FLAGS, maxPositionals } =
+const { BOOL_FLAGS, COMMAND_SPECS, KNOWN_FLAGS, QUEUE_SUBCOMMAND_LIMITS, VALUE_FLAGS, maxPositionals, parseArgv } =
   await import('../../cli/common.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const CLI_DIR = join(ROOT, 'cli');
 
-// Mirrors NO_POSITIONAL_COMMANDS in commands.mjs; used only to assert the two tables never overlap.
-const NO_POSITIONAL = new Set(['list', 'ps', 'logs', 'restart', 'stop', 'uninstall', 'init', 'upgrade', 'ui', 'version']);
-
-console.log('\n=== hbus CLI unknown-argument guards ===\n');
+console.log('\n=== hbus CLI unknown-argument & per-command guards ===\n');
 
 async function capture(argv) {
   const out = [];
@@ -46,8 +43,63 @@ const cases = [
     errHas: ['未知参数', '--stop'],
   },
   {
+    name: 'doctor rejects valid flags that belong to other commands (e.g. --reset, --wait)',
+    argv: ['doctor', '--reset'],
+    code: 2,
+    errHas: ['不支持参数', '--reset'],
+  },
+  {
+    name: 'doctor rejects value flags belonging to other commands instead of claiming missing value',
+    argv: ['doctor', '--wait'],
+    code: 2,
+    errHas: ['不支持参数', '--wait'],
+    errNot: ['缺少取值'],
+  },
+  {
+    name: 'restart rejects --force / --json per its own help spec',
+    argv: ['restart', '--force'],
+    code: 2,
+    errHas: ['不支持参数', '--force'],
+  },
+  {
+    name: 'stop rejects --all belonging to ps/init',
+    argv: ['stop', '--all'],
+    code: 2,
+    errHas: ['不支持参数', '--all'],
+  },
+  {
+    name: 'list rejects --model belonging to run/models',
+    argv: ['list', '--model', 'gpt-5'],
+    code: 2,
+    errHas: ['不支持参数', '--model'],
+  },
+  {
+    name: 'update alias rejects stray positionals just like upgrade',
+    argv: ['update', 'bogus'],
+    code: 2,
+    errHas: ['未知参数', '"bogus"'],
+  },
+  {
+    name: 'unknown short flags (-m, -a, -t) are rejected instead of swallowed into prompt/positionals',
+    argv: ['run', '-m', 'gpt-5', 'hello'],
+    code: 2,
+    errHas: ['未知短参数', '-m'],
+  },
+  {
+    name: 'list rejects unknown short flag -a cleanly as short flag',
+    argv: ['list', '-a'],
+    code: 2,
+    errHas: ['未知短参数', '-a'],
+  },
+  {
     name: 'doctor --probe still takes exactly one CLI name',
     argv: ['doctor', '--probe', 'codex', 'extra'],
+    code: 2,
+    errHas: ['未知参数', '"extra"'],
+  },
+  {
+    name: 'doctor --probe --cli codex rejects an extra positional',
+    argv: ['doctor', '--probe', '--cli', 'codex', 'extra'],
     code: 2,
     errHas: ['未知参数', '"extra"'],
   },
@@ -70,15 +122,15 @@ const cases = [
     errHas: ['未知参数'],
   },
   {
-    name: 'help reports an unknown topic but still prints the global help',
+    name: 'help reports an unknown topic with exit 2 and prints global help',
     argv: ['help', 'bogus'],
-    code: 0,
+    code: 2,
     errHas: ['未知帮助主题'],
     outHas: ['hbus list'],
   },
   {
-    name: 'doctor --help prints doctor-specific help instead of the global help',
-    argv: ['doctor', '--help'],
+    name: 'doctor --help prints doctor-specific help even when extra args are present',
+    argv: ['doctor', 'extra', '--help'],
     code: 0,
     outHas: ['hbus doctor', '--probe', 'hbus stop'],
   },
@@ -89,14 +141,14 @@ const cases = [
     outHas: ['hbus provider'],
   },
   {
-    name: 'models rejects a second positional',
-    argv: ['models', 'codex', 'extra'],
+    name: 'models rejects a second positional or extra positional when --cli is given',
+    argv: ['models', '--cli', 'codex', 'extra'],
     code: 2,
     errHas: ['未知参数', '"extra"'],
   },
   {
-    name: 'tail rejects a second positional',
-    argv: ['tail', 'job-1', 'extra'],
+    name: 'tail rejects an extra positional when --job is already provided',
+    argv: ['tail', '--job', 'job-1', 'extra'],
     code: 2,
     errHas: ['未知参数', '"extra"'],
   },
@@ -125,14 +177,14 @@ const cases = [
     errHas: ['未知参数'],
   },
   {
-    name: 'thread show rejects a third positional',
-    argv: ['thread', 'show', 'topic', 'extra'],
+    name: 'thread show rejects a third positional or extra positional with --topic',
+    argv: ['thread', 'show', '--topic', 'api-fix', 'extra'],
     code: 2,
-    errHas: ['未知参数'],
+    errHas: ['未知参数', '"extra"'],
   },
   {
-    name: 'thread queue promote allows topic + jobId but not a fifth positional',
-    argv: ['thread', 'queue', 'promote', 'topic', 'job-1', 'extra'],
+    name: 'thread queue promote allows topic + jobId but rejects extra positional even with --topic',
+    argv: ['thread', 'queue', 'promote', '--topic', 'api-fix', 'job-1', 'extra'],
     code: 2,
     errHas: ['未知参数', '"extra"'],
   },
@@ -148,13 +200,26 @@ for (const c of cases) {
   check(c.name, ok, JSON.stringify({ argv: c.argv, code: r.code, err: r.err.slice(0, 240), out: r.out.slice(0, 160) }));
 }
 
-// 2. The global help must not present top-level lifecycle commands as doctor subcommands.
+// 1b. `--` lets callers pass literal `-x` tokens as positionals without triggering short-flag rejection
+{
+  const parsed = parseArgv(['run', '--', '-m', 'literal']);
+  check(
+    'parseArgv preserves -m as positional after -- terminator',
+    parsed.unknownShortFlags.length === 0 && parsed.positionals.join('|') === 'run|-m|literal',
+    JSON.stringify(parsed),
+  );
+}
+
+// 2. Global help lists lifecycle commands as top-level entries and accurately describes uninstall.
 {
   const help = helpText();
   const doctorLine = help.split('\n').find((l) => l.includes('hbus doctor')) ?? '';
   check(
     'global help lists lifecycle commands as their own top-level entries',
-    /^\s*hbus logs \[--lines <N>\]/m.test(help) && /^\s*hbus stop\b/m.test(help) && !/\|\s*logs/.test(doctorLine),
+    /^\s*hbus logs \[--lines <N>\]/m.test(help) &&
+      /^\s*hbus stop\b/m.test(help) &&
+      !/\|\s*logs/.test(doctorLine) &&
+      !help.includes('卸载 hbus（'),
     JSON.stringify({ doctorLine }),
   );
 }
@@ -166,23 +231,27 @@ for (const c of cases) {
     maxPositionals('run', ['a', 'b', 'c']) === undefined &&
       maxPositionals('fanout', ['a', 'b']) === undefined &&
       maxPositionals('wait', ['job-1', 'job-2']) === undefined &&
+      maxPositionals('auth', ['claude', 'codex']) === undefined &&
       maxPositionals('role', ['add', 'auditor', 'prompt', 'text']) === undefined,
     JSON.stringify({
       run: maxPositionals('run', ['a', 'b', 'c']),
       fanout: maxPositionals('fanout', ['a', 'b']),
       wait: maxPositionals('wait', ['job-1', 'job-2']),
+      auth: maxPositionals('auth', ['claude', 'codex']),
       roleAdd: maxPositionals('role', ['add', 'auditor', 'prompt', 'text']),
     }),
   );
   check(
-    'thread queue arity follows its subcommand',
+    'thread queue arity follows its subcommand and adjusts for --topic/--job flags',
     maxPositionals('thread', ['queue', 'topic']) === 2 &&
       maxPositionals('thread', ['queue', 'list', 'topic']) === 3 &&
-      maxPositionals('thread', ['queue', 'promote', 'topic', 'job-1']) === 4,
+      maxPositionals('thread', ['queue', 'promote', 'topic', 'job-1']) === 4 &&
+      maxPositionals('thread', ['queue', 'promote', 'job-1'], { topic: 'api-fix' }) === 3,
     JSON.stringify({
       bare: maxPositionals('thread', ['queue', 'topic']),
       list: maxPositionals('thread', ['queue', 'list', 'topic']),
       promote: maxPositionals('thread', ['queue', 'promote', 'topic', 'job-1']),
+      promoteTopic: maxPositionals('thread', ['queue', 'promote', 'job-1'], { topic: 'api-fix' }),
     }),
   );
   check(
@@ -194,21 +263,19 @@ for (const c of cases) {
   );
 }
 
-// 4. Drift guard: every subcommand literal in the handlers must have a declared limit,
-//    otherwise a new subcommand would silently accept extra positionals again.
+// 4. Drift guard: every subcommand literal in handlers and every flag in COMMAND_SPECS must stay aligned.
 {
   const subsOf = (file, name) => {
     const src = readFileSync(join(CLI_DIR, file), 'utf8');
-    return new Set([...src.matchAll(new RegExp(`${name} === '([a-zA-Z-]+)'`, 'g'))].map((m) => m[1]));
+    return new Set([...src.matchAll(new RegExp(`${name} === '([a-zA-Z][a-zA-Z0-9-]*)'`, 'g'))].map((m) => m[1]));
   };
 
   const providerSubs = subsOf('provider.mjs', 'sub');
-  const uncoveredProvider = [...providerSubs].filter((s) => !(s in SUBCOMMAND_LIMITS.provider)).sort();
+  const uncoveredProvider = [...providerSubs].filter((s) => !(s in COMMAND_SPECS.provider.subcommands)).sort();
   check('every provider subcommand has a positional limit', uncoveredProvider.length === 0, JSON.stringify(uncoveredProvider));
 
-  // manage.mjs hosts both thread and role; role add/save/edit take prompt text and stay uncapped.
   const manageSubs = subsOf('manage.mjs', 'sub');
-  const covered = new Set([...Object.keys(SUBCOMMAND_LIMITS.thread), ...Object.keys(SUBCOMMAND_LIMITS.role), 'add', 'save', 'edit']);
+  const covered = new Set([...Object.keys(COMMAND_SPECS.thread.subcommands), ...Object.keys(COMMAND_SPECS.role.subcommands), 'add', 'save', 'edit']);
   const uncoveredManage = [...manageSubs].filter((s) => !covered.has(s)).sort();
   check('every thread/role subcommand has a positional limit or takes prompt text', uncoveredManage.length === 0, JSON.stringify(uncoveredManage));
 
@@ -216,8 +283,13 @@ for (const c of cases) {
   const uncoveredQueue = [...queueSubs].filter((s) => !(s in QUEUE_SUBCOMMAND_LIMITS)).sort();
   check('every thread queue subcommand has a positional limit', uncoveredQueue.length === 0, JSON.stringify(uncoveredQueue));
 
-  const unknownCommands = Object.keys(POSITIONAL_LIMITS).filter((c) => NO_POSITIONAL.has(c));
-  check('no command is both positional-free and positional-limited', unknownCommands.length === 0, JSON.stringify(unknownCommands));
+  const badSpecFlags = [];
+  for (const [cmd, spec] of Object.entries(COMMAND_SPECS)) {
+    for (const f of spec.flags) {
+      if (!KNOWN_FLAGS.has(f)) badSpecFlags.push(`${cmd}:${f}`);
+    }
+  }
+  check('every flag declared in COMMAND_SPECS exists in KNOWN_FLAGS', badSpecFlags.length === 0, JSON.stringify(badSpecFlags));
 }
 
 // 5. Every top-level command must answer --help with its own usage instead of the global help.
@@ -228,6 +300,9 @@ for (const c of cases) {
 
   const missing = required.filter((c) => subHelpText(c) === null);
   check('every top-level command has its own help text', missing.length === 0, JSON.stringify({ required, missing }));
+
+  const missingSpec = required.filter((c) => !(c in COMMAND_SPECS));
+  check('every help-listed top-level command is declared in COMMAND_SPECS', missingSpec.length === 0, JSON.stringify({ required, missingSpec }));
 
   const notOwnHelp = [];
   for (const c of required) {
@@ -244,8 +319,7 @@ for (const c of cases) {
   check('hbus help <command> prints that command usage', viaTopic.length === 0, JSON.stringify(viaTopic));
 }
 
-// 6. Drift guard: every flag the CLI reads must be declared, otherwise the unknown-flag
-//    guard would start rejecting flags that actually work.
+// 6. Drift guard: every flag the CLI reads must be declared in KNOWN_FLAGS and at least one command spec.
 {
   const files = [];
   const walk = (dir) => {
@@ -270,6 +344,13 @@ for (const c of cases) {
     undeclared.length === 0,
     JSON.stringify({ undeclared, readCount: read.size }),
   );
+
+  const specFlagUnion = new Set(['help', 'version']);
+  for (const spec of Object.values(COMMAND_SPECS)) {
+    for (const f of spec.flags) specFlagUnion.add(f);
+  }
+  const missingFromSpecs = [...read].filter((n) => !specFlagUnion.has(n)).sort();
+  check('every flag read by the CLI is allowed by at least one command in COMMAND_SPECS', missingFromSpecs.length === 0, JSON.stringify(missingFromSpecs));
 
   const overlap = [...VALUE_FLAGS].filter((n) => BOOL_FLAGS.has(n)).sort();
   check('no flag is declared as both boolean and value-taking', overlap.length === 0, JSON.stringify(overlap));
