@@ -24,7 +24,11 @@ export function helpText() {
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
-    '  hbus doctor [--probe [cli]] | logs [--lines <N>] | restart | stop | uninstall [--force]',
+    '  hbus doctor [--probe [cli]] [--json]       体检本机工具、守护进程与技能安装状态（--probe 拉起适配器做零消耗握手）',
+    '  hbus logs [--lines <N>]                    查看守护进程日志（未启动时离线直读本地日志，不拉起进程）',
+    '  hbus restart                               重启守护进程',
+    '  hbus stop                                  停止守护进程',
+    '  hbus uninstall [--force]                   卸载 hbus（默认保留已修改的 custom.md）',
     '',
     '环境变量:',
     '  HBUS_CWD=<目录>   设置默认工作目录，避免在同一子项目下反复传 -C / --cwd',
@@ -69,6 +73,255 @@ export function subHelpText(sub) {
       '      - 传入 --file <路径.md> 时，可省略 id（自动取文件名），并自动解析文档内 YAML frontmatter（name/role/cli/type/model/dir）与首行标题',
       '      - 显式传入的 --name / --role / --cli / --model / --dir 会覆盖 frontmatter 同名字段',
       '  hbus role remove <id> [--json]                                删除用户级自定义角色',
+    ].join('\n');
+  }
+  if (sub === 'list') {
+    return [
+      'hbus list — 查看本机可用能力',
+      '',
+      '用法:',
+      '  hbus list [-C|--cwd <dir>] [--json]',
+      '',
+      '说明:',
+      '  列出已就绪/未安装的原生工具、推荐角色、当前目录工作线与已配置渠道。',
+      '  不接受位置参数；-C 指定工作目录（也可用环境变量 HBUS_CWD）。',
+    ].join('\n');
+  }
+  if (sub === 'models') {
+    return [
+      'hbus models — 查看原生工具支持的模型',
+      '',
+      '用法:',
+      '  hbus models [--json]                              列出可查询模型的原生工具与已配置渠道',
+      '  hbus models <cli> [--refresh] [--json]            查看某一款的模型列表、默认项与推理强度',
+      '  hbus models <cli> --model <id> [--provider <id>]  同时查询该模型/渠道下的推理强度',
+      '',
+      '说明:',
+      '  --refresh 强制刷新模型目录；最多接受 1 个位置参数（CLI 名称，也可用 --cli 指定）。',
+    ].join('\n');
+  }
+  if (sub === 'run') {
+    return [
+      'hbus run — 单路派活',
+      '',
+      '用法:',
+      '  hbus run [选项] <任务>',
+      '  hbus run [选项] --stdin | --file <路径>',
+      '',
+      '常用选项:',
+      '  -C, --cwd <dir>     工作目录（默认当前目录）',
+      '  --dir <dir>         任务限定目录',
+      '  --cli <cli>         指定原生工具（默认按角色与选型）',
+      '  --role <id>         绑定角色模板',
+      '  --topic <name>      命名工作线（同一 topic 复用上下文）',
+      '  --thread <key>      指定已有工作线 key',
+      '  --model <id>        指定模型',
+      '  --effort <level>    推理强度',
+      '  --provider <id>     使用第三方渠道；--native / --clear-provider 切回自带登录',
+      '  --reset             派活前重置会话上下文',
+      '  --async             立即返回 jobId；--sync-wait|--wait <秒> 指定同步等待时长（0 等价 --async）',
+      '  --timeout <秒>      单次任务超时',
+      '  --json              输出 JSON',
+      '',
+      '说明:',
+      '  位置参数整体作为任务提示词，不限个数；未知 flag 会被拒绝。',
+    ].join('\n');
+  }
+  if (sub === 'fanout') {
+    return [
+      'hbus fanout — 多路并行扇出并汇总对比',
+      '',
+      '用法:',
+      '  hbus fanout --targets a,b [选项] <任务>',
+      '  hbus fanout --spec-file <json> [选项] [任务]',
+      '',
+      '常用选项:',
+      '  --targets <a,b>     并行目标 CLI 列表',
+      '  --spec-file <json>  任务清单（JSON 数组，可为字符串或对象）',
+      '  -C, --cwd <dir>     工作目录',
+      '  --dir <dir>         任务限定目录',
+      '  --role <id>         统一绑定角色模板',
+      '  --model <id>        统一指定模型',
+      '  --effort <level>    统一推理强度',
+      '  --provider <id>     统一使用第三方渠道；--native / --clear-provider 切回自带登录',
+      '  --stdin | --file <路径>  从标准输入或文件读取任务',
+      '  --async             立即返回；--sync-wait|--wait <秒> 指定同步等待时长',
+      '  --timeout <秒>      单路任务超时',
+      '  --json              输出 JSON',
+      '',
+      '说明:',
+      '  位置参数整体作为任务提示词，不限个数；--targets 与 --spec-file 二选一。',
+    ].join('\n');
+  }
+  if (sub === 'tail') {
+    return [
+      'hbus tail — 查看运行进度与工具轨迹',
+      '',
+      '用法:',
+      '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full] [--json]',
+      '',
+      '说明:',
+      '  最多接受 1 个位置参数；也可用 --job / --topic / --thread 指定目标。',
+      '  --mode 默认 summary，--full 等价 --mode full。',
+    ].join('\n');
+  }
+  if (sub === 'wait') {
+    return [
+      'hbus wait — 零延迟等待任务完成或静默预警',
+      '',
+      '用法:',
+      '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>] [--json]',
+      '',
+      '说明:',
+      '  不传 jobId 时等待当前所有运行中的任务；可传多个 jobId。',
+      '  --timeout 默认 60 秒；--stall-warn 默认 120 秒无进展即预警。',
+    ].join('\n');
+  }
+  if (sub === 'cancel') {
+    return [
+      'hbus cancel — 取消运行中的任务',
+      '',
+      '用法:',
+      '  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--json]',
+      '',
+      '说明:',
+      '  最多接受 1 个位置参数；也可用 --topic / --thread 指定目标。',
+      '  --remove 一并移除所属工作线。',
+    ].join('\n');
+  }
+  if (sub === 'ps') {
+    return [
+      'hbus ps — 查看活跃任务与命名工作线',
+      '',
+      '用法:',
+      '  hbus ps [--all] [--watch] [--interval <毫秒>] [-C <dir>] [--json]',
+      '',
+      '说明:',
+      '  默认折叠已结束的临时工作线，--all 显示全部；--watch 持续刷新（--interval 默认 1500，最小 500）。',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'init') {
+    return [
+      'hbus init — 一键体检本机工具并刷新官方技能',
+      '',
+      '用法:',
+      '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]',
+      '',
+      '说明:',
+      '  体检 11 款原生 CLI，并向本机已存在的客户端与共享技能目录分发技能。',
+      '  --reset-custom（或 --reset-routing）会重置个人 custom.md，默认保留。',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'upgrade' || sub === 'update') {
+    return [
+      'hbus upgrade — 检查或一键升级到最新 npm 版本',
+      '',
+      '用法:',
+      '  hbus upgrade [--check] [--tag|--to <ver>] [--force] [--reset-custom] [--json]',
+      '',
+      '说明:',
+      '  --check 只检查不安装；--tag / --to 指定目标版本。',
+      '  有工作线正在运行或排队时默认暂停升级，--force 强制执行。',
+      '  升级后自动重启守护进程并重新分发技能；--reset-custom 会重置个人 custom.md。',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'ui') {
+    return [
+      'hbus ui — 启动本地轻量仪表盘',
+      '',
+      '用法:',
+      '  hbus ui [--port <port>] [--no-open]',
+      '',
+      '说明:',
+      '  默认端口 8787（也可用环境变量 BACKEND_PORT）；--no-open 不自动打开浏览器。',
+      '  可在仪表盘里安全录入第三方渠道密钥。不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'logs') {
+    return [
+      'hbus logs — 查看守护进程日志',
+      '',
+      '用法:',
+      '  hbus logs [--lines <N>] [--json]',
+      '',
+      '说明:',
+      '  --lines 默认 80（也可用 -n <N>）。守护进程未启动时离线直读本地日志末尾，不拉起进程。',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'restart') {
+    return [
+      'hbus restart — 重启守护进程',
+      '',
+      '用法:',
+      '  hbus restart',
+      '',
+      '说明:',
+      '  顶层命令，不接受位置参数与额外 flag。',
+    ].join('\n');
+  }
+  if (sub === 'stop') {
+    return [
+      'hbus stop — 停止守护进程',
+      '',
+      '用法:',
+      '  hbus stop [--json]',
+      '',
+      '说明:',
+      '  顶层命令（不是 hbus doctor stop）；不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'uninstall') {
+    return [
+      'hbus uninstall — 卸载技能并停止守护进程',
+      '',
+      '用法:',
+      '  hbus uninstall [--targets <a,b>] [--force] [--json]',
+      '',
+      '说明:',
+      '  默认保留已修改的 custom.md；--force 一并清除。--targets 只卸载指定目标。',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'version') {
+    return [
+      'hbus version — 打印版本号',
+      '',
+      '用法:',
+      '  hbus version',
+      '  hbus --version',
+      '',
+      '说明:',
+      '  不接受位置参数。',
+    ].join('\n');
+  }
+  if (sub === 'help') {
+    return [
+      'hbus help — 查看帮助',
+      '',
+      '用法:',
+      '  hbus help              全部命令',
+      '  hbus help <command>    指定命令的用法',
+      '  hbus <command> --help  同上',
+      '',
+      '说明:',
+      '  最多接受 1 个位置参数；未知主题会提示并回落到全部命令。',
+    ].join('\n');
+  }
+  if (sub === 'doctor') {
+    return [
+      'hbus doctor — 本机体检（只读，不派活）',
+      '',
+      '用法:',
+      '  hbus doctor [--json]                体检守护进程状态、原生 CLI 探测与技能安装状态',
+      '  hbus doctor --probe [cli] [--json]  额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）',
+      '',
+      '说明:',
+      '  doctor 不接受位置参数（--probe 除外，最多一个 CLI 名称）。',
+      '  生命周期命令是顶层命令：hbus logs / hbus restart / hbus stop / hbus uninstall。',
     ].join('\n');
   }
   return null;

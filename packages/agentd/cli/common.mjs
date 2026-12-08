@@ -39,6 +39,116 @@ export const BOOL_FLAGS = new Set([
   'watch',
 ]);
 
+// Flags that take a value. Together with BOOL_FLAGS this is the full set the CLI
+// understands; cli-arg-guard-test.mjs scans the sources and fails when a flag is
+// read without being declared here, so unknown flags can be rejected instead of
+// being silently ignored (or misreported as "missing value").
+export const VALUE_FLAGS = new Set([
+  'add-models',
+  'add-types',
+  'after',
+  'anthropic',
+  'api-key',
+  'api-key-env',
+  'base-url',
+  'cli',
+  'context',
+  'contexts',
+  'cwd',
+  'dir',
+  'effort',
+  'file',
+  'id',
+  'interval',
+  'job',
+  'jobId',
+  'limit',
+  'lines',
+  'mode',
+  'model',
+  'models',
+  'n',
+  'name',
+  'openai',
+  'port',
+  'prompt',
+  'protocol',
+  'provider',
+  'remove-models',
+  'remove-types',
+  'role',
+  'spec-file',
+  'stall-warn',
+  'sync-wait',
+  'tag',
+  'targets',
+  'thread',
+  'timeout',
+  'to',
+  'topic',
+  'types',
+  'url',
+  'wait',
+]);
+
+export const KNOWN_FLAGS = new Set([...BOOL_FLAGS, ...VALUE_FLAGS]);
+
+// Maximum positional arguments per command. Commands absent here either take no positional at
+// all (see NO_POSITIONAL_COMMANDS in commands.mjs), treat positionals as prompt text (run,
+// fanout, `role add`) or as a list (`wait`), so they must not be capped.
+export const POSITIONAL_LIMITS = { models: 1, tail: 1, cancel: 1, help: 1 };
+
+// Per-subcommand maxima. A subcommand missing here either takes prompt text (role add/save/edit)
+// or is unknown, in which case the handler reports it and the guard must stay out of the way.
+export const SUBCOMMAND_LIMITS = {
+  provider: {
+    help: 1,
+    '--help': 1,
+    '-h': 1,
+    list: 1,
+    ls: 1,
+    show: 2,
+    get: 2,
+    discover: 2,
+    probe: 2,
+    add: 2,
+    save: 2,
+    update: 2,
+    set: 2,
+    edit: 2,
+    remove: 2,
+    rm: 2,
+    test: 2,
+  },
+  role: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
+  thread: {
+    show: 2,
+    get: 2,
+    update: 2,
+    edit: 2,
+    set: 2,
+    reset: 2,
+    new: 2,
+    probe: 2,
+    recover: 2,
+    transcript: 2,
+    queue: 2,
+  },
+};
+
+// `hbus thread queue [list|show|clear|promote] <topic|key> [jobId]`
+export const QUEUE_SUBCOMMAND_LIMITS = { list: 3, show: 3, clear: 3, promote: 4 };
+
+export function maxPositionals(cmd, rest = []) {
+  if (cmd === 'thread' && rest[0] === 'queue') {
+    const qSub = rest[1];
+    return qSub in QUEUE_SUBCOMMAND_LIMITS ? QUEUE_SUBCOMMAND_LIMITS[qSub] : SUBCOMMAND_LIMITS.thread.queue;
+  }
+  const table = SUBCOMMAND_LIMITS[cmd];
+  if (table) return table[rest[0]];
+  return POSITIONAL_LIMITS[cmd];
+}
+
 export const MANAGED_BLOCKED_COMMANDS = new Set([
   'ui',
   'init',
