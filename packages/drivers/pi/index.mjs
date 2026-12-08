@@ -13,7 +13,6 @@ export default {
     envKeys: [],
     dir: { env: ['PI_CODING_AGENT_DIR'], home: '.pi/agent' },
     credentials: ['auth.json'],
-    config: ['models.json'],
     // pi reads a key per provider from the environment, so no fixed env list can answer "logged in?";
     // asking pi itself for its model list does, and it costs no model call.
     status: { cli: true, args: ['--list-models'], parse: 'models', timeoutMs: 15_000 },

@@ -213,14 +213,15 @@ export default {
   label: 'MiniMax Code',
   description: 'MiniMax Code agent. Slower to start, strong at multi-step coding.',
   authHint: '运行 "mcode" 登录 MiniMax 账号，或运行 "hbus ui" 配置第三方兼容渠道',
-  // How hbus can tell whether this CLI is logged in, and how a person logs it in. Nothing here is a
-  // credential: hbus only looks, it never logs in for you (every login needs an interactive terminal).
   auth: {
-    login: 'mcode',
-    envKeys: [],
+    login: 'mcode login',
+    envKeys: ['MINIMAX_API_KEY'],
     dir: { env: ['MINIMAX_DATA_DIR', 'MINIMAX_CONFIG_DIR'], home: '.minimax' },
-    credentials: [],
-    config: ['config.yaml'],
+    credentials: [
+      'local-runtime.auth.json',
+      'cli-auth/prod/cn/local-runtime.auth.json',
+      'cli-auth/prod/global/local-runtime.auth.json',
+    ],
   },
 
   packages: [{ name: PKG, version: '0.8.4' }],

@@ -1,23 +1,78 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { spawnCommandSpec } from '@harness-bus/drivers';
+import { defaultBinDirs, findBinaryInDirs, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
 // hbus only looks; it never logs a CLI in for you, because every one of these logins needs a terminal.
 
-// A JSON credentials file counts only when some key, at any depth, is named after a credential and holds
-// something. Several CLIs write `{}` before anyone logs in, and a bare file is not a login; a config
-// file that merely happens to contain "accessibility" or "sessionId" is not one either.
-const CREDENTIAL_WORDS = new Set(['key', 'token', 'secret', 'credential', 'credentials', 'password', 'oauth', 'auth', 'access', 'refresh', 'bearer', 'cookie', 'account']);
+const MAX_CRED_FILE_BYTES = 256 * 1024;
+const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 
-function keyLooksLikeCredential(key) {
+// Keys that actually hold credential material (secret, token, api key, etc.).
+const CREDENTIAL_LEAF_WORDS = new Set(['key', 'token', 'secret', 'password', 'bearer', 'cookie', 'access', 'refresh']);
+const CREDENTIAL_CONTAINER_WORDS = new Set(['credential', 'credentials', 'oauth', 'auth']);
+// Metadata suffixes that never carry a secret (e.g. authMode, apiKeyEnv, accessExpiresAt, auth_method).
+const METADATA_SUFFIX_WORDS = new Set([
+  'mode',
+  'method',
+  'type',
+  'env',
+  'name',
+  'path',
+  'file',
+  'dir',
+  'url',
+  'uri',
+  'host',
+  'id',
+  'version',
+  'expiry',
+  'expires',
+  'expiresat',
+  'source',
+  'provider',
+  'region',
+  'scope',
+  'hint',
+  'count',
+  'enabled',
+  'status',
+  'state',
+  'fingerprint',
+  'binding',
+  'keybinding',
+]);
+const PLACEHOLDER_VALUES = new Set(['', 'none', 'null', 'undefined', 'false', 'n/a', 'unset', 'empty', '""', "''", '{}', '[]']);
+
+function stripAnsi(s) {
+  return String(s ?? '').replace(ANSI_RE, '');
+}
+
+function splitKeyWords(key) {
   return String(key)
     .split(/[^A-Za-z0-9]+|(?=[A-Z])/)
     .map((w) => w.toLowerCase())
-    .filter(Boolean)
-    .some((w) => CREDENTIAL_WORDS.has(w));
+    .filter(Boolean);
+}
+
+function classifyCredentialKey(key) {
+  const words = splitKeyWords(key);
+  if (!words.length) return 'none';
+  const last = words[words.length - 1];
+  const tail2 = words.length >= 2 ? `${words[words.length - 2]}${last}` : '';
+  if (METADATA_SUFFIX_WORDS.has(last) || METADATA_SUFFIX_WORDS.has(tail2)) return 'none';
+  if (words.some((w) => CREDENTIAL_LEAF_WORDS.has(w))) return 'leaf';
+  if (words.some((w) => CREDENTIAL_CONTAINER_WORDS.has(w))) return 'container';
+  return 'none';
+}
+
+function isNonEmptySecretScalar(val) {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  return !PLACEHOLDER_VALUES.has(trimmed.toLowerCase());
 }
 
 const nodeFs = {
@@ -37,6 +92,7 @@ export function authDirOf(spec, env = process.env, home = homedir()) {
       const parent = dirname(abs);
       return parent === abs ? abs : parent;
     }
+    if (dir.subdir) return join(abs, dir.subdir);
     return abs;
   }
   return dir.home ? join(home, dir.home) : null;
@@ -53,11 +109,33 @@ export function hasCredentialish(value, depth = 0) {
   if (typeof value !== 'object') return false;
   return Object.entries(value).some(([k, v]) => {
     if (v == null) return false;
-    if (!keyLooksLikeCredential(k)) return hasCredentialish(v, depth + 1);
-    if (typeof v === 'string') return v.trim().length > 0;
-    if (typeof v === 'object') return Object.keys(v).length > 0;
-    return false;
+    const kind = classifyCredentialKey(k);
+    if (kind === 'leaf') {
+      if (isNonEmptySecretScalar(v)) return true;
+      if (typeof v === 'object') return hasCredentialish(v, depth + 1);
+      return false;
+    }
+    if (kind === 'container') {
+      if (isNonEmptySecretScalar(v)) return true;
+      if (typeof v === 'object') return hasCredentialish(v, depth + 1);
+      return false;
+    }
+    return hasCredentialish(v, depth + 1);
   });
+}
+
+function yamlHasCredentialish(text) {
+  for (const rawLine of String(text ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const rawKey = line.slice(0, idx).trim().replace(/^['"]|['"]$/g, '');
+    const rawVal = line.slice(idx + 1).replace(/\s+#.*$/, '').trim().replace(/^['"]|['"]$/g, '');
+    if (!rawVal) continue;
+    if (classifyCredentialKey(rawKey) === 'leaf' && isNonEmptySecretScalar(rawVal)) return true;
+  }
+  return false;
 }
 
 // 'credentials' | 'empty' | 'missing' | 'unreadable'
@@ -77,6 +155,9 @@ export function evidenceOf(file, fs = nodeFs) {
     }
     return n > 0 ? { state: 'credentials', detail: `${n} 个条目` } : { state: 'empty' };
   }
+  if (typeof st.size === 'number' && st.size > MAX_CRED_FILE_BYTES) {
+    return { state: 'unreadable', detail: '文件体积过大，已跳过读取' };
+  }
   let text;
   try {
     text = fs.read(file);
@@ -93,11 +174,24 @@ export function evidenceOf(file, fs = nodeFs) {
     }
     return hasCredentialish(data) ? { state: 'credentials' } : { state: 'empty', detail: '里面没有凭证字段' };
   }
+  if (file.endsWith('.yaml') || file.endsWith('.yml')) {
+    return yamlHasCredentialish(text) ? { state: 'credentials' } : { state: 'empty', detail: '里面没有有效凭证项' };
+  }
   return { state: 'credentials' };
 }
 
-export function resolveStatusCommand(driver, status, install) {
+export function resolveStatusCommand(driver, status, install, env = process.env) {
   if (!status || !install) return null;
+  if (status.pkg) {
+    const dir = install.dir?.(status.pkg) ?? null;
+    if (!dir) return null;
+    const target = packageBin(dir, status.bin, status.fallback);
+    if (!target) return null;
+    if (/\.(?:m?js|cjs)$/i.test(target)) {
+      return { cmd: install.node, args: [target, ...(status.args ?? [])] };
+    }
+    return { cmd: target, args: [...(status.args ?? [])] };
+  }
   if (status.bin) {
     const bin = install.bin?.(status.bin) ?? null;
     return bin ? { cmd: bin, args: [...(status.args ?? [])] } : null;
@@ -106,23 +200,27 @@ export function resolveStatusCommand(driver, status, install) {
     const cli = driver?.paths?.(install)?.cli ?? null;
     return cli ? { cmd: install.node, args: [cli, ...(status.args ?? [])] } : null;
   }
+  if (status.optionalBin) {
+    const bin = install.bin?.(status.optionalBin) ?? findBinaryInDirs(status.optionalBin, defaultBinDirs(env));
+    return bin ? { cmd: bin, args: [...(status.args ?? [])] } : null;
+  }
   return null;
 }
 
 function lastJsonObject(text) {
-  const raw = String(text ?? '');
+  const raw = stripAnsi(text);
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (!lines[i].startsWith('{')) continue;
     try {
       const data = JSON.parse(lines[i]);
-      if (data && typeof data === 'object') return data;
+      if (data && typeof data === 'object' && !Array.isArray(data)) return data;
     } catch {
     }
   }
   try {
     const data = JSON.parse(raw.trim());
-    if (data && typeof data === 'object') return data;
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch {
   }
   return null;
@@ -131,7 +229,7 @@ function lastJsonObject(text) {
 const isPathLine = (l) => /^[/\\]/.test(l) || /^[A-Za-z]:[\\/]/.test(l);
 
 function parseModels(stdout, stderr) {
-  const text = `${stdout}\n${stderr}`;
+  const text = stripAnsi(`${stdout}\n${stderr}`);
   const rows = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -147,10 +245,10 @@ function parseJsonStatus(stdout, stderr) {
   if (!data) return { state: 'unknown', detail: '该 CLI 的状态输出不是可判读的 JSON' };
   if (typeof data.loggedIn === 'boolean') {
     const validity = String(data.validity ?? '').toLowerCase();
-    const how = data.loginMethod ? `（${data.loginMethod}）` : '';
+    const method = data.loginMethod || (data.authMethod && data.authMethod !== 'none' ? data.authMethod : null);
+    const how = method ? `（${method}${data.apiKeySource ? `: ${data.apiKeySource}` : ''}）` : '';
     if (!data.loggedIn) return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
     if (validity === 'invalid') return { state: 'unauthenticated', detail: `该 CLI 自报已登录${how}，但凭证无效（validity=invalid）` };
-    // "unavailable" is step's own word for "there is a credential, I could not check whether it still works".
     if (validity === 'unavailable') return { state: 'authenticated', detail: `该 CLI 自报已登录${how}，但没能验证凭证是否仍然有效（validity=unavailable）` };
     return { state: 'authenticated', detail: `该 CLI 自报已登录${how}${validity ? `，validity=${validity}` : ''}` };
   }
@@ -160,9 +258,66 @@ function parseJsonStatus(stdout, stderr) {
   return { state: 'unknown', detail: '该 CLI 的状态输出里没有可判读的登录字段' };
 }
 
+function parseCodexStatus(stdout, stderr) {
+  const text = stripAnsi(`${stdout}\n${stderr}`);
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const loggedLine = lines.find((l) => /\blogged in\b/i.test(l) && !/\bnot logged in\b/i.test(l));
+  if (loggedLine) return { state: 'authenticated', detail: `该 CLI 自报已登录（${loggedLine}）` };
+  if (/\bnot logged in\b/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
+  if (/CODEX_HOME points to .* does not exist/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 配置目录尚未初始化（未登录）' };
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
+}
+
+function parseOpencodeStatus(stdout, stderr) {
+  const text = stripAnsi(`${stdout}\n${stderr}`);
+  const m = /(\d+)\s+credentials?\b/i.exec(text);
+  if (m) {
+    const n = Number(m[1]);
+    if (n > 0) return { state: 'authenticated', detail: `该 CLI 已配置 ${n} 项凭证` };
+    return { state: 'unauthenticated', detail: '该 CLI 报告 0 项凭证（未登录）' };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的凭证列表' };
+}
+
+function parseKimiStatus(stdout, stderr) {
+  const text = stripAnsi(`${stdout}\n${stderr}`);
+  if (/no providers configured/i.test(text)) {
+    return { state: 'unauthenticated', detail: '该 CLI 未配置任何模型渠道（未登录）' };
+  }
+  const providers = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /\btype=/.test(l) || /\bsource=/.test(l));
+  if (providers.length) {
+    return { state: 'authenticated', detail: `该 CLI 已配置 ${providers.length} 个可用渠道` };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的渠道列表' };
+}
+
+function parseGrokStatus(stdout, stderr) {
+  const text = stripAnsi(`${stdout}\n${stderr}`);
+  if (/\bnot authenticated\b/i.test(text)) {
+    return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
+  }
+  const usingMatch = /you are using\s+([^\r\n.]+)/i.exec(text) || /authenticated as\s+([^\r\n.]+)/i.exec(text);
+  if (usingMatch) {
+    return { state: 'authenticated', detail: `该 CLI 自报已登录（${usingMatch[1].trim()}）` };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
+}
+
+function parseStatusOutput(mode, stdout, stderr) {
+  if (mode === 'models') return parseModels(stdout, stderr);
+  if (mode === 'codex') return parseCodexStatus(stdout, stderr);
+  if (mode === 'opencode') return parseOpencodeStatus(stdout, stderr);
+  if (mode === 'kimi') return parseKimiStatus(stdout, stderr);
+  if (mode === 'grok') return parseGrokStatus(stdout, stderr);
+  return parseJsonStatus(stdout, stderr);
+}
+
 export function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
-  const cmd = resolveStatusCommand(driver, spec.status, install);
-  if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null };
+  const cmd = resolveStatusCommand(driver, spec.status, install, env);
+  if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) };
   let r;
   try {
     const s = spawnCommandSpec(cmd.cmd, cmd.args);
@@ -177,25 +332,67 @@ export function runStatusCommand(driver, spec, { install = null, env = process.e
     return { state: 'unknown', detail: `无法执行 ${cmd.cmd}: ${err?.message ?? String(err)}`, command: cmd };
   }
   if (r?.error) return { state: 'unknown', detail: `${cmd.cmd} 执行失败: ${r.error.message}`, command: cmd };
-  const parsed = spec.status.parse === 'models' ? parseModels(String(r?.stdout ?? ''), String(r?.stderr ?? '')) : parseJsonStatus(String(r?.stdout ?? ''), String(r?.stderr ?? ''));
+  const parsed = parseStatusOutput(spec.status.parse, String(r?.stdout ?? ''), String(r?.stderr ?? ''));
   return { ...parsed, command: cmd };
 }
 
-/**
- * Looks for a credential this CLI could be dispatched with, and says how sure it is.
- * state: 'authenticated' | 'unauthenticated' | 'unknown' | 'not-installed'
- */
-export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync } = {}) {
-  const spec = driver?.auth ?? null;
-  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
-  if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
-  if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
+export function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
+  const cmd = resolveStatusCommand(driver, spec.status, install, env);
+  if (!cmd) return Promise.resolve({ state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) });
+  return new Promise((resolveDone) => {
+    let s;
+    try {
+      s = spawnCommandSpec(cmd.cmd, cmd.args);
+    } catch (err) {
+      resolveDone({ state: 'unknown', detail: `无法执行 ${cmd.cmd}: ${err?.message ?? String(err)}`, command: cmd });
+      return;
+    }
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveDone(res);
+    };
+    const child = spawn(s.cmd, s.args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: s.windowsVerbatimArguments,
+      env,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => {
+      if (stdout.length < 65_536) stdout += d;
+    });
+    child.stderr.on('data', (d) => {
+      if (stderr.length < 65_536) stderr += d;
+    });
+    const timeoutMs = spec.status.timeoutMs ?? 10_000;
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+      }
+      finish({ state: 'unknown', detail: `${cmd.cmd} 状态探测超时（${Math.round(timeoutMs / 1000)}s）`, command: cmd });
+    }, timeoutMs);
+    child.once('error', (err) => {
+      finish({ state: 'unknown', detail: `${cmd.cmd} 执行失败: ${err.message}`, command: cmd });
+    });
+    child.once('close', () => {
+      const parsed = parseStatusOutput(spec.status.parse, stdout, stderr);
+      finish({ ...parsed, command: cmd });
+    });
+  });
+}
 
+function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
+  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
   const checks = [];
 
-  let status = null;
-  if (spec.status) {
-    status = runStatusCommand(driver, spec, { install, env, run });
+  if (status && !status.skipped) {
     checks.push({
       id: 'cli',
       ok: status.state === 'authenticated',
@@ -205,10 +402,12 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
   }
 
   const envKeys = (spec.envKeys ?? []).filter((k) => String(env?.[k] ?? '').trim().length > 0);
+  const dirEnvKeys = (spec.dir?.env ?? []).filter((k) => String(env?.[k] ?? '').trim().length > 0);
   checks.push({
     id: 'env',
     ok: envKeys.length > 0,
     keys: envKeys,
+    ...(dirEnvKeys.length ? { dirKeys: dirEnvKeys } : {}),
     detail: envKeys.length
       ? `已设置 ${envKeys.join(', ')}`
       : spec.envKeys?.length
@@ -238,22 +437,25 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
         : '该 CLI 没有已知的凭证文件',
   });
 
-  const configHits = [];
-  for (const entry of spec.config ?? []) {
-    const file = entryPath(dir, entry, home);
-    if (!file) continue;
-    const ev = evidenceOf(file, fs);
-    if (ev.state === 'credentials') configHits.push(entry);
-  }
-
-  // The CLI's own answer wins when it has one: it also sees the environment keys it understands.
+  // The CLI's own answer wins when it has one, except when status.envFallback is set (e.g. codex/kimi
+  // status checks OAuth/configured providers while env API keys also authenticate headless runs).
   let state = 'unknown';
   let source = null;
   let detail = '';
-  if (status?.state === 'authenticated' || status?.state === 'unauthenticated') {
-    state = status.state;
+  if (status?.state === 'authenticated') {
+    state = 'authenticated';
     source = 'cli';
     detail = status.detail;
+  } else if (status?.state === 'unauthenticated') {
+    if (spec.status?.envFallback && envKeys.length) {
+      state = 'authenticated';
+      source = 'env';
+      detail = `环境变量 ${envKeys.join(', ')} 已设置`;
+    } else {
+      state = 'unauthenticated';
+      source = 'cli';
+      detail = status.detail;
+    }
   } else if (envKeys.length) {
     state = 'authenticated';
     source = 'env';
@@ -262,8 +464,10 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
     state = 'authenticated';
     source = 'file';
     detail = `凭证文件 ${credHits.join(', ')} 里有凭证`;
-  } else if (status) {
+  } else if (status && !status.skipped) {
     detail = status.detail;
+  } else if (spec.note) {
+    detail = spec.note;
   } else {
     detail = '没有找到凭证线索，且该 CLI 没有可问的状态命令';
   }
@@ -274,11 +478,33 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
     source,
     detail,
     checks,
-    ...(configHits.length ? { config: configHits } : {}),
     login: spec.login ?? null,
     envKeys: spec.envKeys ?? [],
+    ...(dirEnvKeys.length ? { dirEnvKeys } : {}),
     ...(dir ? { dir } : {}),
   };
+}
+
+/**
+ * Looks for a credential this CLI could be dispatched with, and says how sure it is.
+ * state: 'authenticated' | 'unauthenticated' | 'unknown' | 'not-installed'
+ */
+export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync } = {}) {
+  const spec = driver?.auth ?? null;
+  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
+  if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
+  if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
+  const status = spec.status ? runStatusCommand(driver, spec, { install, env, run }) : null;
+  return finalizeProbe(driver, spec, { env, home, installed, fs, status });
+}
+
+export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs } = {}) {
+  const spec = driver?.auth ?? null;
+  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
+  if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
+  if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
+  const status = spec.status ? await runStatusCommandAsync(driver, spec, { install, env }) : null;
+  return finalizeProbe(driver, spec, { env, home, installed, fs, status });
 }
 
 /** What a person should do about it. Empty when nothing is wrong. */
@@ -293,14 +519,17 @@ export function authGuidance(driver, probe) {
   return lines;
 }
 
-const MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
-const WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
+export const AUTH_MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
+export const AUTH_WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
 
 export function formatAuthReport({ results = [] }) {
-  const lines = ['=== 登录状态 ==='];
+  const lines = ['=== Harness Bus 登录状态 ==='];
   for (const r of results) {
-    lines.push(`  ${MARK[r.state] ?? '?'} ${String(r.type).padEnd(10)} ${WORD[r.state] ?? r.state}${r.detail ? `  ${r.detail}` : ''}`);
+    const head = `  ${AUTH_MARK[r.state] ?? '?'} ${String(r.type).padEnd(10)} ${(AUTH_WORD[r.state] ?? r.state).padEnd(6)} ${r.detail ?? ''}`.trimEnd();
+    lines.push(head);
     for (const g of r.guidance ?? []) lines.push(`      ${g}`);
   }
+  lines.push('');
+  lines.push('提示: hbus 不会替你登录任何 CLI；以上登录命令需要你在交互终端里自己完成。');
   return lines.join('\n');
 }

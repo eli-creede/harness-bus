@@ -140,8 +140,7 @@ export default {
     envKeys: ['STEP_API_KEY'],
     // STEP_CODING_AGENT_DIR points at <root>/agent while the credentials sit in <root>.
     dir: { env: ['STEP_CODING_AGENT_DIR'], home: '.stepcode', fromEnv: 'parent' },
-    credentials: ['auth.json'],
-    config: ['models.json', 'config.toml'],
+    credentials: ['auth.json', 'step-login.json'],
     // step answers for itself, without a model call and without a terminal.
     status: { bin: 'step', args: ['login', 'status', '--json'], parse: 'json', timeoutMs: 10_000 },
   },

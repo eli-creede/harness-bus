@@ -29,10 +29,9 @@ export default {
   authHint: '运行 "dsh" 完成登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
   auth: {
     login: 'dsh',
-    envKeys: [],
-    dir: null,
-    credentials: [],
-    config: [],
+    envKeys: ['DEEPSEEK_API_KEY'],
+    dir: { env: ['DSH_HOME'], home: '.dsh' },
+    credentials: ['.credentials.yaml'],
   },
 
   packages: [{ name: PKG, version: '0.2.2-rc.5' }],

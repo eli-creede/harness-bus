@@ -11,8 +11,8 @@ export default {
     login: 'agy',
     envKeys: [],
     dir: { env: ['AGY_CONFIG_DIR'], home: '.gemini/antigravity-cli' },
-    credentials: ['jetski_state.pbtxt'],
-    config: ['settings.json'],
+    credentials: [],
+    note: 'Antigravity 登录态托管在桌面客户端/系统钥匙串中，无法仅凭本地配置文件离线判定',
   },
 
   packages: [],

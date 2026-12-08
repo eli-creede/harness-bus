@@ -465,15 +465,35 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   const piAuth = join(piDir, 'auth.json');
 
   check(
-    'an empty JSON credentials file is not a login, and neither is a config key that only looks like one',
+    'an empty JSON credentials file is not a login, and neither are metadata/mode keys that only mention auth/key',
     hasCredentialish({}) === false &&
       hasCredentialish({ version: 1 }) === false &&
       hasCredentialish({ accessibility: 'on', sessionId: 's-1', installedAt: '2026-01-01' }) === false &&
-      hasCredentialish({ oauthAccount: { emailAddress: 'a@b.c' } }) === true &&
+      hasCredentialish({ authMode: 'none', auth_method: 'chatgpt', apiKeyEnv: 'OPENAI_API_KEY', keybinding: 'vim' }) === false &&
+      hasCredentialish({ auth: { mode: 'none', expiresAt: 12345 } }) === false &&
+      hasCredentialish({ auth: { accessToken: 'tok-123' } }) === true &&
       hasCredentialish({ anthropic: { access: 'tok' } }) === true &&
       hasCredentialish({ step: { type: 'api_key', apiKey: 'k' } }) === true,
   );
-  check('evidenceOf tells credentials, empty, missing and unreadable apart', evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{}' })).state === 'empty' && evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' })).state === 'credentials' && evidenceOf(stepAuth, noFiles).state === 'missing' && evidenceOf(stepAuth, fakeFs({ [stepAuth]: 'not json' })).state === 'unreadable');
+  const dshYaml = join(base, '.dsh', '.credentials.yaml');
+  const hugeFile = join(base, 'huge.json');
+  const hugeFs = {
+    stat: () => ({ isDirectory: () => false, size: 512 * 1024 }),
+    read: () => {
+      throw new Error('should not read oversized file');
+    },
+    readdir: () => [],
+  };
+  check(
+    'evidenceOf handles JSON, YAML credentials, empty/comment YAML, missing, unreadable, and oversized files',
+    evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{}' })).state === 'empty' &&
+      evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' })).state === 'credentials' &&
+      evidenceOf(stepAuth, noFiles).state === 'missing' &&
+      evidenceOf(stepAuth, fakeFs({ [stepAuth]: 'not json' })).state === 'unreadable' &&
+      evidenceOf(dshYaml, fakeFs({ [dshYaml]: '# comment\nversion: 1\nrecords:\n  a:\n    secret: sk-abc\n' })).state === 'credentials' &&
+      evidenceOf(dshYaml, fakeFs({ [dshYaml]: '# empty\nversion: 1\n' })).state === 'empty' &&
+      evidenceOf(hugeFile, hugeFs).state === 'unreadable',
+  );
 
   const stepRun = (stdout) => () => ({ status: 0, stdout, stderr: '' });
   const step = (run, env = {}, files = {}) => probeAuth(drivers.stepcode, { env, home: base, install, fs: fakeFs(files, { [stepHome]: [] }), run });
@@ -491,24 +511,75 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   check('pi: a model list means it has a credential, and no models means it has none', pi('provider   model      context\nanthropic  claude-x   1M\n').state === 'authenticated' && pi('Warning: No models available. Use /login to log in\n  /docs/providers.md\n').state === 'unauthenticated');
   check('pi: a status command that answers nothing useful is unknown', pi('').state === 'unknown');
 
+  // Verified parsers for claude, codex, opencode, kimi, grok, mcode, dsh, qoder, agy
+  const claudeOk = probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: stepRun('{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}') });
+  const claudeNo = probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }) });
+  check('claude: auth status JSON distinguishes logged in vs logged out', claudeOk.state === 'authenticated' && claudeNo.state === 'unauthenticated');
+
+  const codexNo = probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: 'Not logged in', stderr: '' }) });
+  const codexKey = probeAuth(drivers.codex, { env: { OPENAI_API_KEY: 'sk-test-1' }, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: 'Not logged in', stderr: '' }) });
+  const codexOk = probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: stepRun('Logged in using ChatGPT') });
+  check('codex: login status detects ChatGPT login, Not logged in, and OPENAI_API_KEY env fallback', codexNo.state === 'unauthenticated' && codexKey.state === 'authenticated' && codexKey.source === 'env' && codexOk.state === 'authenticated');
+
+  const ocOk = probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: stepRun('\x1b[90m—\x1b[39m  3 credentials\n') });
+  const ocNo = probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: stepRun('—  0 credentials\n') });
+  check('opencode: auth list parses positive and zero credential counts', ocOk.state === 'authenticated' && ocNo.state === 'unauthenticated');
+
+  const kimiOk = probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: stepRun('managed:kimi-code  type=kimi  models=6  source=oauth\n') });
+  const kimiNo = probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: stepRun('No providers configured.\n') });
+  check('kimi: provider list parses configured providers vs none', kimiOk.state === 'authenticated' && kimiNo.state === 'unauthenticated');
+
   const grokDir = join(base, '.grok');
   const grokAuth = join(grokDir, 'auth.json');
-  const grok = (env, files) => probeAuth(drivers.grok, { env, home: base, install, fs: fakeFs(files, { [grokDir]: [] }), run: () => ({ status: 1, stdout: '', stderr: '' }) });
-  check('grok: an env key is a login, an empty auth.json is not, a filled one is', grok({ XAI_API_KEY: 'x' }, {}).state === 'authenticated' && grok({}, { [grokAuth]: '{}' }).state === 'unknown' && grok({}, { [grokAuth]: '{"xai":{"apiKey":"k"}}' }).state === 'authenticated');
+  const grok = (env, files, run = () => ({ status: 1, stdout: '', stderr: '' })) => probeAuth(drivers.grok, { env, home: base, install, fs: fakeFs(files, { [grokDir]: [] }), run });
+  check(
+    'grok: models status detects unauthenticated/authenticated, and env/file fallbacks work',
+    grok({}, {}, stepRun('You are not authenticated.\n\nAvailable models:\n')).state === 'unauthenticated' &&
+      grok({}, {}, stepRun('You are using XAI_API_KEY.\n\nAvailable models:\n')).state === 'authenticated' &&
+      grok({ XAI_API_KEY: 'x' }, {}).state === 'authenticated' &&
+      grok({}, { [grokAuth]: '{}' }).state === 'unknown' &&
+      grok({}, { [grokAuth]: '{"xai":{"apiKey":"k"}}' }).state === 'authenticated',
+  );
+
+  const mcodeAuth = join(base, '.minimax', 'local-runtime.auth.json');
+  check(
+    'mcode: local-runtime.auth.json with accessToken counts as authenticated',
+    probeAuth(drivers.mcode, { env: {}, home: base, install, fs: fakeFs({ [mcodeAuth]: '{"auth":{"accessToken":"tok"}}' }) }).state === 'authenticated' &&
+      probeAuth(drivers.mcode, { env: {}, home: base, install, fs: noFiles }).state === 'unknown',
+  );
+
+  const dshCred = join(base, '.dsh', '.credentials.yaml');
+  check(
+    'dsh: .credentials.yaml with secret or DEEPSEEK_API_KEY counts as authenticated',
+    probeAuth(drivers.dsh, { env: {}, home: base, install, fs: fakeFs({ [dshCred]: 'records:\n  a:\n    secret: x\n' }) }).state === 'authenticated' &&
+      probeAuth(drivers.dsh, { env: { DEEPSEEK_API_KEY: 'sk-test-1' }, home: base, install, fs: noFiles }).state === 'authenticated' &&
+      probeAuth(drivers.dsh, { env: {}, home: base, install, fs: noFiles }).state === 'unknown',
+  );
 
   const qoderDir = join(base, '.qoder');
   const qoderAuth = join(qoderDir, '.auth');
-  const qoder = (entries) => probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({}, { [qoderDir]: [], [qoderAuth]: entries }), run: () => ({ status: 1 }) });
-  check('qoder: a login folder with something in it is a login, an empty one is not', qoder(['token.json']).state === 'authenticated' && qoder([]).state === 'unknown');
+  const qoderUser = join(qoderAuth, 'user');
+  const qoderLoggedOut = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [join(qoderAuth, 'machine_id')]: 'id-1' }, { [qoderDir]: [], [qoderAuth]: ['machine_id'] }) });
+  const qoderLoggedIn = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [qoderUser]: 'encrypted-blob' }, { [qoderDir]: [], [qoderAuth]: ['user', 'machine_id'] }) });
+  check('qoder: .auth/user indicates login while machine_id alone does not false-positive', qoderLoggedIn.state === 'authenticated' && qoderLoggedOut.state === 'unknown');
+
+  const agyProbe = probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles });
+  check('agy: truthfully reports unknown with desktop/keychain explanation instead of false-positiving', agyProbe.state === 'unknown' && /钥匙串/.test(agyProbe.detail));
 
   check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');
   check('a driver without an auth spec is unknown rather than guessed', probeAuth({ type: 'x', label: 'X' }).state === 'unknown');
 
-  check('authDirOf follows the environment override, and stepcode reads the parent of its agent dir', authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') && authDirOf(drivers.pi.auth, { PI_CODING_AGENT_DIR: join(base, 'pi2') }, base) === join(base, 'pi2') && authDirOf(drivers.claude.auth, {}, base) === join(base, '.claude'));
+  check(
+    'authDirOf follows env override, parent mode (stepcode), and subdir mode (opencode)',
+    authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') &&
+      authDirOf(drivers.opencode.auth, { XDG_DATA_HOME: join(base, 'xdg') }, base) === join(base, 'xdg', 'opencode') &&
+      authDirOf(drivers.pi.auth, { PI_CODING_AGENT_DIR: join(base, 'pi2') }, base) === join(base, 'pi2') &&
+      authDirOf(drivers.claude.auth, {}, base) === join(base, '.claude'),
+  );
 
   const guide = authGuidance(drivers.stepcode, step(stepRun('{"loggedIn":false}')));
   check('the guidance names the login command, the env key and the channel route, and says hbus does not log in for you', guide.length === 3 && /step login/.test(guide[0]) && /不会替你登录/.test(guide[0]) && /STEP_API_KEY/.test(guide[1]) && /hbus stop/.test(guide[1]) && /渠道/.test(guide[2]));
-  check('a CLI that takes no channel is told so, and a logged-in CLI needs no guidance', authGuidance(drivers.qoder, qoder([])).some((l) => /不支持第三方渠道/.test(l)) && authGuidance(drivers.stepcode, stepOk).length === 0);
+  check('a CLI that takes no channel is told so, and a logged-in CLI needs no guidance', authGuidance(drivers.qoder, qoderLoggedOut).some((l) => /不支持第三方渠道/.test(l)) && authGuidance(drivers.stepcode, stepOk).length === 0);
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

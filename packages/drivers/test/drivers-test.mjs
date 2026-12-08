@@ -1314,19 +1314,21 @@ check(
       a.login.length > 0 &&
       Array.isArray(a.envKeys) &&
       Array.isArray(a.credentials) &&
-      Array.isArray(a.config) &&
       (a.dir === null || (Boolean(a.dir) && Array.isArray(a.dir.env) && typeof a.dir.home === 'string'))
     );
   }),
   driverTypes.filter((t) => !getDriver(t).auth).join(', '),
 );
 check(
-  'auth: a status command names a binary the driver ships, or asks for the driver own cli path',
+  'auth: a status command names a shipped binary/package, optional CLI binary, or driver own cli path',
   driverTypes.every((t) => {
     const st = getDriver(t).auth?.status;
     if (!st) return true;
-    if (st.bin) return (getDriver(t).binaries ?? []).some((b) => b.name === st.bin) && Array.isArray(st.args) && st.args.length > 0;
-    return st.cli === true && typeof getDriver(t).paths === 'function' && Array.isArray(st.args) && st.args.length > 0;
+    if (!Array.isArray(st.args) || st.args.length === 0) return false;
+    if (st.pkg) return (getDriver(t).packages ?? []).some((p) => p.name === st.pkg) && typeof st.bin === 'string';
+    if (st.bin) return (getDriver(t).binaries ?? []).some((b) => b.name === st.bin);
+    if (st.optionalBin) return typeof st.optionalBin === 'string' && st.optionalBin.length > 0;
+    return st.cli === true && typeof getDriver(t).paths === 'function';
   }),
 );
 check(

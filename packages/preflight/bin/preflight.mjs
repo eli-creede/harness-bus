@@ -14,6 +14,7 @@ import {
   manifestPath,
   ownPrefix,
   probeAuth,
+  probeAuthAsync,
   readProbes,
   runHealthChecks,
   runInstall,
@@ -99,11 +100,13 @@ if (command === 'auth') {
   const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
   const install = installFrom(detected, node, binaries);
   const statusOf = Object.fromEntries(summarize(drivers, detected, process.env, null, binaries).map((r) => [r.type, r.status]));
-  const results = chosen.map((d) => {
-    const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
-    const probe = probeAuth(d, { env: process.env, install, installed });
-    return { ...probe, guidance: authGuidance(d, probe) };
-  });
+  const results = await Promise.all(
+    chosen.map(async (d) => {
+      const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
+      const probe = await probeAuthAsync(d, { env: process.env, install, installed });
+      return { ...probe, guidance: authGuidance(d, probe) };
+    }),
+  );
   if (flag('json')) {
     console.log(JSON.stringify({ node, results }, null, 2));
   } else {

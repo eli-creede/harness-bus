@@ -1,4 +1,4 @@
-export { authDirOf, authGuidance, evidenceOf, formatAuthReport, hasCredentialish, probeAuth, resolveStatusCommand, runStatusCommand } from './auth.mjs';
+export { AUTH_MARK, AUTH_WORD, authDirOf, authGuidance, evidenceOf, formatAuthReport, hasCredentialish, probeAuth, probeAuthAsync, resolveStatusCommand, runStatusCommand, runStatusCommandAsync } from './auth.mjs';
 export { defaultBinDirs, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, manifestPath, ownPrefix } from './detect.mjs';
 export { installPlan, runInstall } from './install.mjs';
 export { buildManifest, writeManifest } from './manifest.mjs';

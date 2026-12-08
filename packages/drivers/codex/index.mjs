@@ -119,10 +119,10 @@ export default {
   authHint: '运行 "codex login" 完成登录，或运行 "hbus ui" 配置第三方兼容渠道',
   auth: {
     login: 'codex login',
-    envKeys: [],
+    envKeys: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
     dir: { env: ['CODEX_HOME'], home: '.codex' },
     credentials: ['auth.json'],
-    config: ['config.toml'],
+    status: { optionalBin: 'codex', args: ['login', 'status'], parse: 'codex', envFallback: true, timeoutMs: 8_000 },
   },
 
   packages: [{ name: PKG, version: '2.13.0' }],

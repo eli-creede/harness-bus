@@ -17,7 +17,7 @@ export default {
     envKeys: ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY'],
     dir: { env: ['GROK_HOME'], home: '.grok' },
     credentials: ['auth.json', 'credentials.json'],
-    config: ['config.toml'],
+    status: { bin: 'grok', args: ['models'], parse: 'grok', timeoutMs: 8_000 },
   },
 
   packages: [],

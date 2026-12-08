@@ -8,11 +8,11 @@ export default {
   description: 'OpenCode. Speaks ACP natively; many providers.',
   authHint: '运行 "opencode" 完成模型登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
   auth: {
-    login: 'opencode',
+    login: 'opencode auth login',
     envKeys: [],
-    dir: null,
-    credentials: [],
-    config: [],
+    dir: { env: ['XDG_DATA_HOME'], home: '.local/share/opencode', subdir: 'opencode' },
+    credentials: ['auth.json'],
+    status: { pkg: PKG, bin: 'opencode', fallback: 'bin/opencode.exe', args: ['auth', 'list'], parse: 'opencode', timeoutMs: 10_000 },
   },
 
   packages: [{ name: PKG, version: '1.19.6' }],

@@ -11,8 +11,7 @@ export default {
     login: 'qodercli login',
     envKeys: ['QODER_PERSONAL_ACCESS_TOKEN', 'QODER_SDK_ACCESS_TOKEN'],
     dir: { env: ['QODER_HOME'], home: '.qoder' },
-    credentials: ['.auth'],
-    config: [],
+    credentials: ['.auth/user'],
   },
 
   packages: [{ name: PKG, version: '1.1.106' }],
