@@ -74,10 +74,32 @@ hbus init --json
 | 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
 | 查看/修改工作线配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
-| 排查本机环境、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]`（加 `--probe` 做零消耗适配器握手实测） |
+| 排查本机环境、11 款 CLI 已验证版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
 | 原绑定渠道被移除/不再支持，工作线提示 `reconfig` 需重选 | `hbus thread update <topic\|key> --provider <新渠道> --model <模型>`，或加 `--native` 切回自带登录 |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |
 | 一秒无痕卸载（移除官方技能并停机；默认保留改过的 `custom.md`，加 `--force` 彻底删除） | `hbus uninstall [--force]`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |
+
+---
+
+## 11 款原生 CLI 已验证版本与安装速查（自动同步）
+
+> 下表由 `packages/drivers/*/index.mjs` 在发版与门禁阶段自动生成并校验一致性（零手工维护）。已安装 `hbus` 后亦可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本与官方已验证版本的实时对比及精确安装命令。
+
+<!-- BEGIN:CLI_VERSIONS_TABLE -->
+| CLI | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |
+| --- | --- | --- | --- | --- |
+| `mcode` | MiniMax Code | `0.8.4` | `npm install -g @minimax-ai/code@0.8.4` | `mcode login` |
+| `dsh` | DeepSeek Harness | `0.2.2-rc.5` | `npm install -g @deepseek-ai/dsh@0.2.2-rc.5` | `dsh` |
+| `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
+| `claude` | Claude Code | `@agentclientprotocol/claude-agent-acp@0.115.0` + `@anthropic-ai/claude-code@2.1.337` | `npm install -g @agentclientprotocol/claude-agent-acp@0.115.0 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
+| `codex` | Codex | `2.13.0` | `npm install -g @agentclientprotocol/codex-acp@2.13.0`（官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp） | `codex login` |
+| `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
+| `kimi` | Kimi Code | `2.9.0` | `npm install -g @moonshot-ai/kimi-code@2.9.0` | `kimi login` |
+| `agy` | Antigravity | `agy 1.5.9` | 通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径） | `agy` |
+| `qoder` | Qoder | `1.1.106` | `npm install -g @qoder-ai/qodercli@1.1.106` | `qodercli login` |
+| `grok` | Grok Build | `grok 1.0.50` | 按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径） | `grok login` |
+| `stepcode` | Step Code | `step 0.1.9` | 按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep） | `step login` |
+<!-- END:CLI_VERSIONS_TABLE -->

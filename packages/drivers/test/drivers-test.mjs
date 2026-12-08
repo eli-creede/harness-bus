@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcpProcess, applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
 import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
@@ -1335,6 +1335,37 @@ check(
   'auth: no driver hands hbus a credential to look for in an environment variable it does not declare',
   driverTypes.every((t) => (getDriver(t).auth?.envKeys ?? []).every((k) => /^[A-Z][A-Z0-9_]*$/.test(k))),
 );
+
+// Install catalog: every driver derives exact verified version and install guidance from a single source of truth
+{
+  const catalog = cliCatalog();
+  check('catalog: cliCatalog covers all 11 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
+  check(
+    'catalog: every npm driver derives npm install -g pkg@version and every standalone binary declares install.note',
+    catalog.every((c) => {
+      if (c.kind === 'npm') {
+        return (
+          c.packages.length >= 1 &&
+          c.installCommand === `npm install -g ${c.packages.map((p) => `${p.name}@${p.version}`).join(' ')}` &&
+          c.latestCommand === `npm install -g ${c.packages.map((p) => p.name).join(' ')}` &&
+          c.installHint.includes(c.installCommand)
+        );
+      }
+      return c.binaries.length >= 1 && c.installCommand === null && typeof c.installNote === 'string' && c.installNote.length > 0 && c.installHint === c.installNote;
+    }),
+    JSON.stringify(catalog.map((c) => ({ type: c.type, kind: c.kind, cmd: c.installCommand, note: c.installNote }))),
+  );
+  const claudeCat = describeDriverInstall(getDriver('claude'));
+  const codexCat = describeDriverInstall(getDriver('codex'));
+  check(
+    'catalog: multi-package claude includes both adapter and CLI; codex includes optional @openai/codex login note',
+    claudeCat.installCommand.includes('@agentclientprotocol/claude-agent-acp@') &&
+      claudeCat.installCommand.includes('@anthropic-ai/claude-code@') &&
+      codexCat.installCommand.includes('@agentclientprotocol/codex-acp@') &&
+      /@openai\/codex/.test(codexCat.installHint),
+    JSON.stringify({ claude: claudeCat.installCommand, codex: codexCat.installHint }),
+  );
+}
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

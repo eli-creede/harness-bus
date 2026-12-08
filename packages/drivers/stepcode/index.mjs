@@ -147,6 +147,7 @@ export default {
 
   packages: [],
   binaries: [{ name: BIN, version: '0.1.9' }],
+  install: { note: '按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep）' },
   binaryMatch: {
     preferDirs: ['.stepcode/bin'],
     rejectVersionRe: /\bsmallstep\b/i,

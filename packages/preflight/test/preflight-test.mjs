@@ -9,7 +9,7 @@ import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs'
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth } from '../src/auth.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
-import { describeBehaviour, hintsFor, summarize, worst } from '../src/report.mjs';
+import { describeBehaviour, formatReport, hintsFor, summarize, worst } from '../src/report.mjs';
 import { compareVersions } from '../src/version.mjs';
 
 let failed = 0;
@@ -580,6 +580,24 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   const guide = authGuidance(drivers.stepcode, step(stepRun('{"loggedIn":false}')));
   check('the guidance names the login command, the env key and the channel route, and says hbus does not log in for you', guide.length === 3 && /step login/.test(guide[0]) && /不会替你登录/.test(guide[0]) && /STEP_API_KEY/.test(guide[1]) && /hbus stop/.test(guide[1]) && /渠道/.test(guide[2]));
   check('a CLI that takes no channel is told so, and a logged-in CLI needs no guidance', authGuidance(drivers.qoder, qoderLoggedOut).some((l) => /不支持第三方渠道/.test(l)) && authGuidance(drivers.stepcode, stepOk).length === 0);
+
+  // Install metadata surfaced from drivers into summarize() and formatReport()
+  const emptyRows = summarize(drivers, {}, {}, null, {});
+  const claudeMissing = emptyRows.find((r) => r.type === 'claude');
+  const grokMissing = emptyRows.find((r) => r.type === 'grok');
+  const reportText = formatReport({ node: process.execPath, roots: [], rows: [claudeMissing, grokMissing] });
+  check(
+    'summarize and formatReport surface driver-derived installCommand and installHint for missing CLIs',
+    claudeMissing.kind === 'npm' &&
+      claudeMissing.installCommand.includes('@agentclientprotocol/claude-agent-acp@') &&
+      claudeMissing.installCommand.includes('@anthropic-ai/claude-code@') &&
+      grokMissing.kind === 'binary' &&
+      grokMissing.installCommand === null &&
+      /GROK_BIN/.test(grokMissing.installHint) &&
+      reportText.includes(`install: ${claudeMissing.installHint}`) &&
+      reportText.includes(`install: ${grokMissing.installHint}`),
+    JSON.stringify({ claudeMissing, grokMissing }),
+  );
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

@@ -17,6 +17,7 @@ export default {
 
   packages: [],
   binaries: [{ name: BIN, version: '1.5.9' }],
+  install: { note: '通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径）' },
   verified: { on: '2026-11-14', note: 'ACP v1 over stdio, _meta.antigravity.systemPrompt.append, MCP servers and /compact checked on 1.5.9' },
   capabilities: { compact: '/compact', rules: 'meta' },
 

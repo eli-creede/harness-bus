@@ -1150,5 +1150,42 @@ try {
   }
 }
 
+// Doctor surfaces driver-derived verified versions and exact install commands in both text and JSON modes
+{
+  const docDir = mkdtempSync(join(tmpdir(), 'hbus-doc-meta-'));
+  const docPipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-doc-meta-${Date.now().toString(36)}` : join(docDir, 'dead.sock');
+  const emptyMods = join(docDir, 'empty-node-modules');
+  mkdirSync(emptyMods, { recursive: true });
+  const docEnv = {
+    AGENTD_DATA_DIR: docDir,
+    AGENTD_PIPE: docPipe,
+    AGENTD_NODE_MODULES: emptyMods,
+  };
+  try {
+    const docJsonRes = runHbus(['doctor', '--json'], docEnv);
+    const docJson = docJsonRes.status === 0 ? JSON.parse(docJsonRes.stdout) : null;
+    const rows = docJson?.preflight?.rows ?? [];
+    const claudeRow = rows.find((r) => r.type === 'claude');
+    const grokRow = rows.find((r) => r.type === 'grok');
+    const docTextRes = runHbus(['doctor'], docEnv);
+    check(
+      'hbus doctor --json and text output expose driver-derived verified versions and install hints for all 11 CLIs',
+      docJsonRes.status === 0 &&
+        rows.length === 11 &&
+        rows.every((r) => typeof r.installHint === 'string' && r.installHint.length > 0 && Array.isArray(r.packages) && r.packages.every((p) => p.wanted)) &&
+        claudeRow?.installCommand?.includes('@agentclientprotocol/claude-agent-acp@') &&
+        claudeRow?.installCommand?.includes('@anthropic-ai/claude-code@') &&
+        grokRow?.kind === 'binary' &&
+        /GROK_BIN/.test(grokRow?.installHint ?? '') &&
+        docTextRes.status === 0 &&
+        docTextRes.stdout.includes('原生 CLI 探测:') &&
+        docTextRes.stdout.includes('@agentclientprotocol/claude-agent-acp'),
+      JSON.stringify({ jsonStatus: docJsonRes.status, textStatus: docTextRes.status, rowCount: rows.length, claudeRow, grokRow }),
+    );
+  } finally {
+    rmSync(docDir, { recursive: true, force: true });
+  }
+}
+
 console.log(process.exitCode ? '\n=> ✗ CLI TESTS BROKEN' : '\n=> ✓ CLI TESTS OK');
 process.exit(process.exitCode ?? 0);

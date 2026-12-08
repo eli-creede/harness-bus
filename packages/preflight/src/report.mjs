@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { describeDriverInstall } from '@harness-bus/drivers';
 import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
@@ -61,6 +62,7 @@ export function hintsFor(type, env = process.env) {
 
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {
   return Object.values(drivers).map((d) => {
+    const info = describeDriverInstall(d);
     const pkgs = d.packages.map(
       (p) => detected?.[p.name] ?? { name: p.name, wanted: p.version, version: null, status: 'missing', source: null, dir: null },
     );
@@ -75,6 +77,8 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
       );
     return {
       type: d.type,
+      label: info.label,
+      kind: info.kind,
       status,
       packages: items.map((p) => ({
         name: p.name,
@@ -86,6 +90,11 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
         ...(p.missingPlatformDeps?.length ? { missingPlatformDeps: p.missingPlatformDeps } : {}),
       })),
       verified: d.verified,
+      login: info.login,
+      installCommand: info.installCommand,
+      latestCommand: info.latestCommand,
+      installNote: info.installNote,
+      installHint: info.installHint,
       hints: [...missingPlatformHints, ...hintsFor(d.type, env)],
       behaviour: behaviourOf(probes, d.type, items),
     };
@@ -114,6 +123,9 @@ export function formatReport({ node, roots, rows }) {
       lines.push(`    ${p.name.padEnd(40)} found ${at.padEnd(22)} verified ${p.wanted}`);
     }
     if (row.status !== 'ok') lines.push(`    verified on ${row.verified.on}: ${row.verified.note}`);
+    if ((row.status === 'missing' || row.status === 'broken') && row.installHint) {
+      lines.push(`    install: ${row.installHint}`);
+    }
     lines.push(`    behaviour: ${describeBehaviour(row.behaviour)}`);
     for (const h of row.hints) lines.push(`    hint: ${h}`);
   }
