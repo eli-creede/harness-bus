@@ -921,7 +921,9 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   const exitScript = join(tmpProbe, 'exit-fast.mjs');
   writeFileSync(exitScript, 'process.exit(1);\n', 'utf8');
   const deadProc = AcpProcess.start({ cmd: process.execPath, args: [exitScript], cwd: tmpProbe, env: process.env });
-  await new Promise((r) => setTimeout(r, 200));
+  if (!deadProc.exited) {
+    await new Promise((r) => deadProc.child.once('close', r));
+  }
   const tDead = Date.now();
   const deadRes = await deadProc.request('initialize', {}, 2000);
   const deadMs = Date.now() - tDead;

@@ -245,9 +245,12 @@ try {
   const ciSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   const pubSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
   check(
-    'release.mjs guards --tag without --commit and HEAD version match; ci.yml and publish.yml verify standalone release bundle',
+    'release.mjs guards --tag without --commit and HEAD version match; ci.yml runs tri-platform matrix and verifies standalone release bundle',
     relSrc.includes('if (wantTag && !wantCommit && !dryRun)') &&
       relSrc.includes("gitText(root, ['show', 'HEAD:package.json']") &&
+      ciSrc.includes('ubuntu-latest') &&
+      ciSrc.includes('macos-latest') &&
+      ciSrc.includes('windows-latest') &&
       ciSrc.includes('npm run release:build') &&
       ciSrc.includes('verify-bundle') &&
       pubSrc.includes('verify-bundle'),

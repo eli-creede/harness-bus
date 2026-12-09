@@ -13,6 +13,7 @@ concurrency:
 jobs:
   gate-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository (full history for secret scan)
         uses: actions/checkout@v6
@@ -63,3 +64,45 @@ jobs:
           echo "$HEALTH" | grep -q "${{ github.sha }}"
           curl -fsS "http://127.0.0.1:8080/api/metrics?format=prom" | head -n 15
           docker compose -f docker/docker-compose.yml down -v
+
+  cross-platform-gate:
+    name: Cross-Platform Gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Verify workspace version & CLI docs consistency
+        run: npm run release:check
+
+      - name: Run drivers, preflight & all agentd unit suites
+        run: npm run test:ci
+
+      - name: Run web typecheck
+        run: npm run typecheck -w @harness-bus/web
+
+      - name: Run web unit tests
+        run: npm test -w @harness-bus/web
+
+      - name: Run backend API tests
+        run: npm test -w @harness-bus/backend
+
+      - name: Build standalone release package
+        run: npm run release:build
+
+      - name: Verify standalone release package & CLI smoke test
+        run: node scripts/release.mjs verify-bundle
