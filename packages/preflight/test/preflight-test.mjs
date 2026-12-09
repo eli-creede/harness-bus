@@ -562,11 +562,62 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       grok({}, { [grokAuth]: '{"xai":{"apiKey":"k"}}' }).state === 'authenticated',
   );
 
-  const mcodeAuth = join(base, '.minimax', 'local-runtime.auth.json');
+  const mcodeHome = join(base, '.minimax');
+  const mcodeAuth = join(mcodeHome, 'local-runtime.auth.json');
+  const mcodeAuthHome = join(mcodeHome, 'auth');
+  const mcodeBuildDir = join(mcodeAuthHome, 'prod');
+  const mcodeRegionDir = join(mcodeBuildDir, 'cn');
+  const mcodeNsDir = join(mcodeRegionDir, 'mcode-public');
+  const mcodeNewAuth = join(mcodeNsDir, 'auth.json');
+  const mcodeNewState = join(mcodeNsDir, 'auth-state.json');
+  const mcodeNewLock = join(mcodeNsDir, 'auth.lock');
+  const mcodeLegacyEnc = join(mcodeAuthHome, 'credentials.enc');
+  const mcodeTree = (names = ['mcode-public'], entries = ['auth.json', 'auth-state.json', 'auth.lock']) => ({
+    [mcodeAuthHome]: ['prod'],
+    [mcodeBuildDir]: ['cn'],
+    [mcodeRegionDir]: names,
+    ...Object.fromEntries(names.map((n) => [join(mcodeRegionDir, n), entries])),
+  });
+  const mcodeProbe = (files = {}, dirs = {}) => probeAuth(drivers.mcode, { env: {}, home: base, install, fs: fakeFs(files, dirs) });
+  const mcodeFiles = (probe) => probe.checks.find((c) => c.id === 'file').files;
+
+  const mcodeNewOk = mcodeProbe(
+    {
+      [mcodeNewAuth]: '{"schemaVersion":1,"records":{"k":{"accessToken":"tok","refreshToken":"r"}}}',
+      [mcodeNewState]: '{"status":"authenticated","region":"cn","clientId":"mcode-public"}',
+      [mcodeNewLock]: '',
+    },
+    mcodeTree(),
+  );
   check(
-    'mcode: local-runtime.auth.json with accessToken counts as authenticated',
-    probeAuth(drivers.mcode, { env: {}, home: base, install, fs: fakeFs({ [mcodeAuth]: '{"auth":{"accessToken":"tok"}}' }) }).state === 'authenticated' &&
-      probeAuth(drivers.mcode, { env: {}, home: base, install, fs: noFiles }).state === 'unknown',
+    'mcode: the 0.8.5 auth/<buildEnv>/<region>/<clientId>/auth.json layout counts as authenticated, and the report names the concrete file',
+    mcodeNewOk.state === 'authenticated' && mcodeNewOk.source === 'file' && mcodeFiles(mcodeNewOk).join() === 'auth/prod/cn/mcode-public/auth.json',
+    JSON.stringify(mcodeNewOk),
+  );
+  check(
+    'mcode: a namespace holding only auth.lock and auth-state.json is never read as a login',
+    mcodeProbe({ [mcodeNewState]: '{"status":"authenticated","region":"cn"}', [mcodeNewLock]: '' }, mcodeTree(['mcode-public'], ['auth-state.json', 'auth.lock'])).state === 'unknown',
+  );
+  check(
+    'mcode: an auth.json without credential fields is not a login, while the legacy encrypted store still is',
+    mcodeProbe({ [mcodeNewAuth]: '{"schemaVersion":1,"records":{}}' }, mcodeTree(['mcode-public'], ['auth.json'])).state === 'unknown' &&
+      mcodeProbe({ [mcodeLegacyEnc]: 'encrypted-blob' }).state === 'authenticated',
+  );
+  check(
+    'mcode: wildcard segments skip dot-entries, so only the real namespace is reported',
+    mcodeFiles(
+      mcodeProbe(
+        {
+          [mcodeNewAuth]: '{"records":{"k":{"accessToken":"tok"}}}',
+          [join(mcodeRegionDir, '.tmp', 'auth.json')]: '{"records":{"k":{"accessToken":"tok"}}}',
+        },
+        mcodeTree(['mcode-public', '.tmp']),
+      ),
+    ).join() === 'auth/prod/cn/mcode-public/auth.json',
+  );
+  check(
+    'mcode: local-runtime.auth.json with accessToken still counts as authenticated, and no files at all is unknown',
+    mcodeProbe({ [mcodeAuth]: '{"auth":{"accessToken":"tok"}}' }).state === 'authenticated' && mcodeProbe().state === 'unknown',
   );
 
   const dshCred = join(base, '.dsh', '.credentials.yaml');
