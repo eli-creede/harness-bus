@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { formatAuthBrief, formatAuthReport, mergeAuthReport } = await import('../../cli/index.mjs');
+const { authFixHint, formatAuthBrief, formatAuthReport, formatFanoutResult, formatModels, mergeAuthReport } = await import('../../cli/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -70,23 +70,36 @@ const preflight = {
     JSON.stringify({ step: row('stepcode').daemonEnvGap, stepDir: row('stepcode').daemonDirEnvGap, pi: row('pi').daemonEnvGap }),
   );
   check(
-    'merge: a bound channel makes an otherwise unusable CLI usable, and nothing else does',
-    row('stepcode').channels.join() === 'longcat' && row('stepcode').usable === true && row('pi').usable === true && row('codex').usable === false && row('codex').channels.length === 0,
-    JSON.stringify(merged.results.map((r) => ({ t: r.type, channels: r.channels, usable: r.usable }))),
+    'merge: a bound channel marks an unauthenticated CLI as channel-ready (usable) without losing native state',
+    row('stepcode').channels.join() === 'longcat' &&
+      row('stepcode').state === 'unauthenticated' &&
+      row('stepcode').readiness === 'channel-ready' &&
+      row('stepcode').usable === true &&
+      row('pi').readiness === 'authenticated' &&
+      row('pi').usable === true &&
+      row('codex').readiness === 'not-installed' &&
+      row('codex').usable === false &&
+      row('codex').channels.length === 0,
+    JSON.stringify(merged.results.map((r) => ({ t: r.type, state: r.state, readiness: r.readiness, channels: r.channels, usable: r.usable }))),
   );
   check('merge: the daemon is described by pid and start time', merged.daemon?.pid === 42 && merged.daemon?.startedAt === '2026-12-08T00:00:00.000Z');
 
   const noDaemon = mergeAuthReport({ preflight });
   check(
     'merge: without a daemon nothing is claimed about its environment',
-    noDaemon.daemon === null && noDaemon.results.every((r) => r.daemonEnvKeys === undefined && r.daemonEnvGap === undefined),
+    noDaemon.daemon === null &&
+      noDaemon.results.every((r) => r.daemonEnvKeys === undefined && r.daemonEnvGap === undefined) &&
+      noDaemon.results.find((r) => r.type === 'stepcode')?.readiness === 'unconfigured',
     JSON.stringify(noDaemon.results[0]),
   );
 
   const text = formatAuthReport(merged);
   check(
-    'the report names the concrete channel route instead of the generic one',
-    /--provider longcat --cli stepcode/.test(text) && !/hbus provider add/.test(text.split('stepcode')[1] ?? ''),
+    'channel-ready CLI displays green check + channel command first instead of red unauthenticated warning',
+    /✓\s+stepcode\s+渠道可用/.test(text) &&
+      /--provider longcat --cli stepcode/.test(text) &&
+      !/✗\s+stepcode/.test(text) &&
+      !/hbus provider add/.test(text.split('stepcode')[1] ?? ''),
     text,
   );
   check(
@@ -98,16 +111,77 @@ const preflight = {
 
   const brief = formatAuthBrief(merged);
   check(
-    'the doctor brief lists installed CLIs with channels plus daemon env gap warnings',
+    'the doctor brief marks channel-ready CLI as ✓ 渠道可用 without nagging official login, while keeping env gap warnings',
     brief.length === 3 &&
-      /step login/.test(brief[0]) &&
+      /✓\s+stepcode\s+渠道可用/.test(brief[0]) &&
       /longcat/.test(brief[0]) &&
-      /已登录/.test(brief[1]) &&
+      !/step login/.test(brief[0]) &&
+      /✓\s+pi\s+已登录/.test(brief[1]) &&
       /STEP_API_KEY/.test(brief[2]) &&
       !/codex/.test(brief.join('\n')),
     JSON.stringify(brief),
   );
+
+  // Unconfigured (no channels): provider-capable CLI presents both official & channel equally; native-only CLI points to official login only
+  const unconfMerged = mergeAuthReport({
+    preflight: {
+      node: 'N:/node.exe',
+      results: [
+        { type: 'kimi', label: 'Kimi Code', installed: true, supportsProvider: true, state: 'unauthenticated', detail: '未登录', checks: [], login: 'kimi login', guidance: [] },
+        { type: 'qoder', label: 'Qoder', installed: true, supportsProvider: false, state: 'unauthenticated', detail: '未登录', checks: [], login: 'qodercli login', guidance: [] },
+        { type: 'mcode', label: 'MiniMax Code', installed: true, supportsProvider: true, state: 'unknown', detail: '无线索', checks: [], login: 'mcode login', guidance: [] },
+      ],
+    },
+    providers: [{ id: 'm4-relay', types: ['mcode'] }],
+  });
+  const unconfBrief = formatAuthBrief(unconfMerged);
+  check(
+    'doctor brief presents equal official/channel paths when unconfigured, native-only for qoder, and channel-ready when unknown+channel',
+    /✗\s+kimi\s+未就绪/.test(unconfBrief[0]) &&
+      /kimi login/.test(unconfBrief[0]) &&
+      /第三方渠道/.test(unconfBrief[0]) &&
+      /✗\s+qoder\s+未就绪/.test(unconfBrief[1]) &&
+      /qodercli login/.test(unconfBrief[1]) &&
+      /不支持第三方渠道/.test(unconfBrief[1]) &&
+      /✓\s+mcode\s+渠道可用/.test(unconfBrief[2]) &&
+      /m4-relay/.test(unconfBrief[2]),
+    JSON.stringify(unconfBrief),
+  );
   check('the doctor brief says so when nothing is installed', formatAuthBrief({ results: [] }).length === 1);
+
+  // Route-scoped CLI error hints & formatModels never nag official login when using or having channels
+  const chHint = authFixHint('kimi', 'HTTP 401 Invalid API key', null, { providerId: 'm4-relay' });
+  const chHintNoDup = authFixHint('kimi', `HTTP 401\n${chHint}`, null, { providerId: 'm4-relay' });
+  const fanoutText = formatFanoutResult({
+    totalMs: 120,
+    succeeded: 0,
+    running: 0,
+    failed: 1,
+    results: [{ index: 0, ok: false, cli: 'kimi', providerId: 'm4-relay', target: { cli: 'kimi', provider: 'm4-relay' }, error: 'HTTP 401 Unauthorized' }],
+  });
+  const modelsWithChannel = formatModels({
+    cli: 'codex',
+    catalog: { models: [] },
+    providers: [{ id: 'opencode-go', name: 'OpenCode Go', types: ['codex'], models: ['gpt-5'] }],
+    authHint: '运行 "codex login" 完成登录',
+  });
+  const modelsWithoutChannel = formatModels({
+    cli: 'codex',
+    catalog: { models: [] },
+    providers: [],
+    authHint: '运行 "codex login" 完成登录',
+  });
+  check(
+    'route-scoped hints & formatModels isolate provider errors from official login and avoid nagging when channels exist',
+    Boolean(chHint && chHint.includes('渠道鉴权提示（kimi / 渠道 m4-relay）') && !chHint.includes('kimi login')) &&
+      chHintNoDup === null &&
+      fanoutText.includes('渠道鉴权提示（kimi / 渠道 m4-relay）') &&
+      !fanoutText.includes('官方登录命令') &&
+      modelsWithChannel.includes('适配第三方渠道') &&
+      !modelsWithChannel.includes('登录指引:') &&
+      modelsWithoutChannel.includes('登录指引: 运行 "codex login"'),
+    JSON.stringify({ chHint, fanoutText, modelsWithChannel, modelsWithoutChannel }),
+  );
 }
 
 // 2. the command itself (fully isolated data dir + cross-platform Windows/POSIX fake binary + cleanup)
@@ -198,6 +272,48 @@ try {
     'the guidance for a CLI that is not logged in names its login command and says hbus will not do it',
     Array.isArray(stepRow?.guidance) && stepRow.guidance.some((g) => /step login/.test(g) && /不会替你登录/.test(g)),
     JSON.stringify(stepRow?.guidance),
+  );
+
+  // Offline provider fallback: even when daemon is NOT running, a saved provider makes the CLI channel-ready and passes --strict without leaking apiKey
+  const provDir = join(isoData, 'global');
+  mkdirSync(provDir, { recursive: true });
+  writeFileSync(
+    join(provDir, 'providers.json'),
+    JSON.stringify({
+      schema: 1,
+      providers: {
+        'm4-relay': {
+          id: 'm4-relay',
+          name: 'M4 Relay',
+          apiKey: 'sk-test-never-echo-offline-secret',
+          endpoints: { openai: 'https://relay.example.test/v1' },
+          models: ['m4'],
+          types: ['stepcode'],
+        },
+      },
+    }),
+    'utf8',
+  );
+  const strictWithProv = hbus(['auth', '--strict', '--json', 'stepcode'], isolated);
+  let strictWithProvData = null;
+  try {
+    strictWithProvData = JSON.parse(strictWithProv.stdout);
+  } catch {
+  }
+  const stepWithProvRow = strictWithProvData?.results?.find((r) => r.type === 'stepcode');
+  const textWithProv = hbus(['auth', 'stepcode'], isolated);
+  check(
+    'offline providers.json marks CLI as channel-ready, passes --strict, and never leaks apiKey',
+    strictWithProv.status === 0 &&
+      stepWithProvRow?.state === 'unauthenticated' &&
+      stepWithProvRow?.readiness === 'channel-ready' &&
+      stepWithProvRow?.usable === true &&
+      stepWithProvRow?.channels?.join() === 'm4-relay' &&
+      !strictWithProv.stdout.includes('sk-test-never-echo-offline-secret') &&
+      textWithProv.status === 0 &&
+      /✓\s+stepcode\s+渠道可用/.test(textWithProv.stdout) &&
+      !textWithProv.stdout.includes('sk-test-never-echo-offline-secret'),
+    JSON.stringify({ status: strictWithProv.status, row: stepWithProvRow, text: textWithProv.stdout }),
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

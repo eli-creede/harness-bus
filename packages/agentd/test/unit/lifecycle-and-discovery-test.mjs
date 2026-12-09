@@ -211,6 +211,20 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
   check('formatAuthHint resolves stepcode-specific login command', Boolean(stepHint && stepHint.includes('step login')), String(stepHint));
   const plainErr = enrichAuthError('codex', new Error('ENOENT: file not found'));
   check('enrichAuthError leaves non-auth errors untouched', plainErr.message === 'ENOENT: file not found', plainErr.message);
+
+  // Route-scoped auth error separation: provider dispatch never suggests official CLI login; native dispatch notes existing channels
+  const provErr = enrichAuthError('kimi', new Error('HTTP 401 Invalid API key'), { providerId: 'm4-relay' });
+  const provErrAgain = enrichAuthError('kimi', provErr, { providerId: 'm4-relay' });
+  const nativeWithChannel = formatAuthHint('kimi', 'HTTP 401 Unauthorized', { channels: ['m4-relay'] });
+  check(
+    'route-scoped auth error hints separate provider channel failures from native official login failures',
+    provErr.message.includes('渠道鉴权提示（kimi / 渠道 m4-relay）') &&
+      provErr.message.includes('hbus provider test m4-relay') &&
+      !provErr.message.includes('登录 Kimi 账号') &&
+      provErrAgain.message.split('渠道鉴权提示（').length === 2 &&
+      Boolean(nativeWithChannel && nativeWithChannel.includes('原生自带登录') && nativeWithChannel.includes('--provider m4-relay')),
+    JSON.stringify({ provErr: provErr.message, nativeWithChannel }),
+  );
 }
 
 // 5. Default idle timeout adapts for deep reasoning tiers (8 min default, 10 min for high/xhigh/max)

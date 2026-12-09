@@ -1,7 +1,21 @@
+import { readOfflineProviders } from '../client/index.mjs';
 import { callerMeta, runPreflightAsync, withDaemon } from './common.mjs';
 
-const MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
-const WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
+const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
+const READY_WORD = { authenticated: '已登录', 'channel-ready': '渠道可用', unconfigured: '未就绪', unknown: '无法判断', 'not-installed': '未安装' };
+
+function readinessOf(r, channels) {
+  if (!r.installed || r.state === 'not-installed') return 'not-installed';
+  if (r.state === 'authenticated') return 'authenticated';
+  if (channels.length > 0) return 'channel-ready';
+  if (r.state === 'unauthenticated') return 'unconfigured';
+  return 'unknown';
+}
+
+function inferSupportsProvider(r) {
+  if (typeof r.supportsProvider === 'boolean') return r.supportsProvider;
+  return !String((r.guidance ?? []).join('\n')).includes('暂不支持第三方渠道');
+}
 
 /**
  * Puts what preflight saw on this machine together with what the daemon would actually dispatch with:
@@ -9,28 +23,38 @@ const WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown
  * or config-dir variables this terminal has. The daemon inherits its environment when it starts, so
  * a variable exported after it came up is invisible to every dispatch until it is restarted.
  */
+function providerMatchesCli(p, r, supportsProvider) {
+  if (!p?.id || !r?.type) return false;
+  if (Array.isArray(p.types)) return p.types.includes(r.type);
+  if (!supportsProvider) return false;
+  const cliProtos = Array.isArray(r.providerProtocols) ? r.providerProtocols : [];
+  const provProtos = Array.isArray(p.protocols) ? p.protocols : [];
+  if (!provProtos.length) return true;
+  return cliProtos.length ? provProtos.some((proto) => cliProtos.includes(proto)) : true;
+}
+
 export function mergeAuthReport({ preflight, daemon = null, providers = [] }) {
-  const channelsByType = {};
-  for (const p of providers ?? []) {
-    for (const t of p.types ?? []) (channelsByType[t] ??= []).push(p.id);
-  }
   const daemonEnv = Object.fromEntries((daemon?.clis ?? []).map((c) => [c.type, c.envKeys ?? []]));
   const daemonDirEnv = Object.fromEntries((daemon?.clis ?? []).map((c) => [c.type, c.dirEnvKeys ?? []]));
   const results = (preflight?.results ?? []).map((r) => {
-    const channels = channelsByType[r.type] ?? [];
+    const supportsProvider = inferSupportsProvider(r);
+    const channels = (providers ?? []).filter((p) => providerMatchesCli(p, r, supportsProvider)).map((p) => p.id);
     const shellKeys = (r.checks ?? []).filter((c) => c.id === 'env' && c.ok).flatMap((c) => c.keys ?? []);
     const shellDirKeys = r.dirEnvKeys ?? (r.checks ?? []).filter((c) => c.id === 'env').flatMap((c) => c.dirKeys ?? []);
     const daemonKeys = daemon ? (daemonEnv[r.type] ?? []) : null;
     const daemonDirKeys = daemon ? (daemonDirEnv[r.type] ?? []) : null;
     const gap = daemonKeys ? shellKeys.filter((k) => !daemonKeys.includes(k)) : [];
     const dirGap = daemonDirKeys ? shellDirKeys.filter((k) => !daemonDirKeys.includes(k)) : [];
+    const readiness = readinessOf(r, channels);
     return {
       ...r,
+      supportsProvider,
+      readiness,
       channels,
       ...(daemonKeys ? { daemonEnvKeys: daemonKeys } : {}),
       ...(gap.length ? { daemonEnvGap: gap } : {}),
       ...(dirGap.length ? { daemonDirEnvGap: dirGap } : {}),
-      usable: Boolean(r.installed) && (r.state === 'authenticated' || channels.length > 0),
+      usable: readiness === 'authenticated' || readiness === 'channel-ready',
     };
   });
   return {
@@ -40,7 +64,22 @@ export function mergeAuthReport({ preflight, daemon = null, providers = [] }) {
   };
 }
 
+function effectiveReadiness(r) {
+  return r.readiness ?? readinessOf(r, r.channels ?? []);
+}
+
 function guidanceFor(r) {
+  const ready = effectiveReadiness(r);
+  if (ready === 'authenticated' || ready === 'not-installed') return [];
+  if (ready === 'channel-ready') {
+    const lines = [
+      `直接使用已配置渠道: hbus run --provider ${r.channels[0]} --cli ${r.type} "<任务>"`,
+    ];
+    if (r.login) {
+      lines.push(`如需改用原生自带登录，可在交互终端运行 "${r.login}"（hbus 不会替你登录）`);
+    }
+    return lines;
+  }
   return (r.guidance ?? []).map((g) =>
     r.channels?.length && g.includes('hbus 渠道')
       ? `或直接用已配置的渠道: ${r.channels.join(', ')}（例: hbus run --provider ${r.channels[0]} --cli ${r.type} "<任务>"）`
@@ -49,16 +88,26 @@ function guidanceFor(r) {
 }
 
 export function formatAuthReport(report) {
-  const lines = ['=== Harness Bus 登录状态 ==='];
-  for (const r of report.results) {
-    lines.push(`  ${MARK[r.state] ?? '?'} ${String(r.type).padEnd(10)} ${(WORD[r.state] ?? r.state).padEnd(6)} ${r.detail ?? ''}`.trimEnd());
+  const lines = ['=== Harness Bus 可用与登录状态 ==='];
+  for (const r of report.results ?? []) {
+    const ready = effectiveReadiness(r);
+    const mark = READY_MARK[ready] ?? '?';
+    const word = READY_WORD[ready] ?? ready;
+    let detail = r.detail ?? '';
+    if (ready === 'authenticated' && r.channels?.length) {
+      detail = `${detail}${detail ? '；' : ''}另配渠道: ${r.channels.join(', ')}`;
+    } else if (ready === 'channel-ready') {
+      const nativeNote = r.state === 'unauthenticated' ? '原生未登录' : '原生登录态未确认';
+      detail = `已绑定渠道: ${r.channels.join(', ')}（${nativeNote}）`;
+    }
+    lines.push(`  ${mark} ${String(r.type).padEnd(10)} ${word.padEnd(6)} ${detail}`.trimEnd());
     for (const g of guidanceFor(r)) lines.push(`      ${g}`);
   }
 
   lines.push('');
   if (report.daemon) {
     lines.push(`守护进程: pid ${report.daemon.pid ?? '?'}${report.daemon.startedAt ? `（启动于 ${report.daemon.startedAt}）` : ''}`);
-    const gaps = report.results.filter((r) => r.daemonEnvGap?.length || r.daemonDirEnvGap?.length);
+    const gaps = (report.results ?? []).filter((r) => r.daemonEnvGap?.length || r.daemonDirEnvGap?.length);
     for (const r of gaps) {
       const missing = [...(r.daemonEnvGap ?? []), ...(r.daemonDirEnvGap ?? [])];
       lines.push(`  ⚠ ${r.type}: 当前终端有 ${missing.join(', ')}，但守护进程的环境里没有；现在派活可能找不到凭证或配置目录。`);
@@ -70,7 +119,7 @@ export function formatAuthReport(report) {
   }
 
   lines.push('');
-  lines.push('提示: hbus 不会替你登录任何 CLI；登录命令需要你在交互终端里自己完成。');
+  lines.push('提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI。');
   return lines.join('\n');
 }
 
@@ -79,11 +128,33 @@ export function formatAuthBrief(report) {
   const rows = (report?.results ?? []).filter((r) => r.installed);
   if (!rows.length) return ['  · (没有已安装的原生 CLI)'];
   const lines = rows.map((r) => {
-    const head = `  ${MARK[r.state] ?? '?'} ${String(r.type).padEnd(10)} ${WORD[r.state] ?? r.state}`;
-    if (r.state === 'authenticated') return `${head}  ${r.detail ?? ''}`.trimEnd();
-    const next = r.login ? `在终端运行 "${r.login}" 登录` : '在终端完成该 CLI 的登录';
-    const channel = r.channels?.length ? `；或用渠道 ${r.channels.join(', ')}` : '';
-    return `${head}  ${next}${channel}`;
+    const ready = effectiveReadiness(r);
+    const mark = READY_MARK[ready] ?? '?';
+    const word = READY_WORD[ready] ?? ready;
+    const head = `  ${mark} ${String(r.type).padEnd(10)} ${word.padEnd(6)}`;
+    if (ready === 'authenticated') {
+      const ch = r.channels?.length ? `（另配渠道: ${r.channels.join(', ')}）` : '';
+      return `${head} ${r.detail ?? ''}${ch}`.trimEnd();
+    }
+    if (ready === 'channel-ready') {
+      const nativeNote = r.state === 'unauthenticated' ? '原生未登录' : '原生登录态未确认';
+      return `${head} 已配渠道 ${r.channels.join(', ')}（${nativeNote}）`;
+    }
+    const supportsProvider = inferSupportsProvider(r);
+    if (ready === 'unconfigured') {
+      if (supportsProvider) {
+        const loginPart = r.login ? `可运行 "${r.login}" 登录官方` : '可完成官方登录';
+        return `${head} ${loginPart}，或通过 "hbus ui" / "hbus provider add" 配置第三方渠道`;
+      }
+      const loginPart = r.login ? `在终端运行 "${r.login}" 完成官方登录` : '在终端完成官方登录';
+      return `${head} ${loginPart}（不支持第三方渠道）`;
+    }
+    if (supportsProvider) {
+      const loginPart = r.login ? `可运行 "${r.login}" 登录官方，或配置第三方渠道` : '原生登录态未确认，也可配置第三方渠道';
+      return `${head} ${loginPart}`;
+    }
+    const fallback = r.detail || (r.login ? `在终端运行 "${r.login}" 登录` : '原生登录态未确认');
+    return `${head} ${fallback}`;
   });
   for (const r of rows) {
     const missing = [...(r.daemonEnvGap ?? []), ...(r.daemonDirEnvGap ?? [])];
@@ -99,7 +170,7 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
   const daemonPromise = allowDaemon
     ? (async () => {
         let daemon = null;
-        let providers = [];
+        let providers = null;
         try {
           await withDaemon(
             async (c) => {
@@ -112,9 +183,9 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
           );
         } catch {
         }
-        return { daemon, providers };
+        return { daemon, providers: providers ?? readOfflineProviders() };
       })()
-    : Promise.resolve({ daemon: null, providers: [] });
+    : Promise.resolve({ daemon: null, providers: readOfflineProviders() });
 
   const [pre, { daemon, providers }] = await Promise.all([prePromise, daemonPromise]);
   let data = null;
@@ -139,6 +210,6 @@ export async function runAuthCli({ cmd, rest, flags, io, print }) {
   }
 
   print(report, formatAuthReport(report));
-  if (flags.strict && report.results.some((r) => r.installed && r.state === 'unauthenticated')) return 1;
+  if (flags.strict && report.results.some((r) => r.installed && effectiveReadiness(r) === 'unconfigured')) return 1;
   return 0;
 }

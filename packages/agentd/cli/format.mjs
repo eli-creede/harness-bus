@@ -107,14 +107,17 @@ export function formatDuration(ms) {
   return `${m}m${rem}s`;
 }
 
-export function authFixHint(cli, errMessage, hintMap = null) {
+export function authFixHint(cli, errMessage, hintMap = null, { providerId = null } = {}) {
   const msg = String(errMessage ?? '');
-  if (msg.includes('登录提示（')) return null;
+  if (msg.includes('登录提示（') || msg.includes('渠道鉴权提示（')) return null;
   if (!AUTH_HINT_RE.test(msg)) return null;
   const target = cli || '该工具';
+  if (providerId) {
+    return `渠道鉴权提示（${target} / 渠道 ${providerId}）：当前任务走的是第三方渠道 "${providerId}"，与 ${target} 官方登录无关；请检查该渠道的 API Key、端点地址、模型权限或额度（可运行 "hbus provider test ${providerId}" 排查）。`;
+  }
   const specific = cli && hintMap ? hintMap[cli] : null;
-  if (specific) return `登录提示（${target}）：${specific}`;
-  return `提示：${target} 可能尚未登录或凭证已失效。请在终端运行对应官方登录命令完成授权，或运行 "hbus ui" / "hbus provider add" 配置第三方兼容渠道。`;
+  if (specific) return `登录提示（${target}）：当前任务走的是原生自带登录。${specific}`;
+  return `提示：${target} 当前走的是原生自带登录，可能尚未登录或凭证已失效。请在终端运行对应官方登录命令完成授权，或运行 "hbus ui" / "hbus provider add" 配置第三方兼容渠道。`;
 }
 
 export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
@@ -277,7 +280,7 @@ export function formatFanoutResult(res) {
     if (!r.ok) {
       lines.push(`--- [${tag}] 失败 ---`);
       lines.push(r.error || 'unknown error');
-      const hint = r.authHint || authFixHint(r.cli ?? r.target?.cli, r.error);
+      const hint = r.authHint || authFixHint(r.cli ?? r.target?.cli, r.error, null, { providerId: r.providerId ?? r.target?.provider ?? null });
       if (hint && !String(r.error ?? '').includes(hint)) lines.push(hint);
       continue;
     }
@@ -358,10 +361,15 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
   }
   const defaultModel = catalog?.default || catalog?.current || null;
   if (defaultModel) lines.push(`默认模型: ${defaultModel}`);
+  const matching = (providers ?? []).filter((p) => Array.isArray(p.types) && p.types.includes(cli));
   const list = catalog?.models ?? [];
   if (!list.length) {
-    lines.push('原生模型: (未探测到，可加 --refresh 重新探测，或确认该 CLI 已登录)');
-    if (authHint) lines.push(`登录指引: ${authHint}`);
+    if (matching.length) {
+      lines.push(`原生模型: (未探测到原生自带登录模型；下方已配置 ${matching.length} 个适配第三方渠道，可直接加 --provider 使用)`);
+    } else {
+      lines.push('原生模型: (未探测到，可加 --refresh 重新探测，或确认该 CLI 已登录)');
+      if (authHint) lines.push(`登录指引: ${authHint}`);
+    }
   } else {
     lines.push(`原生模型 (${list.length}):`);
     for (const m of list) {
@@ -376,7 +384,6 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
     const opts = eff.options.map((o) => (o.value === eff.current ? `${o.value}[当前]` : o.value)).join(', ');
     lines.push(`推理强度 (--effort): ${opts}`);
   }
-  const matching = (providers ?? []).filter((p) => Array.isArray(p.types) && p.types.includes(cli));
   if (matching.length) {
     lines.push('');
     lines.push(`适配 ${cli} 的第三方渠道 (${matching.length}):`);

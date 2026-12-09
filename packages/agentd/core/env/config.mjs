@@ -67,19 +67,31 @@ export function authHintFor(type) {
   return AGENTS[type]?.driver?.authHint ?? null;
 }
 
-export function formatAuthHint(type, errMessage) {
-  if (!AUTH_ERROR_RE.test(String(errMessage ?? ''))) return null;
-  const hint = authHintFor(type);
-  if (hint) return `登录提示（${type}）：${hint}`;
-  const target = type || '该工具';
-  return `登录提示（${target}）：可能尚未登录或凭证已失效，请在终端完成登录授权或运行 "hbus ui" 配置第三方兼容渠道`;
+export function hasAuthHint(text) {
+  const s = String(text ?? '');
+  return s.includes('登录提示（') || s.includes('渠道鉴权提示（');
 }
 
-export function enrichAuthError(type, err) {
+export function formatAuthHint(type, errMessage, { providerId = null, channels = [] } = {}) {
+  if (!AUTH_ERROR_RE.test(String(errMessage ?? ''))) return null;
+  const target = type || '该工具';
+  if (providerId) {
+    return `渠道鉴权提示（${target} / 渠道 ${providerId}）：当前任务走的是第三方渠道 "${providerId}"，与 ${target} 官方登录无关；请检查该渠道的 API Key、端点地址、模型权限或额度（可运行 "hbus provider test ${providerId}" 排查，或改用其他渠道 / 加 "--native" 切回原生登录）。`;
+  }
+  const hint = authHintFor(type);
+  const channelNote =
+    Array.isArray(channels) && channels.length
+      ? `（已配可用渠道：${channels.join(', ')}，也可直接加 "--provider ${channels[0]}" 派活）`
+      : '';
+  if (hint) return `登录提示（${type}）：当前任务走的是原生自带登录。${hint}${channelNote}`;
+  return `登录提示（${target}）：当前任务走的是原生自带登录，可能尚未登录或凭证已失效，请在终端完成登录授权或运行 "hbus ui" 配置第三方兼容渠道${channelNote}`;
+}
+
+export function enrichAuthError(type, err, opts = {}) {
   if (!err) return err;
   const msg = String(err.message ?? err);
-  if (msg.includes('登录提示（')) return err;
-  const hint = formatAuthHint(type, msg);
+  if (hasAuthHint(msg)) return err;
+  const hint = formatAuthHint(type, msg, opts);
   if (!hint) return err;
   if (err instanceof Error) {
     err.message = `${msg}\n${hint}`;

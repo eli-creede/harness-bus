@@ -72,6 +72,7 @@ function isNonEmptySecretScalar(val) {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
   if (!trimmed) return false;
+  if (/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/.test(trimmed)) return false;
   return !PLACEHOLDER_VALUES.has(trimmed.toLowerCase());
 }
 
@@ -478,11 +479,18 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
     source,
     detail,
     checks,
+    supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
     login: spec.login ?? null,
     envKeys: spec.envKeys ?? [],
     ...(dirEnvKeys.length ? { dirEnvKeys } : {}),
     ...(dir ? { dir } : {}),
   };
+}
+
+function driverProviderProtocols(driver) {
+  if (!driver?.provider) return [];
+  return [...new Set((driver.provider.protocols ?? [driver.provider.protocol]).filter(Boolean))];
 }
 
 /**
@@ -491,7 +499,17 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
  */
 export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync } = {}) {
   const spec = driver?.auth ?? null;
-  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
+  const base = {
+    type: driver?.type ?? null,
+    label: driver?.label ?? null,
+    installed,
+    supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
+    state: 'unknown',
+    source: null,
+    detail: '',
+    checks: [],
+  };
   if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
   if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
   const status = spec.status ? runStatusCommand(driver, spec, { install, env, run }) : null;
@@ -500,7 +518,17 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
 
 export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs } = {}) {
   const spec = driver?.auth ?? null;
-  const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
+  const base = {
+    type: driver?.type ?? null,
+    label: driver?.label ?? null,
+    installed,
+    supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
+    state: 'unknown',
+    source: null,
+    detail: '',
+    checks: [],
+  };
   if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
   if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
   const status = spec.status ? await runStatusCommandAsync(driver, spec, { install, env }) : null;
