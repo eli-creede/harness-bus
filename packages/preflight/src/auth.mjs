@@ -104,6 +104,51 @@ function entryPath(dir, entry, home) {
   return dir ? join(dir, entry) : null;
 }
 
+// A credentials entry may use `*` as a whole path segment (e.g. auth/*/*/*/auth.json) so a CLI whose
+// layout has a dynamic segment (mcode's clientId) can still be probed. Only a whole `*` segment is a
+// wildcard, nothing else is globbed, dot-entries are skipped, and every expanded path is still judged
+// by evidenceOf() — so a directory that merely holds auth.lock or auth-state.json is never a login.
+const MAX_WILDCARD_MATCHES = 64;
+
+function entrySegments(entry) {
+  return String(entry).split(/[\\/]+/).filter((s) => s.length > 0);
+}
+
+function expandEntryPaths(dir, entry, home, fs = nodeFs) {
+  const raw = String(entry ?? '');
+  const segments = entrySegments(raw.startsWith('~/') ? raw.slice(2) : raw);
+  if (!segments.includes('*')) {
+    const file = entryPath(dir, raw, home);
+    return file ? [{ file, label: raw }] : [];
+  }
+  const base = raw.startsWith('~/') ? home : dir;
+  if (!base) return [];
+  let frontier = [{ path: base, parts: [] }];
+  for (const segment of segments) {
+    const next = [];
+    for (const node of frontier) {
+      if (segment !== '*') {
+        next.push({ path: join(node.path, segment), parts: [...node.parts, segment] });
+        continue;
+      }
+      let names = [];
+      try {
+        names = fs.readdir(node.path);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(names)) continue;
+      for (const name of [...names].sort()) {
+        if (typeof name !== 'string' || !name || name.startsWith('.')) continue;
+        next.push({ path: join(node.path, name), parts: [...node.parts, name] });
+      }
+    }
+    if (!next.length) return [];
+    frontier = next.slice(0, MAX_WILDCARD_MATCHES);
+  }
+  return frontier.map((node) => ({ file: node.path, label: node.parts.join('/') }));
+}
+
 export function hasCredentialish(value, depth = 0) {
   if (value == null || depth > 5) return false;
   if (Array.isArray(value)) return value.some((v) => hasCredentialish(v, depth + 1));
@@ -415,11 +460,11 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
   const credHits = [];
   const credNotes = [];
   for (const entry of spec.credentials ?? []) {
-    const file = entryPath(dir, entry, home);
-    if (!file) continue;
-    const ev = evidenceOf(file, fs);
-    if (ev.state === 'credentials') credHits.push(entry);
-    else if (ev.state === 'empty' || ev.state === 'unreadable') credNotes.push(`${entry}: ${ev.detail ?? '没有凭证'}`);
+    for (const candidate of expandEntryPaths(dir, entry, home, fs)) {
+      const ev = evidenceOf(candidate.file, fs);
+      if (ev.state === 'credentials') credHits.push(candidate.label);
+      else if (ev.state === 'empty' || ev.state === 'unreadable') credNotes.push(`${candidate.label}: ${ev.detail ?? '没有凭证'}`);
+    }
   }
   checks.push({
     id: 'file',
@@ -542,6 +587,9 @@ export function authGuidance(driver, probe) {
   if (spec.envKeys?.length) lines.push(`或设置环境变量 ${spec.envKeys.join(' / ')}，再运行 "hbus stop" 让守护进程按新环境重拉`);
   if (driver?.provider) lines.push('或改用 hbus 渠道：运行 "hbus ui" 或 "hbus provider add" 录入后，用 "hbus run --provider <id> --cli <cli>" 派活');
   else lines.push('该 CLI 暂不支持第三方渠道，只能用官方登录');
+  if (probe.state === 'unknown') {
+    lines.push('「无法判断」只代表没扫到已知凭证线索，不等于未登录：若你刚完成设备码登录或已确认已登录，不要反复重登，也不要去翻读本地明文凭证文件，可先跑一次极简原生试跑确认实际可用性');
+  }
   return lines;
 }
 

@@ -217,10 +217,13 @@ export default {
     login: 'mcode login',
     envKeys: ['MINIMAX_API_KEY'],
     dir: { env: ['MINIMAX_DATA_DIR', 'MINIMAX_CONFIG_DIR'], home: '.minimax' },
+    // 0.8.5 writes <dataDir>/auth/<buildEnv>/<region>/<clientId>/auth.json; clientId is dynamic, so match
+    // it by segment. Only auth.json is matched on purpose: auth.lock exists before any login and
+    // auth-state.json is metadata, so neither may be read as a credential.
     credentials: [
+      'auth/*/*/*/auth.json',
+      'auth/credentials.enc',
       'local-runtime.auth.json',
-      'cli-auth/prod/cn/local-runtime.auth.json',
-      'cli-auth/prod/global/local-runtime.auth.json',
     ],
     deviceLogin: {
       pkg: PKG,
@@ -234,8 +237,8 @@ export default {
 
   packages: [{ name: PKG, version: '0.8.5' }],
   verified: {
-    on: '2026-12-08',
-    note: 'rules channel, MINIMAX_DATA_DIR config.yaml and MCP servers checked on 0.8.5 (earlier verified on 0.7.7)',
+    on: '2026-12-09',
+    note: 'rules channel, MINIMAX_DATA_DIR config.yaml, MCP servers and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.5 (earlier verified on 0.7.7)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 
