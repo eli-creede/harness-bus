@@ -273,6 +273,48 @@ try {
     Array.isArray(stepRow?.guidance) && stepRow.guidance.some((g) => /step login/.test(g) && /不会替你登录/.test(g)),
     JSON.stringify(stepRow?.guidance),
   );
+
+  // Offline provider fallback: even when daemon is NOT running, a saved provider makes the CLI channel-ready and passes --strict without leaking apiKey
+  const provDir = join(isoData, 'global');
+  mkdirSync(provDir, { recursive: true });
+  writeFileSync(
+    join(provDir, 'providers.json'),
+    JSON.stringify({
+      schema: 1,
+      providers: {
+        'm4-relay': {
+          id: 'm4-relay',
+          name: 'M4 Relay',
+          apiKey: 'sk-test-never-echo-offline-secret',
+          endpoints: { openai: 'https://relay.example.test/v1' },
+          models: ['m4'],
+          types: ['stepcode'],
+        },
+      },
+    }),
+    'utf8',
+  );
+  const strictWithProv = hbus(['auth', '--strict', '--json', 'stepcode'], isolated);
+  let strictWithProvData = null;
+  try {
+    strictWithProvData = JSON.parse(strictWithProv.stdout);
+  } catch {
+  }
+  const stepWithProvRow = strictWithProvData?.results?.find((r) => r.type === 'stepcode');
+  const textWithProv = hbus(['auth', 'stepcode'], isolated);
+  check(
+    'offline providers.json marks CLI as channel-ready, passes --strict, and never leaks apiKey',
+    strictWithProv.status === 0 &&
+      stepWithProvRow?.state === 'unauthenticated' &&
+      stepWithProvRow?.readiness === 'channel-ready' &&
+      stepWithProvRow?.usable === true &&
+      stepWithProvRow?.channels?.join() === 'm4-relay' &&
+      !strictWithProv.stdout.includes('sk-test-never-echo-offline-secret') &&
+      textWithProv.status === 0 &&
+      /✓\s+stepcode\s+渠道可用/.test(textWithProv.stdout) &&
+      !textWithProv.stdout.includes('sk-test-never-echo-offline-secret'),
+    JSON.stringify({ status: strictWithProv.status, row: stepWithProvRow, text: textWithProv.stdout }),
+  );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

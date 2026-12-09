@@ -1,3 +1,4 @@
+import { readOfflineProviders } from '../client/index.mjs';
 import { callerMeta, runPreflightAsync, withDaemon } from './common.mjs';
 
 const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
@@ -22,15 +23,22 @@ function inferSupportsProvider(r) {
  * or config-dir variables this terminal has. The daemon inherits its environment when it starts, so
  * a variable exported after it came up is invisible to every dispatch until it is restarted.
  */
+function providerMatchesCli(p, r, supportsProvider) {
+  if (!p?.id || !r?.type) return false;
+  if (Array.isArray(p.types)) return p.types.includes(r.type);
+  if (!supportsProvider) return false;
+  const cliProtos = Array.isArray(r.providerProtocols) ? r.providerProtocols : [];
+  const provProtos = Array.isArray(p.protocols) ? p.protocols : [];
+  if (!provProtos.length) return true;
+  return cliProtos.length ? provProtos.some((proto) => cliProtos.includes(proto)) : true;
+}
+
 export function mergeAuthReport({ preflight, daemon = null, providers = [] }) {
-  const channelsByType = {};
-  for (const p of providers ?? []) {
-    for (const t of p.types ?? []) (channelsByType[t] ??= []).push(p.id);
-  }
   const daemonEnv = Object.fromEntries((daemon?.clis ?? []).map((c) => [c.type, c.envKeys ?? []]));
   const daemonDirEnv = Object.fromEntries((daemon?.clis ?? []).map((c) => [c.type, c.dirEnvKeys ?? []]));
   const results = (preflight?.results ?? []).map((r) => {
-    const channels = channelsByType[r.type] ?? [];
+    const supportsProvider = inferSupportsProvider(r);
+    const channels = (providers ?? []).filter((p) => providerMatchesCli(p, r, supportsProvider)).map((p) => p.id);
     const shellKeys = (r.checks ?? []).filter((c) => c.id === 'env' && c.ok).flatMap((c) => c.keys ?? []);
     const shellDirKeys = r.dirEnvKeys ?? (r.checks ?? []).filter((c) => c.id === 'env').flatMap((c) => c.dirKeys ?? []);
     const daemonKeys = daemon ? (daemonEnv[r.type] ?? []) : null;
@@ -38,7 +46,6 @@ export function mergeAuthReport({ preflight, daemon = null, providers = [] }) {
     const gap = daemonKeys ? shellKeys.filter((k) => !daemonKeys.includes(k)) : [];
     const dirGap = daemonDirKeys ? shellDirKeys.filter((k) => !daemonDirKeys.includes(k)) : [];
     const readiness = readinessOf(r, channels);
-    const supportsProvider = inferSupportsProvider(r);
     return {
       ...r,
       supportsProvider,
@@ -163,7 +170,7 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
   const daemonPromise = allowDaemon
     ? (async () => {
         let daemon = null;
-        let providers = [];
+        let providers = null;
         try {
           await withDaemon(
             async (c) => {
@@ -176,9 +183,9 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
           );
         } catch {
         }
-        return { daemon, providers };
+        return { daemon, providers: providers ?? readOfflineProviders() };
       })()
-    : Promise.resolve({ daemon: null, providers: [] });
+    : Promise.resolve({ daemon: null, providers: readOfflineProviders() });
 
   const [pre, { daemon, providers }] = await Promise.all([prePromise, daemonPromise]);
   let data = null;

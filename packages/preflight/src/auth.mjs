@@ -480,11 +480,17 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
     detail,
     checks,
     supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
     login: spec.login ?? null,
     envKeys: spec.envKeys ?? [],
     ...(dirEnvKeys.length ? { dirEnvKeys } : {}),
     ...(dir ? { dir } : {}),
   };
+}
+
+function driverProviderProtocols(driver) {
+  if (!driver?.provider) return [];
+  return [...new Set((driver.provider.protocols ?? [driver.provider.protocol]).filter(Boolean))];
 }
 
 /**
@@ -498,6 +504,7 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
     label: driver?.label ?? null,
     installed,
     supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
     state: 'unknown',
     source: null,
     detail: '',
@@ -516,6 +523,7 @@ export async function probeAuthAsync(driver, { env = process.env, home = homedir
     label: driver?.label ?? null,
     installed,
     supportsProvider: Boolean(driver?.provider),
+    providerProtocols: driverProviderProtocols(driver),
     state: 'unknown',
     source: null,
     detail: '',

@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
@@ -20,6 +20,28 @@ export function readOfflineDaemonLog(lines = 80) {
     return { file, lines: readTailLines(file, lines, { maxLines: 2000 }), offline: true };
   } catch (err) {
     return { file, lines: [], offline: true, error: err.message };
+  }
+}
+
+export function readOfflineProviders() {
+  const file = process.env.AGENTD_PROVIDERS_FILE || join(GLOBAL_DIR, 'providers.json');
+  if (!existsSync(file)) return [];
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    const map = data && typeof data === 'object' && data.providers && typeof data.providers === 'object' ? data.providers : null;
+    if (!map) return [];
+    return Object.values(map)
+      .filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && p.id)
+      .map((p) => ({
+        id: p.id,
+        name: typeof p.name === 'string' ? p.name : p.id,
+        types: Array.isArray(p.types) ? [...p.types] : null,
+        protocols: Object.entries(p.endpoints ?? {})
+          .filter(([, url]) => typeof url === 'string' && url.trim())
+          .map(([proto]) => proto),
+      }));
+  } catch {
+    return [];
   }
 }
 
