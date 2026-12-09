@@ -1,17 +1,13 @@
 export {
   AGENTS,
-  AUTH_ERROR_RE,
   CANCEL_GRACE_MS,
   CONFIG,
-  DEFAULT_STUCK_TOOL_MS,
   MAX_RUN_MS,
   PI_ADAPTER_PATH,
   START_ATTEMPTS,
-  authHintFor,
   cliAvailability,
   controlTimeoutMs,
   defaultModelFor,
-  driverOf,
   effortOf,
   enrichAuthError,
   flattenOptions,
@@ -23,7 +19,6 @@ export {
   isEffortOption,
   log,
   maxRunMs,
-  normPath,
   stuckToolMs,
 } from './config.mjs';
-export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, nodeBin, piPaths, readManifest } from './install.mjs';
+export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, piPaths } from './install.mjs';

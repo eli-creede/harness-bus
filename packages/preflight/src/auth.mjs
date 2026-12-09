@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBinDirs, findBinaryInDirs, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
+import { defaultBinDirs, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
 // hbus only looks; it never logs a CLI in for you, because every one of these logins needs a terminal.
@@ -111,12 +111,7 @@ export function hasCredentialish(value, depth = 0) {
   return Object.entries(value).some(([k, v]) => {
     if (v == null) return false;
     const kind = classifyCredentialKey(k);
-    if (kind === 'leaf') {
-      if (isNonEmptySecretScalar(v)) return true;
-      if (typeof v === 'object') return hasCredentialish(v, depth + 1);
-      return false;
-    }
-    if (kind === 'container') {
+    if (kind === 'leaf' || kind === 'container') {
       if (isNonEmptySecretScalar(v)) return true;
       if (typeof v === 'object') return hasCredentialish(v, depth + 1);
       return false;
@@ -181,7 +176,7 @@ export function evidenceOf(file, fs = nodeFs) {
   return { state: 'credentials' };
 }
 
-export function resolveStatusCommand(driver, status, install, env = process.env) {
+function resolveStatusCommand(driver, status, install, env = process.env) {
   if (!status || !install) return null;
   if (status.pkg) {
     const dir = install.dir?.(status.pkg) ?? null;
@@ -316,7 +311,7 @@ function parseStatusOutput(mode, stdout, stderr) {
   return parseJsonStatus(stdout, stderr);
 }
 
-export function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
+function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
   if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) };
   let r;
@@ -337,7 +332,7 @@ export function runStatusCommand(driver, spec, { install = null, env = process.e
   return { ...parsed, command: cmd };
 }
 
-export function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
+function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
   if (!cmd) return Promise.resolve({ state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) });
   return new Promise((resolveDone) => {
@@ -374,7 +369,7 @@ export function runStatusCommandAsync(driver, spec, { install = null, env = proc
     const timeoutMs = spec.status.timeoutMs ?? 10_000;
     const timer = setTimeout(() => {
       try {
-        child.kill('SIGKILL');
+        killProcessTree(child);
       } catch {
       }
       finish({ state: 'unknown', detail: `${cmd.cmd} 状态探测超时（${Math.round(timeoutMs / 1000)}s）`, command: cmd });
@@ -550,8 +545,8 @@ export function authGuidance(driver, probe) {
   return lines;
 }
 
-export const AUTH_MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
-export const AUTH_WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
+const AUTH_MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
+const AUTH_WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
 
 export function formatAuthReport({ results = [] }) {
   const lines = ['=== Harness Bus 登录状态 ==='];

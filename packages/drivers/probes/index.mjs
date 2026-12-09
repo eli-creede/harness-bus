@@ -4,7 +4,7 @@ import { AcpProcess } from './acp.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const PROBE_IDS = ['start', 'rules.new', 'rules.resume'];
+const PROBE_IDS = ['start', 'rules.new', 'rules.resume'];
 
 export async function probeDriver({ driver, install, piAdapterPath, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
   const type = driver.type;
@@ -45,7 +45,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
       env: {
         ...process.env,
         ...launch.env,
-        ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
+        ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
         ...(driver.envFn?.() ?? {}),
         ...(driver.spawnEnv?.({ cwd }) ?? {}),
         ...inj.env,

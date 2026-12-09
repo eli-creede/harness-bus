@@ -19,7 +19,9 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
   const [stoppingMap, setStoppingMap] = useState<Record<string, boolean>>({});
   const box = useRef<HTMLTextAreaElement>(null);
   const activeKeyRef = useRef(threadKey);
-  activeKeyRef.current = threadKey;
+  useLayoutEffect(() => {
+    activeKeyRef.current = threadKey;
+  }, [threadKey]);
 
   const text = drafts[threadKey] ?? '';
   const sending = Boolean(sendingMap[threadKey]);

@@ -80,14 +80,14 @@ export function padDisplayMiddle(str, targetWidth) {
   return out + ' '.repeat(Math.max(0, targetWidth - (hw + 1 + tw)));
 }
 
-export function oneLineClip(str, max = 120) {
+function oneLineClip(str, max = 120) {
   const flat = String(str ?? '').replace(/\s+/g, ' ').trim();
   if (!flat) return '';
   if (flat.length <= max) return flat;
   return `${flat.slice(0, Math.max(1, max - 1))}…`;
 }
 
-export function formatModelTag(model, effort) {
+function formatModelTag(model, effort) {
   const m = model ? String(model).trim() : '';
   const e = effort ? String(effort).trim() : '';
   if (m && e) return `${m}(${e})`;
@@ -96,7 +96,7 @@ export function formatModelTag(model, effort) {
   return '';
 }
 
-export function formatDuration(ms) {
+function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
   if (n < 1000) return `${Math.round(n)}ms`;

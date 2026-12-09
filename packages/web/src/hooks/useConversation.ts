@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
 import { settleOrphanedTools } from '@/lib/conversation';
@@ -38,7 +38,9 @@ export function useConversation(thread: ThreadItem | undefined) {
   const liveInflight = useRef(false);
   const doneEpoch = useRef(0);
   const threadRef = useRef(thread);
-  threadRef.current = thread;
+  useLayoutEffect(() => {
+    threadRef.current = thread;
+  });
 
   const next = () => `i${++counter.current}`;
   const commit = () => setItems([...itemsRef.current]);
@@ -193,21 +195,28 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
   }, [pullPage]);
 
-  const load = useCallback(async () => {
-    const cur = threadRef.current;
+  const resetRefs = useCallback((cur: ThreadItem | undefined) => {
     const g = ++gen.current;
     itemsRef.current = [];
     lastSeq.current = 0;
     echoed.current = [];
     starts.current.clear();
     liveAt.current = null;
-    sessionId.current = null;
+    sessionId.current = cur?.sessionId || null;
     pullInflight.current = false;
     pullQueued.current = false;
     liveInflight.current = false;
-    setItems([]);
+    turnRef.current = null;
+    return g;
+  }, []);
+
+  const load = useCallback(async (preGen?: number) => {
+    const cur = threadRef.current;
+    const g = preGen ?? resetRefs(cur);
+    if (g !== gen.current) return;
+    setItems([...itemsRef.current]);
     setLoadError(null);
-    putTurn(null);
+    setTurn(null);
     if (!cur) {
       setLoading(false);
       return;
@@ -223,26 +232,46 @@ export function useConversation(thread: ThreadItem | undefined) {
     } finally {
       if (g === gen.current) setLoading(false);
     }
-  }, [pull]);
+  }, [pull, resetRefs]);
 
-  useEffect(() => {
-    void load();
-  }, [load, version, threadKey]);
-
+  const loadedRef = useRef<{ key: string; version: number } | null>(null);
   const activeSid = thread?.sessionId ?? null;
   useEffect(() => {
+    const needFullLoad =
+      !loadedRef.current ||
+      loadedRef.current.key !== threadKey ||
+      loadedRef.current.version !== version;
+
+    const scheduleLoad = () => {
+      let cancelled = false;
+      let started = false;
+      loadedRef.current = { key: threadKey, version };
+      // Synchronously advance generation & clear stale refs before sibling effects run in this commit.
+      const g = resetRefs(threadRef.current);
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        started = true;
+        void load(g);
+      });
+      return () => {
+        cancelled = true;
+        if (!started) loadedRef.current = null;
+      };
+    };
+
+    if (needFullLoad) return scheduleLoad();
     if (!threadKey) return;
     if (!activeSid) {
-      if (sessionId.current) void load();
+      if (sessionId.current) return scheduleLoad();
       return;
     }
     if (!sessionId.current) {
       sessionId.current = activeSid;
       void pull().catch(() => {});
     } else if (sessionId.current !== activeSid) {
-      void load();
+      return scheduleLoad();
     }
-  }, [threadKey, activeSid, pull, load]);
+  }, [load, pull, resetRefs, version, threadKey, activeSid]);
 
   const busy = Boolean(thread?.busy);
   useEffect(() => {
@@ -289,7 +318,9 @@ export function useConversation(thread: ThreadItem | undefined) {
         if (g === gen.current) liveInflight.current = false;
       }
     };
-    void refreshLive().catch(() => {});
+    void Promise.resolve().then(() => {
+      if (active) void refreshLive().catch(() => {});
+    });
     const t = setInterval(() => void refreshLive().catch(() => {}), 1500);
     return () => {
       active = false;

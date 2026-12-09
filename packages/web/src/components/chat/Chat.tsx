@@ -47,10 +47,34 @@ export function Chat() {
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const jumping = useRef(false);
-  const [away, setAway] = useState(false);
-  const [retrying, setRetrying] = useState(false);
+  const threadKey = thread?.key ?? '';
+  const [view, setView] = useState<{ key: string; away: boolean; retrying: boolean; visibleCount: number }>({
+    key: threadKey,
+    away: false,
+    retrying: false,
+    visibleCount: DEFAULT_VISIBLE_BLOCKS,
+  });
+  const away = view.key === threadKey ? view.away : false;
+  const retrying = view.key === threadKey ? view.retrying : false;
+  const visibleCount = view.key === threadKey ? view.visibleCount : DEFAULT_VISIBLE_BLOCKS;
+  const patchView = (patch: Partial<{ away: boolean; retrying: boolean; visibleCount: number }>) =>
+    setView((prev) => {
+      const base =
+        prev.key === threadKey
+          ? prev
+          : { key: threadKey, away: false, retrying: false, visibleCount: DEFAULT_VISIBLE_BLOCKS };
+      const next = { ...base, ...patch };
+      if (
+        prev.key === next.key &&
+        prev.away === next.away &&
+        prev.retrying === next.retrying &&
+        prev.visibleCount === next.visibleCount
+      ) {
+        return prev;
+      }
+      return next;
+    });
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_BLOCKS);
   const qc = useQueryClient();
   const setDrawer = useUi((s) => s.setDrawer);
 
@@ -73,10 +97,7 @@ export function Chat() {
   useLayoutEffect(() => {
     stick.current = true;
     jumping.current = false;
-    setAway(false);
-    setRetrying(false);
-    setVisibleCount(DEFAULT_VISIBLE_BLOCKS);
-  }, [thread?.key]);
+  }, [threadKey]);
 
   const onScroll = () => {
     const s = scroller.current;
@@ -86,12 +107,12 @@ export function Chat() {
       if (far < 80) {
         jumping.current = false;
         stick.current = true;
-        setAway(false);
+        patchView({ away: false });
       }
       return;
     }
     stick.current = far < 80;
-    setAway(far > 160);
+    patchView({ away: far > 160 });
   };
 
   const jump = () => {
@@ -99,7 +120,7 @@ export function Chat() {
     if (!s) return;
     stick.current = true;
     jumping.current = true;
-    setAway(false);
+    patchView({ away: false });
     s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
   };
 
@@ -108,7 +129,13 @@ export function Chat() {
     const prevHeight = s?.scrollHeight ?? 0;
     const prevTop = s?.scrollTop ?? 0;
     stick.current = false;
-    setVisibleCount((n) => n + DEFAULT_VISIBLE_BLOCKS);
+    setView((prev) => {
+      const base =
+        prev.key === threadKey
+          ? prev
+          : { key: threadKey, away: false, retrying: false, visibleCount: DEFAULT_VISIBLE_BLOCKS };
+      return { ...base, visibleCount: base.visibleCount + DEFAULT_VISIBLE_BLOCKS };
+    });
     if (s) {
       requestAnimationFrame(() => {
         s.scrollTop = prevTop + (s.scrollHeight - prevHeight);
@@ -129,16 +156,17 @@ export function Chat() {
   const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
   const retryFailedTurn = async (isInterrupted: boolean) => {
     if (retrying) return;
+    const originKey = threadKey;
     const prompt = isInterrupted || !lastUserBeforeError
       ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
       : lastUserBeforeError;
-    setRetrying(true);
+    patchView({ retrying: true });
     try {
       await send(prompt);
     } catch (err) {
       toast((err as Error).message || '重试发送失败');
     } finally {
-      setRetrying(false);
+      setView((prev) => (prev.key === originKey && prev.retrying ? { ...prev, retrying: false } : prev));
     }
   };
 
