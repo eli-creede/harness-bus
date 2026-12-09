@@ -22,6 +22,7 @@ const DRAIN_BLOCKED_OPS = new Set([
   'provider.test',
   'cli.models',
   'cli.effort',
+  'auth.login.start',
   'role.save',
   'role.remove',
 ]);

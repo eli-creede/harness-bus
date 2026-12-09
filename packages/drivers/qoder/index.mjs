@@ -12,6 +12,13 @@ export default {
     envKeys: ['QODER_PERSONAL_ACCESS_TOKEN', 'QODER_SDK_ACCESS_TOKEN'],
     dir: { env: ['QODER_HOME'], home: '.qoder' },
     credentials: ['.auth/user'],
+    deviceLogin: {
+      pkg: PKG,
+      entry: 'bundle/qodercli.js',
+      args: ['login'],
+      env: { NO_BROWSER: '1' },
+      requiresCode: false,
+    },
   },
 
   packages: [{ name: PKG, version: '1.1.107' }],

@@ -1,5 +1,14 @@
 import { AGENTS, cliAvailability, enrichAuthError } from '../../core/env/index.mjs';
-import { getAgent, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
+import {
+  cancelDeviceLogin,
+  getAgent,
+  getDeviceLoginStatus,
+  pool,
+  probeEffort,
+  probeModels,
+  startDeviceLogin,
+  waitDeviceLogin,
+} from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { listProviders } from '../../core/providers/index.mjs';
 import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
@@ -41,6 +50,15 @@ export function systemOps(ctx) {
         dirEnvKeys: (a.driver?.auth?.dir?.env ?? []).filter((k) => Boolean(process.env[k])),
       })),
     }),
+
+    'auth.login.start': ({ cli, region, provider, method, timeoutSec } = {}) =>
+      startDeviceLogin({ cli, region, provider, method, timeoutSec }),
+
+    'auth.login.status': ({ cli } = {}) => getDeviceLoginStatus({ cli }),
+
+    'auth.login.wait': ({ cli, timeoutMs } = {}) => waitDeviceLogin({ cli, timeoutMs }),
+
+    'auth.login.cancel': ({ cli } = {}) => cancelDeviceLogin({ cli }),
 
     'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
 

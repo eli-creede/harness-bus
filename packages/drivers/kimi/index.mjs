@@ -165,6 +165,16 @@ export default {
     dir: { env: ['KIMI_CODE_HOME'], home: '.kimi-code' },
     credentials: ['credentials/kimi-code.json'],
     status: { pkg: PKG, bin: 'kimi', fallback: 'dist/main.mjs', args: ['provider', 'list'], parse: 'kimi', envFallback: true, timeoutMs: 10_000 },
+    deviceLogin: {
+      pkg: PKG,
+      entry: 'dist/main.mjs',
+      args: ['login'],
+      env: { KIMI_CODE_NO_AUTO_UPDATE: '1' },
+      suppressBrowserPath: true,
+      requiresCode: true,
+      regions: ['mainland-cn', 'global'],
+      regionFlag: '--region',
+    },
   },
 
   packages: [{ name: PKG, version: '2.9.1' }],

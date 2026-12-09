@@ -1337,6 +1337,27 @@ check(
   'auth: no driver hands hbus a credential to look for in an environment variable it does not declare',
   driverTypes.every((t) => (getDriver(t).auth?.envKeys ?? []).every((k) => /^[A-Z][A-Z0-9_]*$/.test(k))),
 );
+{
+  const deviceLoginTypes = driverTypes.filter((t) => Boolean(getDriver(t).auth?.deviceLogin)).sort();
+  check(
+    'auth: only the six empirically verified device-code CLIs declare auth.deviceLogin',
+    deviceLoginTypes.join() === 'codex,grok,kimi,mcode,opencode,qoder',
+    deviceLoginTypes.join(),
+  );
+  check(
+    'auth: every deviceLogin spec references a declared package/binary/optionalBin and valid args/options',
+    deviceLoginTypes.every((t) => {
+      const dl = getDriver(t).auth.deviceLogin;
+      if (!Array.isArray(dl.args) || dl.args.length === 0) return false;
+      if (typeof dl.requiresCode !== 'boolean') return false;
+      if (dl.regions && (!Array.isArray(dl.regions) || !dl.regions.length || typeof dl.regionFlag !== 'string')) return false;
+      if (dl.pkg) return (getDriver(t).packages ?? []).some((p) => p.name === dl.pkg) && (typeof dl.entry === 'string' || typeof dl.bin === 'string');
+      if (dl.bin) return (getDriver(t).binaries ?? []).some((b) => b.name === dl.bin);
+      if (dl.optionalBin) return typeof dl.optionalBin === 'string' && dl.optionalBin.length > 0;
+      return false;
+    }),
+  );
+}
 
 // Install catalog: every driver derives exact verified version and install guidance from a single source of truth
 {

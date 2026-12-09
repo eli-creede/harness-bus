@@ -1,5 +1,5 @@
 import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir } from '../core/base/index.mjs';
-import { activeProbeCount, pool, seedContexts, shutdownProbes } from '../core/pool/index.mjs';
+import { activeDeviceLoginCount, activeProbeCount, pool, seedContexts, shutdownDeviceLogins, shutdownProbes } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
 import { allocEvent, onEvent, publish, publishEphemeral, publishLive } from './events.mjs';
@@ -79,8 +79,8 @@ export function boot() {
     setDraining,
     ownsEndpoint: () => ownsEndpoint,
     pool,
-    activeProbeCount,
-    shutdownProbes,
+    activeProbeCount: () => activeProbeCount() + activeDeviceLoginCount(),
+    shutdownProbes: () => Promise.all([shutdownProbes(), shutdownDeviceLogins()]),
     sweepIdle: threads.sweepIdle,
     stats,
     idleMs,

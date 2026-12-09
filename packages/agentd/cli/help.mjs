@@ -22,7 +22,7 @@ export function helpText() {
     '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名工作线（默认折叠已结束临时线，加 --all 显示全部）',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
-    '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 是否已登录并给出登录指引（hbus 不会替你登录）',
+    '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
     '  hbus doctor [--probe [cli]] [--json]       体检本机工具、守护进程与技能安装状态（--probe 拉起适配器做零消耗握手）',
@@ -40,16 +40,21 @@ export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
   if (sub === 'auth') {
     return [
-      'hbus auth — 探测原生 CLI 是否已登录，并给出登录指引',
+      'hbus auth — 探测原生 CLI 可用与登录状态，或交接设备码登录',
       '',
       '用法:',
       '  hbus auth [cli...] [--json] [--strict]',
+      '  hbus auth login <cli> [--region <r>] [--provider <p>] [--method <m>] [--timeout <秒>] [--json]',
+      '  hbus auth status [cli] [--json]',
+      '  hbus auth wait <cli> [--timeout <秒>] [--json]',
+      '  hbus auth cancel <cli> [--json]',
       '',
       '说明:',
       '  - 逐个 CLI 判断可用状态（先看能不能用，再谈登没登官方）：原生已登录或已绑定 hbus 第三方渠道均视为可用（渠道可用不催登官方）；',
       '    原生探测优先问 CLI 自己（claude/codex/stepcode/pi/opencode/kimi/grok 等零模型消耗状态命令），其次看凭证环境变量与真实凭证文件。',
       '  - 派活用的是守护进程的环境，它在启动时继承；因此会额外提示“当前终端有、守护进程没有”的凭证变量。',
-      '  - hbus 不会替你登录：所有官方登录命令都需要你在交互终端里自己完成。',
+      '  - hbus 不会替你登录，也不会在派活或体检时自动触发登录；支持设备码的 CLI（codex/grok/kimi/mcode/qoder/opencode）可显式运行',
+      '    "hbus auth login <cli>" 启动后台等待并获取官方授权链接与一次性设备码，由你本人在任意浏览器自行完成确认（链接与设备码仅留内存，绝不写盘或日志）。',
       '  - --strict  有已安装的 CLI 既未原生登录也未绑定第三方渠道（未就绪）时以退出码 1 结束，便于脚本判断。',
     ].join('\n');
   }

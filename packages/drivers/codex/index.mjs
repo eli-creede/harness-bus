@@ -123,6 +123,13 @@ export default {
     dir: { env: ['CODEX_HOME'], home: '.codex' },
     credentials: ['auth.json'],
     status: { optionalBin: 'codex', args: ['login', 'status'], parse: 'codex', envFallback: true, timeoutMs: 8_000 },
+    deviceLogin: {
+      optionalBin: 'codex',
+      args: ['login', '--device-auth'],
+      env: { NO_BROWSER: '1' },
+      requiresCode: true,
+      missingHint: '未检测到 codex 命令，请先安装 @openai/codex（npm install -g @openai/codex）',
+    },
   },
 
   packages: [{ name: PKG, version: '2.13.0' }],

@@ -13,6 +13,20 @@ export default {
     dir: { env: ['XDG_DATA_HOME'], home: '.local/share/opencode', subdir: 'opencode' },
     credentials: ['auth.json'],
     status: { pkg: PKG, bin: 'opencode', fallback: 'bin/opencode.exe', args: ['auth', 'list'], parse: 'opencode', timeoutMs: 10_000 },
+    deviceLogin: {
+      pkg: PKG,
+      bin: 'opencode',
+      fallback: 'bin/opencode.exe',
+      args: ['auth', 'login'],
+      env: { NO_BROWSER: '1' },
+      requiresCode: true,
+      providerFlag: '-p',
+      methodFlag: '-m',
+      presets: {
+        openai: { provider: 'openai', method: 'ChatGPT Pro/Plus (headless)' },
+      },
+      defaultPreset: 'openai',
+    },
   },
 
   packages: [{ name: PKG, version: '1.19.6' }],
