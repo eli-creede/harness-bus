@@ -187,7 +187,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       return 0;
     } catch (err) {
       io.err(`执行失败: ${err.message}`);
-      const hint = authFixHint(flags.cli, err.message);
+      const provId = flags.native || flags['clear-provider'] || flags.provider === ''
+        ? null
+        : flags.provider && flags.provider !== true
+          ? String(flags.provider)
+          : null;
+      const hint = authFixHint(flags.cli, err.message, null, { providerId: provId });
       if (hint) io.err(hint);
       return 1;
     }
@@ -298,7 +303,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
-    const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error)) : null;
+    const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const summary =
       res.reason === 'done'
         ? `任务完成: ${res.jobId}\n${formatTail(res.snapshot, 'summary')}`

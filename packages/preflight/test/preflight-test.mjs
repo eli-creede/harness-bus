@@ -568,6 +568,15 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
 
   check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');
   check('a driver without an auth spec is unknown rather than guessed', probeAuth({ type: 'x', label: 'X' }).state === 'unknown');
+  check(
+    'hasCredentialish rejects env template placeholders and probeAuth reports supportsProvider accurately',
+    !hasCredentialish({ apiKey: '$SCAFFOLD_PROVIDER_KEY' }) &&
+      !hasCredentialish({ apiKey: '${MY_API_KEY}' }) &&
+      probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles }).supportsProvider === true &&
+      probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles }).supportsProvider === true &&
+      probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles }).supportsProvider === false &&
+      probeAuth(drivers.qoder, { env: {}, home: base, install, fs: noFiles }).supportsProvider === false,
+  );
 
   check(
     'authDirOf follows env override, parent mode (stepcode), and subdir mode (opencode)',

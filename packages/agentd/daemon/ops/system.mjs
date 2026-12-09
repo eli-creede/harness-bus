@@ -1,8 +1,20 @@
 import { AGENTS, cliAvailability, enrichAuthError } from '../../core/env/index.mjs';
 import { getAgent, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
+import { listProviders } from '../../core/providers/index.mjs';
 import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
+
+function channelsForCli(type) {
+  if (!type) return [];
+  try {
+    return listProviders()
+      .filter((p) => Array.isArray(p.types) && p.types.includes(type))
+      .map((p) => p.id);
+  } catch {
+    return [];
+  }
+}
 
 export function systemOps(ctx) {
   return {
@@ -53,12 +65,12 @@ export function systemOps(ctx) {
 
     'cli.models': ({ type, refresh = false }) =>
       probeModels(type, { refresh }).catch((err) => {
-        throw enrichAuthError(type, err);
+        throw enrichAuthError(type, err, { channels: channelsForCli(type) });
       }),
 
     'cli.effort': ({ type, model, refresh = false, provider } = {}) =>
       probeEffort(type, model, { refresh, provider }).catch((err) => {
-        throw enrichAuthError(type, err);
+        throw enrichAuthError(type, err, provider ? { providerId: provider } : { channels: channelsForCli(type) });
       }),
 
     'role.list': ({ cwd = null } = {}) => ({ roles: listRoles({ cwd }) }),

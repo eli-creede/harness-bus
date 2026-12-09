@@ -1,10 +1,36 @@
 import { isAbsolute, resolve } from 'node:path';
 import { CONFIG } from '../../core/base/index.mjs';
-import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
+import { enrichAuthError, formatAuthHint, hasAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
+import { listProviders } from '../../core/providers/index.mjs';
 import { appendAudit, appendReceipt, clearInterrupted, fitReply, journalEnd, journalStart } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, onEvent, publish, subscribe } from '../events.mjs';
+
+function providerIdOf(agent, fallbackThread = null) {
+  const raw = typeof agent?.spec?.provider === 'function' ? agent.spec.provider() : agent?.spec?.provider;
+  if (raw && typeof raw === 'object' && raw.id) return String(raw.id);
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  const thProv = fallbackThread?.provider;
+  if (thProv && typeof thProv === 'object' && thProv.id) return String(thProv.id);
+  if (typeof thProv === 'string' && thProv.trim()) return thProv.trim();
+  return null;
+}
+
+function channelsForCli(cli) {
+  if (!cli) return [];
+  try {
+    return listProviders()
+      .filter((p) => Array.isArray(p.types) && p.types.includes(cli))
+      .map((p) => p.id);
+  } catch {
+    return [];
+  }
+}
+
+function authHintOpts(cli, providerId) {
+  return providerId ? { providerId } : { channels: channelsForCli(cli) };
+}
 
 function tailSnapshot(a, jobId, mode = 'summary') {
   const snap = a.tail(jobId);
@@ -248,14 +274,17 @@ async function executeRun(params, sock) {
   } else if (cwd) {
     effectiveCwd = cwd;
   }
+  const latestFound = threads.findThreadByKey(a.name);
+  const runProviderId = providerIdOf(a, latestFound?.th ?? resolvedMeta);
   const taskId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const task = {
     taskId,
     caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
     thread: a.name,
-    topic: found?.th?.topic ?? resolvedMeta?.topic ?? null,
+    topic: latestFound?.th?.topic ?? found?.th?.topic ?? resolvedMeta?.topic ?? null,
     cli: a.type,
     role: a.role ?? null,
+    ...(runProviderId ? { providerId: runProviderId } : {}),
   };
 
   const started = a.startPrompt(prompt, {
@@ -352,13 +381,13 @@ async function executeRun(params, sock) {
         tail: tailSnapshot(a, started.jobId, 'tools'),
       };
     }
-    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
+    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
     const finalRes = outcome.ev.result ?? outcome.result;
     return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
   }
 
   const outcome = await settled;
-  if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
+  if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
   const finalRes = outcome.ev.result ?? outcome.result;
   return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
 }
@@ -406,14 +435,22 @@ export function runOps(_ctx) {
         const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
         if (s.status === 'fulfilled') return s.value;
         const errMsg = s.reason?.message ?? String(s.reason);
-        const cliName = target?.cli ?? null;
-        const authHint = errMsg.includes('登录提示（') ? null : formatAuthHint(cliName, errMsg);
+        const foundTh = target?.thread ? threads.findThreadByKey(target.thread)?.th ?? null : null;
+        const cliName = target?.cli ?? foundTh?.type ?? null;
+        const targetProv =
+          target?.provider === null || target?.provider === ''
+            ? null
+            : typeof target?.provider === 'string' && target.provider.trim()
+              ? target.provider.trim()
+              : providerIdOf(null, foundTh);
+        const authHint = hasAuthHint(errMsg) ? null : formatAuthHint(cliName, errMsg, authHintOpts(cliName, targetProv));
         return {
           index,
           target,
           ok: false,
           cli: cliName,
           role: target?.role ?? null,
+          ...(targetProv ? { providerId: targetProv } : {}),
           error: errMsg,
           ...(authHint ? { authHint } : {}),
         };
@@ -459,12 +496,14 @@ export function runOps(_ctx) {
               const outcome = snap.metrics?.outcome ?? null;
               const errMsg = snap.metrics?.error ?? null;
               const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
-              const authHint = failed && !String(errMsg ?? '').includes('登录提示（') ? formatAuthHint(owner.type, errMsg) : null;
+              const waitProv = providerIdOf(owner, threads.findThreadByKey(owner.name)?.th ?? null);
+              const authHint = failed && !hasAuthHint(errMsg) ? formatAuthHint(owner.type, errMsg, authHintOpts(owner.type, waitProv)) : null;
               return {
                 reason: failed ? 'error' : 'done',
                 jobId: jid,
                 thread: owner.name,
                 cli: owner.type ?? null,
+                ...(waitProv ? { providerId: waitProv } : {}),
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
                 ...(authHint ? { authHint } : {}),
                 snapshot: snap,
@@ -524,12 +563,14 @@ export function runOps(_ctx) {
           const owner = findJobOwner(ev.jobId);
           if (!inScope(ev.agent ?? owner?.name)) return;
           const cliName = ev.cli ?? owner?.type ?? null;
-          const authHint = ev.error && !String(ev.error).includes('登录提示（') ? formatAuthHint(cliName, ev.error) : null;
+          const waitProv = ev.providerId ?? providerIdOf(owner, ev.agent ? threads.findThreadByKey(ev.agent)?.th ?? null : null);
+          const authHint = ev.error && !hasAuthHint(ev.error) ? formatAuthHint(cliName, ev.error, authHintOpts(cliName, waitProv)) : null;
           finish({
             reason: ev.error ? 'error' : 'done',
             jobId: ev.jobId,
             thread: ev.agent ?? null,
             cli: cliName,
+            ...(waitProv ? { providerId: waitProv } : {}),
             error: ev.error ?? null,
             ...(authHint ? { authHint } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,

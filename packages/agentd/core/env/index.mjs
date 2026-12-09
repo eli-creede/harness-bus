@@ -18,6 +18,7 @@ export {
   forcedStopLimit,
   forcedStopWindowMs,
   formatAuthHint,
+  hasAuthHint,
   idleRunMs,
   isEffortOption,
   log,
