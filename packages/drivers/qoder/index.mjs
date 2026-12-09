@@ -21,10 +21,10 @@ export default {
     },
   },
 
-  packages: [{ name: PKG, version: '1.1.107' }],
+  packages: [{ name: PKG, version: '1.1.109' }],
   verified: {
-    on: '2026-12-08',
-    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.107 (earlier 1.1.105)',
+    on: '2026-12-09',
+    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.109 (earlier 1.1.105)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 

@@ -49,10 +49,10 @@ export default {
   },
 
   packages: [
-    { name: ADAPTER, version: '0.115.1' },
+    { name: ADAPTER, version: '0.116.0' },
     { name: CLI, version: '2.1.337' },
   ],
-  verified: { on: '2026-12-08', note: 'rules, MCP servers and /compact checked on adapter 0.115.1 with Claude Code 2.1.337 (earlier 0.108.0 + 2.1.327)' },
+  verified: { on: '2026-12-09', note: 'rules, MCP servers and /compact checked on adapter 0.116.0 with Claude Code 2.1.337 (earlier 0.108.0 + 2.1.327)' },
   capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {

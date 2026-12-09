@@ -235,10 +235,10 @@ export default {
     },
   },
 
-  packages: [{ name: PKG, version: '0.8.5' }],
+  packages: [{ name: PKG, version: '0.8.7' }],
   verified: {
     on: '2026-12-09',
-    note: 'rules channel, MINIMAX_DATA_DIR config.yaml, MCP servers and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.5 (earlier verified on 0.7.7)',
+    note: 'rules channel, MINIMAX_DATA_DIR config.yaml, MCP servers and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.7 (earlier verified on 0.7.7)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 
