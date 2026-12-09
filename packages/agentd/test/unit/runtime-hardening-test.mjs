@@ -210,14 +210,16 @@ console.log('\n=== runtime hardening & coverage ===\n');
       const listed = await rpcReq(3, 'session/list', {});
       const closed = await rpcReq(4, 'session/close', { sessionId: 'demo-sid' });
       const resumedCwd = existsSync(cwdFile) ? readFileSync(cwdFile, 'utf8').trim() : '';
-      const expectedCwd = realpathSync(targetCwd);
+      const realPath = (p) => (realpathSync.native ?? realpathSync)(p);
+      const expectedCwd = realPath(targetCwd);
+      const actualCwd = resumedCwd ? realPath(resumedCwd) : '';
       check(
         'pi-adapter session/resume passes params.cwd through to ensureStarted and rejects removed session/list & session/close',
         res?.result?.sessionId === 'demo-sid' &&
-          (resumedCwd.toLowerCase() === targetCwd.toLowerCase() || resumedCwd.toLowerCase() === expectedCwd.toLowerCase()) &&
+          (actualCwd.toLowerCase() === expectedCwd.toLowerCase() || resumedCwd.toLowerCase() === targetCwd.toLowerCase()) &&
           listed?.error?.code === -32601 &&
           closed?.error?.code === -32601,
-        JSON.stringify({ res: res?.result, resumedCwd, targetCwd, expectedCwd, listedErr: listed?.error, closedErr: closed?.error }),
+        JSON.stringify({ res: res?.result, resumedCwd, actualCwd, targetCwd, expectedCwd, listedErr: listed?.error, closedErr: closed?.error }),
       );
     } finally {
       adapter.stdin.end();
@@ -641,7 +643,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
     const stalePipe =
       process.platform === 'win32'
         ? `\\\\.\\pipe\\agentd-stale-${process.pid}-${Date.now()}`
-        : join(staleDir, 'nonexistent.sock');
+        : defaultPosixPipe(staleDir);
     writeFileSync(
       join(staleDir, 'agentd.endpoint.json'),
       JSON.stringify({ pid: bystander.pid, transport: 'pipe', path: stalePipe }),
@@ -665,7 +667,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
   const livePipe =
     process.platform === 'win32'
       ? `\\\\.\\pipe\\agentd-live-${process.pid}-${Date.now()}`
-      : join(liveDir, 'agentd.sock');
+      : defaultPosixPipe(liveDir);
   const liveEnv = { ...process.env, AGENTD_DATA_DIR: liveDir, AGENTD_PIPE: livePipe, AGENTD_IDLE_MIN: '60' };
   delete liveEnv.AGENTD_PORT;
   const liveDaemon = spawn(process.execPath, [join(ROOT, 'daemon', 'agentd.mjs')], {

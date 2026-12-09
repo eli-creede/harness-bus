@@ -129,9 +129,10 @@ try {
     await rOps.run({ thread: th.key, cwd: wsRoot, prompt: 'continue from root', async: true });
     agent.startPrompt = origStart;
     await removeThread(th.key);
+    const realPath = (p) => (realpathSync.native ?? realpathSync)(p);
     check(
       '#6: run by thread key keeps thread anchored to its bound subdir even when caller passes workspace root cwd',
-      realpathSync(capturedCwd).toLowerCase() === realpathSync(feDir).toLowerCase(),
+      realPath(capturedCwd).toLowerCase() === realPath(feDir).toLowerCase(),
       JSON.stringify({ capturedCwd, feDir }),
     );
   }
