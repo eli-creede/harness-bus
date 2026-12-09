@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../client/index.mjs';
-import { isMainModule, killTree, waitForProcessExit } from '../core/base/index.mjs';
+import { defaultPosixPipe, isMainModule, killTree, waitForProcessExit } from '../core/base/index.mjs';
 
 function resolveIsolatedEndpoint(dataDir, fallbackPipe) {
   const endpointFile = join(dataDir, 'agentd.endpoint.json');
@@ -72,7 +72,7 @@ async function main() {
   mkdirSync(dataDir);
   mkdirSync(tmpDir);
   const tag = Date.now().toString(36);
-  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-iso-${tag}` : join(root, 'agentd.sock');
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-iso-${tag}` : defaultPosixPipe(root);
   const env = { ...process.env, TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir, AGENTD_DATA_DIR: dataDir, AGENTD_PIPE: pipe, AGENTD_PORT: '', AGENTD_STOP_WAIT_MS: '5000' };
   delete env.AGENTD_PORT;
   const scripts = process.argv.slice(2).length ? process.argv.slice(2) : ['test:unit'];
