@@ -222,6 +222,14 @@ export default {
       'cli-auth/prod/cn/local-runtime.auth.json',
       'cli-auth/prod/global/local-runtime.auth.json',
     ],
+    deviceLogin: {
+      pkg: PKG,
+      entry: 'cli.js',
+      args: ['login', '--no-browser'],
+      requiresCode: true,
+      regions: ['cn', 'global'],
+      regionFlag: '--region',
+    },
   },
 
   packages: [{ name: PKG, version: '0.8.5' }],

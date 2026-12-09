@@ -62,13 +62,13 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 2. **任务书说清楚，别硬贴整份源码**：派活交代清目标、关键路径、只读/改码边界与验收标准；子代理自己能读文件。
 3. **同模块续聊复同名，独立审查开新线**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发工作线，避免写作偏见。
 4. **同一大目录只留一位写码者**：并发多路时仅一位负责写码，其余仅做只读审查、调研或分属不同子目录。
-5. **禁止死循环轮询**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇未登录或凭证失效报错时，**直接把返回的具体登录指引转告用户**完成授权（或改用其他已就绪工具/渠道），绝不原地反复重试。
+5. **禁止死循环轮询与盲等登录**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇未登录或凭证失效报错时，按报错区分渠道鉴权还是原生登录，**直接把具体指引转告用户**（或改用其他已就绪工具/渠道），绝不擅自自动触发登录或原地重试；若用户明确要求发起设备码登录，先用 `hbus auth login <cli>` 拿到链接与设备码**立即转告用户**（Windows 短命令沙盒下先确保守护进程常驻并用 `hbus auth status <cli>` 复核后台存活），等用户确认后再查状态，绝不紧接着阻塞死等。
 6. **交卷必复核**：子代理回复“已完成”后，主控必须复核关键改动或亲自跑一遍验收再向用户汇报。
 
 ## 五、观测、运维与无痛更新
 
 - `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
-- `hbus init`（自动体检 11 款原生 CLI 并向本机已存在的 **12 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 11 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 是否已登录并给出登录指引；hbus 不会替用户登录）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
+- `hbus init`（自动体检 11 款原生 CLI 并向本机已存在的 **12 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 11 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`grok`/`kimi`/`mcode`/`qoder`/`opencode` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
 - **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save [id] --file <角色.md> | remove <id>`（用户写出角色 `.md` 文件后直接由你执行 `hbus role add --file <路径.md>` 一键导入，自动解析 frontmatter 与标题；运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方 `SKILL.md` / `references/routing.md` / `references/playbooks.md`，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。

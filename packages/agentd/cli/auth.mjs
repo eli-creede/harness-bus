@@ -1,8 +1,17 @@
-import { readOfflineProviders } from '../client/index.mjs';
+import { isRunning, readOfflineProviders } from '../client/index.mjs';
 import { callerMeta, runPreflightAsync, withDaemon } from './common.mjs';
 
 const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
 const READY_WORD = { authenticated: '已登录', 'channel-ready': '渠道可用', unconfigured: '未就绪', unknown: '无法判断', 'not-installed': '未安装' };
+const LOGIN_STATE_WORD = {
+  starting: '启动中',
+  waiting: '等待浏览器确认',
+  succeeded: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+  expired: '已超时',
+};
+const AUTH_SUBCOMMANDS = new Set(['login', 'status', 'wait', 'cancel']);
 
 function readinessOf(r, channels) {
   if (!r.installed || r.state === 'not-installed') return 'not-installed';
@@ -80,11 +89,15 @@ function guidanceFor(r) {
     }
     return lines;
   }
-  return (r.guidance ?? []).map((g) =>
+  const base = (r.guidance ?? []).map((g) =>
     r.channels?.length && g.includes('hbus 渠道')
       ? `或直接用已配置的渠道: ${r.channels.join(', ')}（例: hbus run --provider ${r.channels[0]} --cli ${r.type} "<任务>"）`
       : g,
   );
+  if (r.deviceLogin) {
+    base.push(`支持无头设备码交接: 运行 "hbus auth login ${r.type}" 获取官方授权链接后在浏览器自行确认`);
+  }
+  return base;
 }
 
 export function formatAuthReport(report) {
@@ -119,7 +132,7 @@ export function formatAuthReport(report) {
   }
 
   lines.push('');
-  lines.push('提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI。');
+  lines.push('提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI（支持设备码的工具可手动运行 "hbus auth login <cli>" 获取链接后在浏览器自行确认）。');
   return lines.join('\n');
 }
 
@@ -199,8 +212,136 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
   return { ok: true, error: null, report: mergeAuthReport({ preflight: data, daemon, providers }) };
 }
 
+const SUB_FLAGS = {
+  login: new Set(['region', 'provider', 'method', 'timeout']),
+  status: new Set(),
+  wait: new Set(['timeout']),
+  cancel: new Set(),
+  probe: new Set(['strict']),
+};
+
+function checkSubFlags(sub, flags, io) {
+  const allowed = SUB_FLAGS[sub ?? 'probe'];
+  const bad = Object.keys(flags ?? {}).filter((k) => k !== 'json' && !allowed.has(k));
+  if (!bad.length) return true;
+  io.err(`子命令 "hbus auth${sub ? ` ${sub}` : ''}" 不支持参数: ${bad.map((k) => `--${k}`).join(', ')}。运行 "hbus auth --help" 查看可用参数。`);
+  return false;
+}
+
+function parseTimeoutSec(raw, fallback = null) {
+  if (raw == null || raw === '') return { ok: true, value: fallback };
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? { ok: true, value: Math.round(n) } : { ok: false, error: `参数 --timeout 必须为正整数秒数，收到: "${raw}"` };
+}
+
+export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon = false } = {}) {
+  if (!a) return '当前没有设备码登录记录。';
+  const lines = [heading || `=== 设备码登录交接（${a.label || a.cli} / ${a.cli}）===`, `  状态: ${LOGIN_STATE_WORD[a.state] ?? a.state}`];
+  if (a.options && Object.keys(a.options).length) {
+    lines.push(`  参数: ${Object.entries(a.options).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  }
+  if (a.state === 'waiting') {
+    if (a.url) lines.push(`  链接: ${a.url}`);
+    if (a.userCode) lines.push(`  设备码: ${a.userCode}`);
+    const sec = a.remainingSec ?? a.expiresInSec;
+    if (typeof sec === 'number') lines.push(`  有效期: 约 ${sec} 秒${a.expiresAt ? `（截止 ${a.expiresAt}）` : ''}`);
+    lines.push('', `请在任意设备浏览器打开上方链接${a.userCode ? '并核对设备码' : ''}完成确认；确认后运行 "hbus auth status ${a.cli}" 或 "hbus auth wait ${a.cli}" 查看结果，取消请运行 "hbus auth cancel ${a.cli}"。`);
+    if (winSpawnedDaemon) {
+      lines.push('提示: 本次由当前命令新拉起了守护进程；在 Windows 代理短命令沙盒中退出时可能连带回收后台进程，请确保守护进程常驻（例如独立终端运行 "hbus ui" 或以常驻任务启动守护进程）并用 "hbus auth status" 复核仍在等待。');
+    }
+  } else {
+    if (a.detail) lines.push(`  说明: ${a.detail}`);
+    if (a.error) lines.push(`  原因: ${a.error}`);
+    if (a.finishedAt) lines.push(`  结束于: ${a.finishedAt}`);
+  }
+  return lines.join('\n');
+}
+
+export function formatDeviceLoginStatus(data) {
+  if (data?.daemonRunning === false) return '守护进程未运行，当前没有进行中的设备码登录。';
+  if (data?.cli) {
+    if (!data.attempt) {
+      return `${data.label || data.cli} (${data.cli}): 当前没有设备码登录记录（${data.supported ? `可运行 "hbus auth login ${data.cli}" 发起` : '该工具不支持无头设备码交接'}）。`;
+    }
+    return formatDeviceLoginAttempt(data.attempt, `=== 设备码登录状态（${data.label || data.cli} / ${data.cli}）===`);
+  }
+  const lines = ['=== 设备码登录状态 ==='];
+  if (!data?.attempts?.length) {
+    lines.push('  (当前没有进行中或近期的设备码登录)');
+  } else {
+    for (const a of data.attempts) {
+      const extra = a.state === 'waiting' ? `剩余约 ${a.remainingSec ?? a.expiresInSec ?? '?'}s${a.userCode ? `，设备码 ${a.userCode}` : ''}` : (a.detail || a.error || '');
+      lines.push(`  - ${String(a.cli).padEnd(10)} ${(LOGIN_STATE_WORD[a.state] ?? a.state).padEnd(8)} ${extra}`.trimEnd());
+      if (a.state === 'waiting' && a.url) lines.push(`      链接: ${a.url}`);
+    }
+  }
+  if (data?.supported?.length) lines.push('', `支持设备码交接的工具: ${data.supported.join(', ')}`);
+  return lines.join('\n');
+}
+
 export async function runAuthCli({ cmd, rest, flags, io, print }) {
   if (cmd !== 'auth') return null;
+
+  const sub = rest[0];
+  if (AUTH_SUBCOMMANDS.has(sub)) {
+    if (!checkSubFlags(sub, flags, io)) return 2;
+    const cli = String(rest[1] ?? '').trim();
+    if (sub !== 'status' && !cli) {
+      io.err(`缺少目标 CLI：运行 "hbus auth --help" 查看 "hbus auth ${sub}" 用法。`);
+      return 2;
+    }
+    const parsedTimeout = parseTimeoutSec(flags.timeout, sub === 'wait' ? 60 : null);
+    if (!parsedTimeout.ok) {
+      io.err(parsedTimeout.error);
+      return 2;
+    }
+    if (sub !== 'login' && !(await isRunning())) {
+      if (sub === 'wait') {
+        io.err(`守护进程未运行，${cli} 当前没有进行中的设备码登录；请先运行 "hbus auth login ${cli}"。`);
+        return 1;
+      }
+      const offline = sub === 'cancel'
+        ? { daemonRunning: false, cli, cancelled: false, attempt: null }
+        : cli ? { daemonRunning: false, cli, attempt: null } : { daemonRunning: false, attempts: [] };
+      print(offline, sub === 'cancel' ? `守护进程未运行，${cli} 当前没有进行中的设备码登录。` : formatDeviceLoginStatus(offline));
+      return 0;
+    }
+    try {
+      if (sub === 'login') {
+        const winSpawnedDaemon = process.platform === 'win32' && !(await isRunning());
+        const res = await withDaemon((c) => c.call('auth.login.start', {
+          ...callerMeta(),
+          cli,
+          ...(flags.region ? { region: String(flags.region) } : {}),
+          ...(flags.provider ? { provider: String(flags.provider) } : {}),
+          ...(flags.method ? { method: String(flags.method) } : {}),
+          ...(parsedTimeout.value ? { timeoutSec: parsedTimeout.value } : {}),
+        }, { timeoutMs: 90_000 }));
+        print(res, formatDeviceLoginAttempt(res, null, { winSpawnedDaemon }));
+        return res?.state === 'waiting' || res?.state === 'succeeded' ? 0 : 1;
+      }
+      if (sub === 'status') {
+        const res = await withDaemon((c) => c.call('auth.login.status', { ...callerMeta(), ...(cli ? { cli } : {}) }), { start: false });
+        print(res, formatDeviceLoginStatus(res));
+        return 0;
+      }
+      if (sub === 'wait') {
+        const waitMs = parsedTimeout.value * 1000;
+        const res = await withDaemon((c) => c.call('auth.login.wait', { ...callerMeta(), cli, timeoutMs: waitMs }, { timeoutMs: waitMs + 15_000 }), { start: false });
+        const heading = res?.timedOut ? `=== 等待超时（仍在等待浏览器确认：${res.label || res.cli} / ${res.cli}）===` : `=== 设备码登录结果（${res.label || res.cli} / ${res.cli}）===`;
+        print(res, formatDeviceLoginAttempt(res, heading));
+        return res?.state === 'succeeded' ? 0 : 1;
+      }
+      const res = await withDaemon((c) => c.call('auth.login.cancel', { ...callerMeta(), cli }), { start: false });
+      print(res, res?.cancelled ? `已取消 ${cli} 的设备码登录并清理后台进程。` : `${cli} 当前没有进行中的设备码登录。`);
+      return 0;
+    } catch (err) {
+      io.err(`设备码登录操作失败: ${err.message}`);
+      return 1;
+    }
+  }
+
+  if (!checkSubFlags(null, flags, io)) return 2;
 
   const types = rest.map((t) => String(t).trim()).filter(Boolean);
   const { ok, error, report } = await collectAuthReport({ types, allowDaemon: true });

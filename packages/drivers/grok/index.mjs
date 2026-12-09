@@ -18,6 +18,12 @@ export default {
     dir: { env: ['GROK_HOME'], home: '.grok' },
     credentials: ['auth.json', 'credentials.json'],
     status: { bin: 'grok', args: ['models'], parse: 'grok', timeoutMs: 8_000 },
+    deviceLogin: {
+      bin: 'grok',
+      args: ['login', '--device-auth'],
+      env: { NO_BROWSER: '1', GROK_DISABLE_AUTOUPDATER: '1' },
+      requiresCode: true,
+    },
   },
 
   packages: [],

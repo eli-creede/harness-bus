@@ -1,4 +1,4 @@
-export { collectAuthReport, formatAuthBrief, formatAuthReport, mergeAuthReport, runAuthCli } from './auth.mjs';
+export { collectAuthReport, formatAuthBrief, formatAuthReport, formatDeviceLoginAttempt, formatDeviceLoginStatus, mergeAuthReport, runAuthCli } from './auth.mjs';
 export { helpText, parseArgv, runCli } from './commands.mjs';
 export { parseRoleMarkdown } from './manage.mjs';
 export {

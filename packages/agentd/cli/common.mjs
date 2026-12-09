@@ -65,6 +65,7 @@ export const VALUE_FLAGS = new Set([
   'jobId',
   'limit',
   'lines',
+  'method',
   'mode',
   'model',
   'models',
@@ -75,6 +76,7 @@ export const VALUE_FLAGS = new Set([
   'prompt',
   'protocol',
   'provider',
+  'region',
   'remove-models',
   'remove-types',
   'role',
@@ -110,7 +112,14 @@ export const COMMAND_SPECS = {
   wait: { flags: ['timeout', 'stall-warn', 'json'], positionals: Infinity },
   cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'json'], positionals: (rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
   ps: { flags: ['cwd', 'all', 'watch', 'interval', 'json'], positionals: 0 },
-  auth: { flags: ['strict', 'json'], positionals: Infinity },
+  auth: {
+    flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
+    positionals: (rest) => {
+      const sub = rest[0];
+      if (sub === 'login' || sub === 'status' || sub === 'wait' || sub === 'cancel') return 2;
+      return undefined;
+    },
+  },
   doctor: { flags: ['probe', 'cli', 'json'], positionals: (rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
   init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   upgrade: { flags: ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },

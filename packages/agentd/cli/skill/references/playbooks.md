@@ -76,7 +76,7 @@ hbus fanout --spec-file tasks.json
 | 触发静默预警 / 长时间无输出 | 查看静默预警或 `hbus tail <jobId> --mode tools` 中的「思考活跃度」与「进行中工具」 | 若近 60 秒思考字数仍在持续增长或正在跑合法慢测试，可继续 `hbus wait`；若近 60 秒无新增且卡在常驻服务或假死，直接 `hbus cancel <jobId>`（或加 `--remove` 一并清理临时线）并补强提示词重跑 |
 | `hbus ps` / `tail` 显示 `reconnecting`（上游重连中） | 观察重连次数与原因提示（来自 ACP `session_info_update`） | 守护进程在连续重连达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次）且无进展时会自动熔断取消并重启重挂会话自愈；若自愈后仍失败，检查网络/中转站状态或改用替代渠道与其他已就绪工具 |
 | 工作线提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲工作线并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
-| 报错未登录 / Authentication required / 401 | 核对命令行返回的「登录提示」与 `hbus provider list` | **直接把具体登录命令转告用户完成授权**（例如 `qodercli login`、`grok login`、`step login`、`codex login` 等），或改用已配好的 `--provider <id>` 与其他已就绪工具；**不要原地盲目重复提交同一失败请求** |
+| 报错未登录 / Authentication required / 401 | 核对命令行返回的「渠道鉴权提示」或「登录提示」与 `hbus provider list` | 走第三方渠道报错只排查渠道密钥/端点（`hbus provider test <id>`），不催登官方；走原生登录报错时，**直接把登录指引转告用户**或改用已配渠道（用户明确要求官方登录且工具支持设备码时，按下方「六、设备码官方登录两步交接」执行）；**不要擅自自动发起登录或反复重试** |
 | 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 11 款工具的本机版本、官方已验证版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
 | 子项目目录没独立成组 / 找不到刚建的工作线 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
 | Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
@@ -114,7 +114,18 @@ hbus fanout --spec-file tasks.json
 
 ---
 
-## 六、交卷复核铁律
+## 六、设备码官方登录两步交接（仅用户明确要求时使用）
+
+`hbus` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 6 款工具（`codex` / `grok` / `kimi` / `mcode` / `qoder` / `opencode`）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：
+
+1. **第一步（立刻交接链接与设备码）**：运行 `hbus auth login <cli>`（可选参数：`kimi` 支持 `--region mainland-cn|global`，`mcode` 支持 `--region cn|global`，`opencode` 默认 `openai` 无头预设或显式传 `--provider <p> --method <m>`）。命令几秒内即返回官方授权链接与一次性设备码（`qoder` 为一键远程确认链接，无单独设备码）。**拿到输出后立刻把链接与设备码发给用户，停下来等待用户在自己的浏览器完成确认——切勿在用户还没看到链接时紧接着调用 `hbus auth wait`。**
+   - **Windows 沙盒防呆**：在 Windows 宿主代理的短命令沙盒里，若本机尚未运行常驻守护进程，短命令退出时会连带回收刚顺带拉起的守护进程与登录轮询子进程；发起前先以常驻后台方式拉起守护进程（或请用户在独立终端运行 `hbus ui` 保持常驻），并在发完链接后顺手执行一次 `hbus auth status <cli>` 确认后台确实处于 `waiting` 状态再把链接交给用户。
+2. **第二步（用户确认后验收或取消）**：用户告知已在浏览器点完确认后，运行 `hbus auth status <cli>`（或 `hbus auth wait <cli> --timeout 60`）确认状态为已完成即可继续派活；若用户中途放弃或需切换区域，运行 `hbus auth cancel <cli>` 立即结束并回收后台进程。
+3. **边界与不支持的工具**：授权链接与设备码仅暂存守护进程内存、终态立即擦除、绝不写盘或日志；`claude` / `pi` / `stepcode` / `agy` / `dsh` 不支持无头设备码交接，直接指引用户在原终端完成官方登录或改用第三方渠道；受管子代理无权执行任何 `hbus auth` 命令。
+
+---
+
+## 七、交卷复核铁律
 
 子代理返回“已完成”**不等于最终验收通过**。主控在向用户汇报前务必完成：
 1. 核对关键改动文件与变更范围，确认没有改坏无关代码或留下遗留调试文件；
