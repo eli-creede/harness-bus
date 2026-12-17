@@ -39,6 +39,8 @@ export function helpText() {
     '',
     '环境变量:',
     '  HBUS_CWD=<目录>   设置默认工作目录，避免在同一子项目下反复传 -C / --cwd',
+    '  AGENTD_NODE_MODULES=<目录[:目录]>  显式覆盖原生 CLI 的 node_modules 根（默认已自动从 PATH 推导；Windows 用 ; 分隔）',
+    '  AGENTD_BIN_PATH=<目录[:目录]>      额外声明原生 CLI 可执行文件目录（默认已扫描 PATH）',
   ].join('\n');
 }
 
@@ -69,7 +71,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   - 派活用的是守护进程的环境，它在启动时继承；因此会额外提示“当前终端有、守护进程没有”的凭证变量。
   - hbus 不会替你登录，也不会在派活或体检时自动触发登录；支持无头登录交接的 CLI（${DEVICE_LOGIN_CLI_TEXT}）可显式运行
     "hbus auth login <cli>" 启动后台等待并获取官方授权链接、设备码或登录二维码，由你本人自行完成确认（仅留内存，绝不写盘或日志）。
-  - --strict  有已安装的 CLI 既未原生登录也未绑定第三方渠道（未就绪）时以退出码 1 结束，便于脚本判断。`,
+  - --strict  有已安装的 CLI 既未原生登录也未绑定第三方渠道（未就绪）时以退出码 1 结束，便于脚本判断；状态「无法判断」同样按未就绪处理。`,
 
   thread: `hbus thread — 会话详情、改配、历史、队列与熔断恢复管理
 

@@ -230,9 +230,11 @@ export function formatSkillInstallLines(rows) {
 // `hbus doctor` skill section: every target is listed so the table size and the installed count can be compared at a glance.
 export function formatSkillStatusLines(rows) {
   return (rows ?? []).map((s) =>
-    s.present || s.installed
-      ? `  ${s.installed ? '✓' : '·'} ${String(s.label ?? '').padEnd(24)} -> ${s.skillFile}`
-      : `  · ${String(s.label ?? '').padEnd(24)} 未探测到`,
+    s.installed
+      ? `  ✓ ${String(s.label ?? '').padEnd(24)} -> ${s.skillFile}`
+      : s.present
+        ? `  · ${String(s.label ?? '').padEnd(24)} 未安装（运行 "hbus init" 补装）`
+        : `  · ${String(s.label ?? '').padEnd(24)} 未探测到`,
   );
 }
 

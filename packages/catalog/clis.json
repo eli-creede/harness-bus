@@ -89,7 +89,7 @@
       "type": "mcode",
       "label": "MiniMax Code",
       "description": "MiniMax Code agent. Slower to start, strong at multi-step coding.",
-      "authHint": "运行 \"mcode\" 登录 MiniMax 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "authHint": "运行 \"mcode login\" 登录 MiniMax 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
       "packages": [
         {
           "name": "@minimax-ai/code",
@@ -271,7 +271,7 @@
       "type": "opencode",
       "label": "OpenCode",
       "description": "OpenCode. Speaks ACP natively; many providers.",
-      "authHint": "运行 \"opencode\" 完成模型登录授权，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "authHint": "运行 \"opencode auth login\" 完成模型登录授权，或运行 \"hbus ui\" 配置第三方兼容渠道",
       "packages": [
         {
           "name": "opencode-ai",
@@ -376,7 +376,7 @@
       "type": "claude",
       "label": "Claude Code",
       "description": "Claude Code through the ACP adapter. Uses the endpoint and login configured in ~/.claude/settings.json.",
-      "authHint": "运行 \"claude\" 完成官方登录，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "authHint": "运行 \"claude auth login\" 完成官方登录，或运行 \"hbus ui\" 配置第三方兼容渠道",
       "packages": [
         {
           "name": "@agentclientprotocol/claude-agent-acp",
@@ -666,7 +666,7 @@
       "type": "kimi",
       "label": "Kimi Code",
       "description": "Moonshot AI coding agent; native ACP.",
-      "authHint": "运行 \"kimi\" 登录 Kimi 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "authHint": "运行 \"kimi login\" 登录 Kimi 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
       "packages": [
         {
           "name": "@moonshot-ai/kimi-code",

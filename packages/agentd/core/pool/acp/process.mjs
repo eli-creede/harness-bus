@@ -13,7 +13,7 @@ export function spawnProcess(client) {
     if (l.brokenHint) {
       throw new Error(`${client.type} is broken: ${l.brokenHint}`);
     }
-    throw new Error(`${client.type} is not installed: ${l.missing.join(', ')} not found. Run "hbus doctor" to check missing tools and install commands, or choose an installed CLI.`);
+    throw new Error(`${client.type} is not installed: ${l.missing.join(', ')} not found. Run "hbus doctor --json" for missing tools and the exact install command (repairCommand), or choose an installed CLI.`);
   }
   const inj = client._inj();
   const driver = client.spec.driver;
@@ -117,7 +117,7 @@ export async function initProcess(client) {
       }
       if (aborted() || lastErr?.stopped) throw lastErr?.stopped ? lastErr : stoppedError(client.name);
       const tail = (client.stderrTail ?? []).join(' | ');
-      throw new Error(`${client.name} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
+      throw new Error(`${client.type} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
     } finally {
       client._initializing = false;
     }

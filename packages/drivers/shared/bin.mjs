@@ -148,6 +148,13 @@ export function fallbackNodeModuleRoots(node = process.execPath, { env = process
     out.push('/usr/local/lib/node_modules', '/usr/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
     for (const dir of cliNodeModuleDirs(env, unixHome, platform)) out.push(dir);
   }
+  // 从 PATH 里的 bin 目录推导 node_modules 根：自定义 npm 前缀（如 npm i -g --prefix <dir>）装出的
+  // 原生 CLI 也能被 preflight 与 agentd 同时探测到，避免 doctor 能扫到而 list/run 扫不到。
+  for (const dir of String(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':')) {
+    const clean = String(dir ?? '').trim();
+    if (!clean) continue;
+    out.push(platform === 'win32' ? join(clean, 'node_modules') : join(resolve(clean, '..'), 'lib', 'node_modules'));
+  }
   return out;
 }
 

@@ -41,7 +41,16 @@ export async function runCli(
   const { positionals, flags, unknownShortFlags } = parseArgv(argv);
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
-  const code = await dispatchCli(positionals, flags, unknownShortFlags, io);
+  let wroteOut = false;
+  const trackedIo = { ...io, out: (s) => { wroteOut = true; io.out(s); } };
+  let code;
+  try {
+    code = await dispatchCli(positionals, flags, unknownShortFlags, trackedIo);
+  } catch (err) {
+    if (!asJson) throw err;
+    if (!wroteOut) trackedIo.out(JSON.stringify({ ok: false, error: { message: err?.message ?? String(err) } }, null, 2));
+    return 1;
+  }
   if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
     const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson });
     if (notice && (process.stderr.isTTY || NON_TTY_UPDATE_NOTICE_COMMANDS.has(cmd))) io.err(`\n${notice}`);
@@ -69,6 +78,15 @@ function showHelpTopic(topic, io) {
 }
 
 async function dispatchCli(positionals, flags, unknownShortFlags, io) {
+  const asJson = Boolean(flags.json);
+  if (!asJson) return dispatchCliInner(positionals, flags, unknownShortFlags, io);
+  const errors = [];
+  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, { ...io, err: (s) => errors.push(String(s)) });
+  if (code !== 0 && errors.length) io.out(JSON.stringify({ ok: false, error: { message: errors.join('\n') } }, null, 2));
+  return code;
+}
+
+async function dispatchCliInner(positionals, flags, unknownShortFlags, io) {
   const cmd = positionals[0];
   const rest = positionals.slice(1);
   const asJson = Boolean(flags.json);

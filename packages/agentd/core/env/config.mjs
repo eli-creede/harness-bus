@@ -56,6 +56,11 @@ function authHintFor(type) {
   return AGENTS[type]?.driver?.authHint ?? null;
 }
 
+function deviceLoginHintFor(type) {
+  if (!type || !AGENTS[type]?.driver?.auth?.deviceLogin) return '';
+  return `支持无头登录交接: 运行 "hbus auth login ${type}" 获取官方授权链接或设备码，由用户确认后即可派活。`;
+}
+
 export function hasAuthHint(text) {
   const s = String(text ?? '');
   return s.includes('登录提示（') || s.includes('渠道鉴权提示（');
@@ -72,8 +77,9 @@ export function formatAuthHint(type, errMessage, { providerId = null, channels =
     Array.isArray(channels) && channels.length
       ? `（已配可用渠道：${channels.join(', ')}，也可直接加 "--provider ${channels[0]}" 派活）`
       : '';
-  if (hint) return `登录提示（${type}）：当前任务走的是原生自带登录。${hint}${channelNote}`;
-  return `登录提示（${target}）：当前任务走的是原生自带登录，可能尚未登录或凭证已失效，请在终端完成登录授权或运行 "hbus ui" 配置第三方兼容渠道${channelNote}`;
+  const deviceNote = deviceLoginHintFor(type);
+  if (hint) return `登录提示（${type}）：当前任务走的是原生自带登录。${hint}${channelNote}${deviceNote}`;
+  return `登录提示（${target}）：当前任务走的是原生自带登录，可能尚未登录或凭证已失效，请在终端完成登录授权或运行 "hbus ui" 配置第三方兼容渠道${channelNote}${deviceNote}`;
 }
 
 export function enrichAuthError(type, err, opts = {}) {

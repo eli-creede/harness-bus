@@ -335,6 +335,7 @@ export async function runAuthCli({ cmd, rest, flags, io, print }) {
       return 0;
     } catch (err) {
       io.err(`设备码登录操作失败: ${err.message}`);
+      io.err('下一步: 运行 "hbus doctor --json" 查看该工具的安装与登录状态（含精确安装命令 repairCommand）。');
       return 1;
     }
   }
@@ -349,6 +350,6 @@ export async function runAuthCli({ cmd, rest, flags, io, print }) {
   }
 
   print(report, formatAuthReport(report));
-  if (flags.strict && report.results.some((r) => r.installed && effectiveReadiness(r) === 'unconfigured')) return 1;
+  if (flags.strict && report.results.some((r) => r.installed && ['unconfigured', 'unknown'].includes(effectiveReadiness(r)))) return 1;
   return 0;
 }
