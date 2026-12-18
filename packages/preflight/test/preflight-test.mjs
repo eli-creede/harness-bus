@@ -57,6 +57,27 @@ check('newer than verified', d['opencode-ai'].status === 'newer');
 const noGlobal = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 check('a package that is nowhere is missing, with no dir', noGlobal['@deepseek-ai/dsh'].status === 'missing' && noGlobal['@deepseek-ai/dsh'].dir === null);
 
+{
+  const prefixBin = join(base, 'custom-prefix', 'bin');
+  const prefixModules = join(base, 'custom-prefix', 'lib', 'node_modules');
+  mkdirSync(prefixBin, { recursive: true });
+  mkdirSync(prefixModules, { recursive: true });
+  put(prefixModules, '@minimax-ai/code', want('@minimax-ai/code'));
+  const pathRoots = defaultRoots('/usr/bin/node', {
+    env: { HOME: base, PATH: `${prefixBin}:/usr/bin` },
+    platform: 'linux',
+    home: base,
+    spawn: () => ({ status: 1, stdout: '' }),
+  });
+  const detected = detectPackages(wanted, pathRoots);
+  const derived = pathRoots.find((r) => r.path.replace(/\\/g, '/').endsWith('/custom-prefix/lib/node_modules'));
+  check(
+    'preflight derives a custom npm prefix from PATH and detects the CLI installed under it',
+    Boolean(derived) && detected['@minimax-ai/code'].status === 'ok',
+    JSON.stringify({ derived, detected: detected['@minimax-ai/code'], roots: pathRoots.map((r) => r.path) }),
+  );
+}
+
 put(scaffold, '@minimax-ai/code', want('@minimax-ai/code'));
 d = detectPackages(wanted, roots);
 check('the verified version in the scaffold folder wins over another version in the global one', d['@minimax-ai/code'].status === 'ok' && d['@minimax-ai/code'].source === 'scaffold' && d['@minimax-ai/code'].others.length === 1);

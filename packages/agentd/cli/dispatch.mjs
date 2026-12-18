@@ -326,10 +326,6 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });
-    if (res.reason === 'empty' && jobIds) {
-      io.err(`未找到指定的任务（可能已结束或编号有误）: ${jobIds.join(', ')}；可运行 "hbus ps --all" 查看。`);
-      return 1;
-    }
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
     const remLine = res.remaining?.length

@@ -176,5 +176,28 @@ process.exit(1);\n`);
   );
 });
 
+// 3. --strict also fails closed when the CLI state can only be judged as unknown
+await withTmp('auth-probe-unknown-', (tmp) => {
+  const isoData = join(tmp, 'agentd-data');
+  const hbus = (args, env = {}) => runHbus(args, { dataDir: isoData, env });
+  const binDir = join(tmp, 'bin');
+  const agentDir = join(tmp, 'sc', 'agent');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  const fakeScript = join(tmp, 'fake-step-unknown.mjs');
+  writeFileSync(fakeScript, `const a = process.argv.slice(2);
+if (a.includes('--version')) { console.log('step 0.1.9'); process.exit(0); }
+if (a[0] === 'login' && a[1] === 'status') { console.log('not-json'); process.exit(0); }
+process.exit(1);\n`);
+  const fakeStep = writeBinWrapper(binDir, 'step', fakeScript);
+  const strict = hbus(['auth', '--strict', '--json', 'stepcode'], { STEP_BIN: fakeStep, STEP_CODING_AGENT_DIR: agentDir });
+  const row = parseJson(strict.stdout)?.results?.find((r) => r.type === 'stepcode');
+  check(
+    'hbus auth --strict exits 1 when an installed CLI can only be judged as unknown',
+    strict.status === 1 && row?.installed === true && row?.readiness === 'unknown',
+    `${strict.status}: ${JSON.stringify(row)}`,
+  );
+});
+
 console.log(process.exitCode ? '\n=> ✗ AUTH PROBE FAILED' : '\n=> ✓ AUTH PROBE OK');
 process.exit(process.exitCode ?? 0);

@@ -84,6 +84,29 @@ await withEnv({ AGENTD_MAX_PROCESSES: '2' }, async () => {
       macRoots.includes('/usr/local/lib/node_modules'),
     JSON.stringify(macRoots),
   );
+
+  const pathRoots = candidateNodeModuleRoots({
+    node: '/usr/bin/node',
+    env: { HOME: '/home/dev', PATH: '/opt/custom-prefix/bin:/usr/bin' },
+    platform: 'linux',
+    ownToolsDir: null,
+  }).map((p) => p.replace(/\\/g, '/'));
+  check(
+    'candidateNodeModuleRoots derives a custom npm prefix from PATH, so the daemon sees the same CLIs as preflight',
+    pathRoots.includes('/opt/custom-prefix/lib/node_modules'),
+    JSON.stringify(pathRoots),
+  );
+
+  const nativeHint = formatAuthHint('mcode', 'HTTP 401', {});
+  const channelHint = formatAuthHint('mcode', 'HTTP 401', { providerId: 'm4-relay' });
+  const noDeviceHint = formatAuthHint('claude', 'HTTP 401', {});
+  check(
+    'formatAuthHint points native login failures at the headless device-login handoff, and never nags on third-party channel failures',
+    nativeHint.includes('hbus auth login mcode') &&
+      !channelHint.includes('hbus auth login') &&
+      !noDeviceHint.includes('hbus auth login'),
+    JSON.stringify({ nativeHint, channelHint, noDeviceHint }),
+  );
 }
 
 // 3. Live CLI discovery, transient manifest read recovery & broken optional platform-dep recovery without restart

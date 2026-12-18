@@ -1026,5 +1026,28 @@ await withTmp('hbus-doc-meta-', (docDir) => {
   );
 });
 
+// 7. JSON 失败输出结构化且不双写；wait 指定任务查不到时返回 1
+{
+  const out = [];
+  const err = [];
+  const code = await runCli(['list', '--json', '--definitely-not-a-flag'], { out: (s) => out.push(s), err: (s) => err.push(s) });
+  const doc = parseJson(out.join('\n'));
+  check(
+    'JSON mode failures emit one machine-readable {ok:false,error} document instead of an empty stdout',
+    code === 2 && doc?.ok === false && typeof doc?.error?.message === 'string' && doc.error.message.length > 0 && err.length === 0,
+    `code=${code} out=${out.join(' ').slice(0, 160)} err=${err.join(' ').slice(0, 160)}`,
+  );
+
+  const out2 = [];
+  const err2 = [];
+  const code2 = await runCli(['wait', 'nosuchjob', '--timeout', '3', '--json'], { out: (s) => out2.push(s), err: (s) => err2.push(s) });
+  const waitDoc = parseJson(out2.join('\n'));
+  check(
+    'JSON mode never appends a second error document after the command already wrote stdout, and an unknown job id exits 1',
+    code2 === 1 && typeof waitDoc?.reason === 'string' && waitDoc.reason.length > 0 && out2.length === 1 && !out2.join('\n').includes('"ok"'),
+    `code=${code2} out=${JSON.stringify(out2).slice(0, 200)} err=${JSON.stringify(err2).slice(0, 120)}`,
+  );
+}
+
 console.log(process.exitCode ? '\n=> ✗ CLI TESTS BROKEN' : '\n=> ✓ CLI TESTS OK');
 process.exit(process.exitCode ?? 0);
