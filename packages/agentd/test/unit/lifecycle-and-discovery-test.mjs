@@ -93,8 +93,20 @@ await withEnv({ AGENTD_MAX_PROCESSES: '2' }, async () => {
   }).map((p) => p.replace(/\\/g, '/'));
   check(
     'candidateNodeModuleRoots derives a custom npm prefix from PATH, so the daemon sees the same CLIs as preflight',
-    pathRoots.includes('/opt/custom-prefix/lib/node_modules'),
+    pathRoots.some((p) => p.endsWith('/opt/custom-prefix/lib/node_modules')),
     JSON.stringify(pathRoots),
+  );
+
+  const winPathRoots = candidateNodeModuleRoots({
+    node: '/usr/bin/node',
+    env: { HOME: '/home/dev', PATH: '/opt/win-prefix;/usr/bin' },
+    platform: 'win32',
+    ownToolsDir: null,
+  }).map((p) => p.replace(/\\/g, '/'));
+  check(
+    'candidateNodeModuleRoots splits a win32 PATH on ";" and derives <prefix>/node_modules from it',
+    winPathRoots.some((p) => p.endsWith('/opt/win-prefix/node_modules')),
+    JSON.stringify(winPathRoots),
   );
 
   const nativeHint = formatAuthHint('mcode', 'HTTP 401', {});
