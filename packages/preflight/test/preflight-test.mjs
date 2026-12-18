@@ -58,23 +58,50 @@ const noGlobal = detectPackages(wanted, [{ label: 'global', path: join(base, 'em
 check('a package that is nowhere is missing, with no dir', noGlobal['@deepseek-ai/dsh'].status === 'missing' && noGlobal['@deepseek-ai/dsh'].dir === null);
 
 {
-  const prefixBin = join(base, 'custom-prefix', 'bin');
-  const prefixModules = join(base, 'custom-prefix', 'lib', 'node_modules');
-  mkdirSync(prefixBin, { recursive: true });
+  // npm 自定义前缀的布局按平台不同：POSIX 是 <prefix>/bin + <prefix>/lib/node_modules，
+  // Windows 是 <prefix> 自身在 PATH 里 + <prefix>/node_modules，PATH 分隔符也不同。
+  const win = process.platform === 'win32';
+  const prefixDir = join(base, 'custom-prefix');
+  const prefixModules = win ? join(prefixDir, 'node_modules') : join(prefixDir, 'lib', 'node_modules');
+  const pathEntry = win ? prefixDir : join(prefixDir, 'bin');
+  mkdirSync(pathEntry, { recursive: true });
   mkdirSync(prefixModules, { recursive: true });
   put(prefixModules, '@minimax-ai/code', want('@minimax-ai/code'));
-  const pathRoots = defaultRoots('/usr/bin/node', {
-    env: { HOME: base, PATH: `${prefixBin}:/usr/bin` },
-    platform: 'linux',
+  const pathRoots = defaultRoots(process.execPath, {
+    env: { HOME: base, PATH: [pathEntry, join(base, 'other', 'bin')].join(win ? ';' : ':') },
+    platform: process.platform,
     home: base,
     spawn: () => ({ status: 1, stdout: '' }),
   });
   const detected = detectPackages(wanted, pathRoots);
-  const derived = pathRoots.find((r) => r.path.replace(/\\/g, '/').endsWith('/custom-prefix/lib/node_modules'));
+  const derived = pathRoots.find((r) =>
+    r.path.replace(/\\/g, '/').endsWith(win ? '/custom-prefix/node_modules' : '/custom-prefix/lib/node_modules'),
+  );
   check(
     'preflight derives a custom npm prefix from PATH and detects the CLI installed under it',
     Boolean(derived) && detected['@minimax-ai/code'].status === 'ok',
     JSON.stringify({ derived, detected: detected['@minimax-ai/code'], roots: pathRoots.map((r) => r.path) }),
+  );
+}
+
+{
+  // win32 分支单独锁一次形状：以 ';' 分隔 PATH，落到 <prefix>/node_modules（不是 lib/node_modules）。
+  const winPrefix = join(base, 'win-prefix');
+  const winModules = join(winPrefix, 'node_modules');
+  mkdirSync(winModules, { recursive: true });
+  put(winModules, '@minimax-ai/code', want('@minimax-ai/code'));
+  const winRoots = defaultRoots(process.execPath, {
+    env: { HOME: base, PATH: [winPrefix, join(base, 'usr', 'bin')].join(';') },
+    platform: 'win32',
+    home: base,
+    spawn: () => ({ status: 1, stdout: '' }),
+  });
+  const winDerived = winRoots.find((r) => r.path.replace(/\\/g, '/').endsWith('/win-prefix/node_modules'));
+  const winDetected = detectPackages(wanted, winRoots);
+  check(
+    'the win32 branch splits PATH on ";" and derives <prefix>/node_modules from it',
+    Boolean(winDerived) && winDetected['@minimax-ai/code'].status === 'ok',
+    JSON.stringify({ winDerived, winDetected: winDetected['@minimax-ai/code'], roots: winRoots.map((r) => r.path) }),
   );
 }
 
